@@ -38,3 +38,19 @@ def test_check_cli_returns_review_exit_and_rejects_empty_input(tmp_path):
     assert json.loads(result.stdout)["answer_verdict"] == "NEEDS_REVIEW"
     answer.write_text("  ", encoding="utf-8")
     assert CliRunner().invoke(app, ["check", "--policy", str(policy), "--answer", str(answer)]).exit_code == 2
+
+
+def test_check_cli_context_changes_report_identity(tmp_path):
+    policy = tmp_path / "policy.txt"
+    answer = tmp_path / "answer.txt"
+    context = tmp_path / "context.json"
+    policy.write_text("A policy.", encoding="utf-8")
+    answer.write_text("An answer.", encoding="utf-8")
+    context.write_text('{"plan": "premium"}', encoding="utf-8")
+    runner = CliRunner()
+    args = ["check", "--policy", str(policy), "--answer", str(answer)]
+    without = json.loads(runner.invoke(app, args).stdout)
+    with_context = json.loads(runner.invoke(app, args + ["--context", str(context)]).stdout)
+    assert without["report_id"] != with_context["report_id"]
+    context.write_text("not json", encoding="utf-8")
+    assert runner.invoke(app, args + ["--context", str(context)]).exit_code == 2

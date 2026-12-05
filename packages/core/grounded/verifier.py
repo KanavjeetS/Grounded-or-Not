@@ -9,20 +9,27 @@ from hashlib import sha256
 import json
 
 
-def verify(answer: str, policy: str, question: str = "") -> dict:
+def verify(answer: str, policy: str, question: str = "", *,
+           customer_context: dict | None = None, conversation: list | None = None) -> dict:
     """Create a review report for an answer against the supplied policy text."""
     if not answer.strip():
         raise ValueError("The answer must not be empty.")
     if not policy.strip():
         raise ValueError("The policy must not be empty.")
+    if customer_context is not None and not isinstance(customer_context, dict):
+        raise ValueError("Customer context must be an object.")
+    if conversation is not None and not isinstance(conversation, list):
+        raise ValueError("Conversation must be an array.")
 
     # Include all inputs in the report identity, including the question even though
     # the initial verifier cannot yet use it to determine intent.
     input_bytes = json.dumps(
-        {"answer": answer, "policy": policy, "question": question},
+        {"answer": answer, "policy": policy, "question": question,
+         "customer_context": customer_context, "conversation": conversation},
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
+        allow_nan=False,
     ).encode("utf-8")
     policy_hash = sha256(policy.encode("utf-8")).hexdigest()
     return {

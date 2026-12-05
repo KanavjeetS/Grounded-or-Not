@@ -23,7 +23,7 @@ The initial dashboard report uses fictional policy text and is fixed. To submit 
 .\.venv\Scripts\python -m uvicorn grounded.api:app --host 127.0.0.1 --port 8000
 ```
 
-The dashboard sends the form to this local service through Vite. The service is for local development and has no authentication. For the CLI, run `grounded check --policy policy.txt --answer answer.txt --question question.txt`. The question is optional, and `--format table` provides a concise display. The check exits with code 30 for review. Until evidence verification is implemented, every submitted answer is retained as one claim and receives `ABSTAIN` and `NEEDS_REVIEW`. Risk is unscored and reports are marked degraded.
+The dashboard sends the form to this local service through Vite. The service is for local development and has no authentication. For the CLI, run `grounded check --policy policy.txt --answer answer.txt --question question.txt`. The question is optional, and `--format table` provides a concise display. The CLI also accepts `--context customer.json` and `--conversation conversation.json`. These values are included in the report identity but are not yet used to decide a verdict. The check exits with code 30 for review. Until evidence verification is implemented, every submitted answer is retained as one claim and receives `ABSTAIN` and `NEEDS_REVIEW`. Risk is unscored and reports are marked degraded.
 
 ## Draft policy snapshots
 
@@ -45,5 +45,11 @@ grounded inspect-evidence examples/refunds/rules.json --snapshot refund-snapshot
 `inspect-evidence` returns verbatim source clauses associated with an action or with one or more `--clause` IDs. It adds rules for the same action and follows exception and override links in stable order. The default traversal depth is two. A `truncated` result means there are more linked rules beyond the requested depth. This draft operation only follows links present in the provided IR; document cross-references and definitions require the future policy parser.
 
 With the local API and dashboard running, the **Inspect linked evidence** panel accepts the same snapshot and rule JSON files. Enter an action or seed clause to see the linked text and its source offsets.
+
+## Evaluate the verifier
+
+Run the synthetic canonical cases with `grounded eval eval/suites/refunds-canonical.yaml --format table`. Use `--format json` for machine-readable case outcomes and the confusion matrix, or `--format junit` for CI. The command exits with 10 when a case fails or is skipped, and 2 for an invalid suite or configuration. The replay case is skipped until a two-replica replay harness exists.
+
+Optional `--gates gates.yaml` accepts `min_answer_accuracy`, `max_abstention_rate`, `max_unsafe_pass_rate`, and `max_unsafe_pass_upper_95` as fractions between 0 and 1. A gate with no measurable denominator fails. The unsafe-pass rate uses cases labelled `POLICY_VIOLATION` as its denominator. Its one-sided exact 95% upper bound assumes independent, representative samples. The synthetic suite is a regression fixture and does not provide the adjudicated real-answer dataset required for release. The dashboard's evaluation panel accepts the same suite and gate files.
 
 The versioned request and report contracts are in `schemas/`. The report schema is also packaged with the CLI. Run `python -m pip install -e ".[dev,server]"` followed by `python -m pytest tests` to check the pipeline and contracts.

@@ -6,12 +6,14 @@ from importlib.resources import files
 from pathlib import Path
 
 import typer
+import yaml
 from jsonschema import Draft202012Validator
 
 from grounded.verifier import verify
 from grounded.policy import compile_text_policies, read_draft_snapshot, validate_rules
 from grounded.rule_analysis import analyze_rules
 from grounded.evidence import close_evidence
+from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -33,6 +35,8 @@ def check(
     policy: Path = typer.Option(..., exists=True, dir_okay=False, readable=True, help="UTF-8 policy text file."),
     answer: Path = typer.Option(..., exists=True, dir_okay=False, readable=True, help="UTF-8 answer text file."),
     question: Path = typer.Option(None, exists=True, dir_okay=False, readable=True, help="Optional UTF-8 question text file."),
+    context: Path = typer.Option(None, exists=True, dir_okay=False, readable=True, help="Optional customer context JSON file."),
+    conversation: Path = typer.Option(None, exists=True, dir_okay=False, readable=True, help="Optional conversation JSON file."),
     format: str = typer.Option("json", "--format", help="Output format: json or table."),
 ) -> None:
     """Check an answer and return a review report."""
@@ -43,7 +47,10 @@ def check(
         policy_text = policy.read_text(encoding="utf-8")
         answer_text = answer.read_text(encoding="utf-8")
         question_text = question.read_text(encoding="utf-8") if question else ""
-        report = verify(answer_text, policy_text, question_text)
+        context_data = json.loads(context.read_text(encoding="utf-8")) if context else None
+        conversation_data = json.loads(conversation.read_text(encoding="utf-8")) if conversation else None
+        report = verify(answer_text, policy_text, question_text,
+                        customer_context=context_data, conversation=conversation_data)
     except (OSError, UnicodeError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(2) from error
@@ -139,6 +146,38 @@ def inspect_evidence(
         typer.echo(f"Unable to inspect evidence: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("eval")
+def evaluate(
+    suite: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    gates: Path = typer.Option(None, "--gates", exists=True, dir_okay=False, readable=True),
+    format: str = typer.Option("json", "--format", help="Output format: json, table, or junit."),
+) -> None:
+    """Run labelled cases and optional metric gates against the current verifier."""
+    if format not in {"json", "table", "junit"}:
+        typer.echo("Format must be json, table, or junit.", err=True)
+        raise typer.Exit(2)
+    try:
+        suite_data = yaml.safe_load(suite.read_text(encoding="utf-8"))
+        result = evaluate_suite(suite_data)
+        if gates:
+            result["gates"] = evaluate_gates(result, yaml.safe_load(gates.read_text(encoding="utf-8")))
+    except (OSError, UnicodeError, ValueError, TypeError, yaml.YAMLError) as error:
+        typer.echo(f"Unable to evaluate suite: {error}", err=True)
+        raise typer.Exit(2) from error
+    if format == "json":
+        typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    elif format == "junit":
+        typer.echo(to_junit(result))
+    else:
+        for case in result["cases"]:
+            typer.echo(f"{case['status'].upper():7} {case['id']}")
+        for gate in result.get("gates", []):
+            typer.echo(f"{'PASS' if gate['passed'] else 'FAIL':7} {gate['gate']}: {gate['measured']}")
+        typer.echo(f"Metrics: {json.dumps(result['metrics'])}")
+    if any(case["status"] != "passed" for case in result["cases"]) or any(not gate["passed"] for gate in result.get("gates", [])):
+        raise typer.Exit(10)
 
 
 @app.command()

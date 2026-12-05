@@ -1,0 +1,68 @@
+import React, { useState } from 'react';
+
+type Evaluation = {
+  suite: string;
+  statistical_scope: string;
+  metrics: { evaluated_answers: number; answer_accuracy: number | null; abstention_rate: number | null; material_violation_answers: number; unsafe_passes: number; unsafe_pass_rate: number | null; unsafe_pass_upper_95: number | null };
+  cases: { id: string; status: string; expected_answer?: string; actual_answer?: string; reasons: string[] }[];
+  gates?: { gate: string; threshold: number; measured: number | null; passed: boolean }[];
+};
+
+function percent(value: number | null) {
+  return value === null ? '—' : `${(value * 100).toFixed(1)}%`;
+}
+
+export default function EvaluationPanel() {
+  const [suite, setSuite] = useState('');
+  const [gates, setGates] = useState('');
+  const [result, setResult] = useState<Evaluation | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function readFile(file: File | undefined, setValue: (value: string) => void) {
+    setValue('');
+    setResult(null);
+    setError('');
+    if (!file) return;
+    try {
+      setValue(await file.text());
+    } catch {
+      setError(`Could not read ${file.name}.`);
+    }
+  }
+
+  async function run(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setResult(null);
+    try {
+      const response = await fetch('/v1/eval', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ suite, gates: gates || null }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'The evaluation request is invalid.');
+      setResult(body);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to run evaluation.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="card explorer"><p className="eyebrow">QUALITY</p><h2>Run an evaluation</h2>
+    <p className="sub">Load a labelled YAML or JSON suite to measure the current verifier. The request is sent to the local development service.</p>
+    <div className="explorer-grid"><form onSubmit={run}>
+      <label htmlFor="suite-file">EVALUATION SUITE</label><input id="suite-file" type="file" accept=".yaml,.yml,.json,application/json" onChange={event => readFile(event.target.files?.[0], setSuite)} required />
+      <label htmlFor="gates-file">METRIC GATES (OPTIONAL)</label><input id="gates-file" type="file" accept=".yaml,.yml,.json,application/json" onChange={event => readFile(event.target.files?.[0], setGates)} />
+      <button disabled={!suite || busy}>{busy ? 'Evaluating…' : 'Run evaluation'}</button>
+      {error && <p className="error" role="alert">{error}</p>}
+    </form><div aria-live="polite">{result ? <><p className="label">{result.suite.toUpperCase()} · {result.metrics.evaluated_answers} ANSWERS</p>
+      <div className="metrics"><div><strong>{percent(result.metrics.answer_accuracy)}</strong><span>Answer accuracy</span></div><div><strong>{percent(result.metrics.abstention_rate)}</strong><span>Abstention</span></div><div><strong>{result.metrics.unsafe_passes} / {result.metrics.material_violation_answers}</strong><span>Unsafe passes</span></div></div>
+      <p className="sub">Unsafe-pass 95% upper bound {percent(result.metrics.unsafe_pass_upper_95)}. The bound assumes independent, representative samples.</p>
+      {result.gates?.map(gate => <p key={gate.gate} className={gate.passed ? 'gate-pass' : 'error'}>{gate.passed ? 'Passed' : 'Failed'} · {gate.gate.replaceAll('_', ' ')} · {percent(gate.measured)} / {percent(gate.threshold)}</p>)}
+    </> : <p className="sub">Case results and metrics will appear here after the evaluation runs.</p>}</div></div>
+    {result && <div className="case-table"><table><thead><tr><th>Case</th><th>Result</th><th>Expected</th><th>Actual</th><th>Details</th></tr></thead><tbody>{result.cases.map(item => <tr key={item.id}><td>{item.id}</td><td>{item.status}</td><td>{item.expected_answer ?? '—'}</td><td>{item.actual_answer ?? '—'}</td><td>{item.reasons.join(' ') || '—'}</td></tr>)}</tbody></table></div>}
+  </section>;
+}

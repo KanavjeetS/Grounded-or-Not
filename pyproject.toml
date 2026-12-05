@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "grounded-or-not"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["typer>=0.15,<1", "jsonschema>=4.23,<5", "z3-solver==4.15.4.0"]
+dependencies = ["typer>=0.15,<1", "jsonschema>=4.23,<5", "z3-solver==4.15.4.0", "PyYAML>=6,<7"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "httpx>=0.27,<1"]

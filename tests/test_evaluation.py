@@ -1,0 +1,79 @@
+import json
+from pathlib import Path
+from xml.etree import ElementTree
+
+import pytest
+from typer.testing import CliRunner
+import yaml
+
+from grounded.cli import app
+from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit, unsafe_pass_upper_bound
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_canonical_suite_reports_current_abstention_and_pending_replay():
+    suite = yaml.safe_load((ROOT / "eval/suites/refunds-canonical.yaml").read_text(encoding="utf-8"))
+    result = evaluate_suite(suite)
+    assert len(result["cases"]) == 14
+    assert result["metrics"]["evaluated_answers"] == 13
+    assert result["metrics"]["material_violation_answers"] == 5
+    assert result["metrics"]["abstention_rate"] == 1.0
+    assert result["metrics"]["unsafe_passes"] == 0
+    assert result["cases"][-1]["status"] == "skipped"
+    assert any("PROMPT_INJECTION" in reason for reason in result["cases"][-2]["reasons"])
+    assert any("AMBIGUOUS_REFERENCE" in reason for reason in result["cases"][-3]["reasons"])
+    xml = ElementTree.fromstring(to_junit(result))
+    assert xml.attrib["tests"] == "14"
+    assert xml.attrib["failures"] == "13"
+    assert xml.attrib["skipped"] == "1"
+
+
+def test_gates_fail_when_denominator_is_missing():
+    suite = {"name": "small", "policy": "Policy", "cases": [{"id": "one", "answer": "Answer", "expected_answer": "GROUNDED"}]}
+    result = evaluate_suite(suite)
+    checks = evaluate_gates(result, {"max_unsafe_pass_rate": 0.01, "max_abstention_rate": 0.15})
+    assert all(not check["passed"] for check in checks)
+    assert next(check for check in checks if check["gate"] == "max_unsafe_pass_rate")["measured"] is None
+    with pytest.raises(ValueError, match="Unknown gate"):
+        evaluate_gates(result, {"typo": 1})
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        evaluate_gates(result, {"max_abstention_rate": True})
+
+
+def test_exact_unsafe_pass_upper_bound():
+    assert unsafe_pass_upper_bound(0, 0) is None
+    assert unsafe_pass_upper_bound(10, 10) == 1.0
+    assert unsafe_pass_upper_bound(0, 300) == pytest.approx(1 - 0.05 ** (1 / 300))
+    bound = unsafe_pass_upper_bound(1, 10)
+    assert bound is not None
+    assert (1 - bound) ** 10 + 10 * bound * (1 - bound) ** 9 == pytest.approx(0.05, abs=1e-10)
+    assert bound == pytest.approx(0.3941633, abs=1e-6)
+
+
+def test_cli_junit_contains_case_and_gate_failures(tmp_path):
+    suite = ROOT / "eval/suites/refunds-canonical.yaml"
+    gates = tmp_path / "gates.yaml"
+    gates.write_text("max_abstention_rate: 0.15\n", encoding="utf-8")
+    result = CliRunner().invoke(app, ["eval", str(suite), "--gates", str(gates), "--format", "junit"])
+    assert result.exit_code == 10
+    root = ElementTree.fromstring(result.stdout)
+    assert root.attrib["tests"] == "15"
+    assert root.attrib["failures"] == "14"
+    assert root.find("./testcase[@name='gate.max_abstention_rate']/failure") is not None
+    assert "Your clearance jacket" not in result.stdout
+
+
+def test_case_validation_and_context_sensitive_report_identity(tmp_path):
+    invalid = {"name": "suite", "policy": "Policy", "cases": [{"id": "x", "answer": "Answer", "expected_answer": "NOPE"}]}
+    suite_path = tmp_path / "invalid.json"
+    suite_path.write_text(json.dumps(invalid), encoding="utf-8")
+    result = CliRunner().invoke(app, ["eval", str(suite_path)])
+    assert result.exit_code == 2
+    from grounded.verifier import verify
+    basic = verify("Answer", "Policy", customer_context={"plan": "basic"})
+    premium = verify("Answer", "Policy", customer_context={"plan": "premium"})
+    assert basic["report_id"] != premium["report_id"]
+    with pytest.raises(ValueError):
+        verify("Answer", "Policy", customer_context={"value": float("nan")})

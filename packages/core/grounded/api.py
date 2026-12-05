@@ -1,17 +1,22 @@
 """Local development API for the shared verification pipeline."""
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+import yaml
 
 from grounded.verifier import verify
 from grounded.evidence import close_evidence
 from grounded.policy import validate_draft_snapshot
+from grounded.evaluation import evaluate_gates, evaluate_suite
 
 
 class VerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     policy: str = Field(min_length=1, max_length=1_000_000)
     answer: str = Field(min_length=1, max_length=100_000)
     question: str = Field(default="", max_length=100_000)
+    customer_context: dict | None = None
+    conversation: list[dict] | None = None
 
 
 class EvidenceRequest(BaseModel):
@@ -22,13 +27,19 @@ class EvidenceRequest(BaseModel):
     max_depth: int = Field(default=2, ge=0, le=10)
 
 
+class EvaluationRequest(BaseModel):
+    suite: str = Field(min_length=1, max_length=2_000_000)
+    gates: str | None = Field(default=None, max_length=100_000)
+
+
 app = FastAPI(title="Grounded local development API", version="0.1.0")
 
 
 @app.post("/v1/verify")
 def verify_answer(request: VerifyRequest) -> dict:
     try:
-        return verify(request.answer, request.policy, request.question)
+        return verify(request.answer, request.policy, request.question,
+                      customer_context=request.customer_context, conversation=request.conversation)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -39,4 +50,15 @@ def inspect_evidence(request: EvidenceRequest) -> dict:
         snapshot = validate_draft_snapshot(request.snapshot)
         return close_evidence(snapshot, request.rules, request.clause_ids, request.action, request.max_depth)
     except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/eval")
+def evaluate(request: EvaluationRequest) -> dict:
+    try:
+        result = evaluate_suite(yaml.safe_load(request.suite))
+        if request.gates is not None:
+            result["gates"] = evaluate_gates(result, yaml.safe_load(request.gates))
+        return result
+    except (ValueError, TypeError, yaml.YAMLError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
