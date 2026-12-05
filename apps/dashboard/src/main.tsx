@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import sample from '../../../packages/core/grounded/sample_report.json';
+import EvidenceExplorer from './EvidenceExplorer';
 import './style.css';
 
 type Report = {
@@ -52,7 +53,9 @@ function App() {
       <p className="label">ANSWER REVIEWED</p><div className="answer">{report.answer}</div>
       {report.claims.map(claim => <div key={claim.claim_id}><div className="claim"><span className="dot"/><div><strong>{label(claim.verdict)}</strong><p>{claim.text}</p></div></div>{claim.no_evidence_reason && <p className="sub">{claim.no_evidence_reason}</p>}{claim.evidence.map(evidence => <div className="evidence" key={`${evidence.clause}-${evidence.role}`}><span>{evidence.clause} · {evidence.role}</span><blockquote>{evidence.text}</blockquote></div>)}</div>)}
       <p className="foot">Snapshot · {report.provenance.snapshot}</p></aside></div>
-    <p className="disclaimer">{isSample ? 'This example report is fixed.' : 'The current verification pipeline routes all answers to review while evidence checks are under development.'}</p></main>;
+    <p className="disclaimer">{isSample ? 'This example report is fixed.' : 'The current verification pipeline routes all answers to review while evidence checks are under development.'}</p>
+    <EvidenceExplorer />
+  </main>;
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

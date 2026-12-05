@@ -11,6 +11,7 @@ from jsonschema import Draft202012Validator
 from grounded.verifier import verify
 from grounded.policy import compile_text_policies, read_draft_snapshot, validate_rules
 from grounded.rule_analysis import analyze_rules
+from grounded.evidence import close_evidence
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -118,6 +119,24 @@ def analyze_policy_rules(
         result = analyze_rules(rule_set, read_draft_snapshot(snapshot), customer_context, as_of)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to analyze rules: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("inspect-evidence")
+def inspect_evidence(
+    rules: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    snapshot: Path = typer.Option(..., "--snapshot", exists=True, dir_okay=False, readable=True),
+    clause: list[str] = typer.Option(None, "--clause", help="Seed clause ID; may be repeated."),
+    action: str = typer.Option(None, "--action", help="Ontology action whose rules should be included."),
+    depth: int = typer.Option(2, "--depth", min=0, max=10, help="Maximum rule-link traversal depth."),
+) -> None:
+    """Show draft evidence closure for seed clauses or an action."""
+    try:
+        rule_set = json.loads(rules.read_text(encoding="utf-8"))
+        result = close_evidence(read_draft_snapshot(snapshot), rule_set, clause or [], action, depth)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        typer.echo(f"Unable to inspect evidence: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 

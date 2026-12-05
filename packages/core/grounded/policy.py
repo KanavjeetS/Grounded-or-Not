@@ -155,9 +155,8 @@ def validate_rules(rule_set: dict, snapshot: dict) -> list[str]:
     return errors
 
 
-def read_draft_snapshot(path: Path) -> dict:
-    """Read a local snapshot produced by the text compiler and check integrity."""
-    snapshot = json.loads(path.read_text(encoding="utf-8"))
+def validate_draft_snapshot(snapshot: dict) -> dict:
+    """Check the content hash and source spans of a plain-text draft snapshot."""
     if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") != "plain-text-0.1":
         raise ValueError("Expected a draft snapshot from the plain-text compiler.")
     claimed_id = snapshot.get("snapshot_id")
@@ -191,3 +190,8 @@ def read_draft_snapshot(path: Path) -> dict:
     except (KeyError, TypeError, IndexError) as error:
         raise ValueError("Invalid draft snapshot structure.") from error
     return snapshot
+
+
+def read_draft_snapshot(path: Path) -> dict:
+    """Read a local snapshot produced by the text compiler and check integrity."""
+    return validate_draft_snapshot(json.loads(path.read_text(encoding="utf-8")))

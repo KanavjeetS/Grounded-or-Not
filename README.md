@@ -39,6 +39,11 @@ The synthetic refund example exercises this workflow from the repository root:
 grounded compile examples/refunds/policies --out refund-snapshot.json --no-rules
 grounded validate-rules examples/refunds/rules.json --snapshot refund-snapshot.json
 grounded analyze-rules examples/refunds/rules.json --snapshot refund-snapshot.json --context examples/refunds/clearance-context.json
+grounded inspect-evidence examples/refunds/rules.json --snapshot refund-snapshot.json --action receive_refund
 ```
+
+`inspect-evidence` returns verbatim source clauses associated with an action or with one or more `--clause` IDs. It adds rules for the same action and follows exception and override links in stable order. The default traversal depth is two. A `truncated` result means there are more linked rules beyond the requested depth. This draft operation only follows links present in the provided IR; document cross-references and definitions require the future policy parser.
+
+With the local API and dashboard running, the **Inspect linked evidence** panel accepts the same snapshot and rule JSON files. Enter an action or seed clause to see the linked text and its source offsets.
 
 The versioned request and report contracts are in `schemas/`. The report schema is also packaged with the CLI. Run `python -m pip install -e ".[dev,server]"` followed by `python -m pytest tests` to check the pipeline and contracts.
