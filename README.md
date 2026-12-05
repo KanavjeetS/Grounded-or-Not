@@ -41,6 +41,7 @@ The synthetic refund example exercises this workflow from the repository root:
 grounded compile examples/refunds/policies --out refund-snapshot.json --no-rules
 grounded validate-rules examples/refunds/rules.json --snapshot refund-snapshot.json
 grounded analyze-rules examples/refunds/rules.json --snapshot refund-snapshot.json --context examples/refunds/clearance-context.json
+grounded analyze-action examples/refunds/rules.json --snapshot refund-snapshot.json --subject customer --action receive_refund --object item --context examples/refunds/clearance-context.json
 grounded inspect-evidence examples/refunds/rules.json --snapshot refund-snapshot.json --action receive_refund
 grounded index refund-snapshot.json --out refund-index
 grounded search --snapshot refund-snapshot.json --index refund-index --query "unused packaging" --rules examples/refunds/rules.json
@@ -51,6 +52,8 @@ grounded search --snapshot refund-snapshot.json --index refund-index --query "un
 With the local API and dashboard running, the **Inspect linked evidence** panel accepts the same snapshot and rule JSON files. Enter an action or seed clause to see the linked text and its source offsets.
 
 The optional local index uses Qdrant Edge BM25. `grounded index` creates a new directory and stores the policy text in it, so choose a location with appropriate access controls. If index creation fails, an incomplete directory may remain and must be removed before retrying. Search checks the snapshot ID, indexed clauses, and text-index configuration. It returns lexical candidates ordered by score and clause ID, and when rules are supplied, includes linked exception and override clauses. Index access is serialized across local processes. In the dashboard, select **Search a local lexical index** and enter that directory's path on the machine running the local API. Candidate search currently has no dense embedding, neural reranker, or approved policy semantics, and cannot determine an answer verdict. [Qdrant Edge BM25](https://qdrant.tech/documentation/edge/edge-bm25/)
+
+`analyze-action` uses Z3 to explore whether a structured subject, action, and object are permitted under the supplied customer context. The **Analyze an action** dashboard panel uses the same analysis. The result includes source spans and illustrative allowed or denied scenarios. Missing context remains open, and numeric variables can declare explicit inclusive `minimum` and `maximum` ontology bounds. The diagnostic uses the supplied draft rules under a closed-world permission model. Overlapping permissions and prohibitions without explicit exception links are marked ambiguous. Overrides, nested exceptions, and rejected rules require further review and return an unsupported status. Human approval and natural-language answer verification remain separate pending stages.
 
 ## Evaluate the verifier
 

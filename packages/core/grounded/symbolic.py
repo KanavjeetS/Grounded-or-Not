@@ -1,0 +1,105 @@
+"""Translate validated Policy IR predicates into isolated Z3 contexts."""
+
+from datetime import date
+import math
+
+import z3
+
+
+def value_matches(definition: dict, value: object) -> bool:
+    kind = definition["type"]
+    if kind == "integer":
+        return type(value) is int
+    if kind == "number":
+        return type(value) is int or (type(value) is float and math.isfinite(value))
+    if kind == "boolean":
+        return type(value) is bool
+    if kind == "string":
+        return isinstance(value, str)
+    return isinstance(value, str) and value in definition["values"]
+
+
+def validate_context(ontology: dict, context: dict | None) -> dict:
+    context = {} if context is None else context
+    if not isinstance(context, dict):
+        raise ValueError("Customer context must be an object.")
+    for name, value in context.items():
+        if name not in ontology or not value_matches(ontology[name], value):
+            raise ValueError(f"Invalid customer context value for {name!r}.")
+        definition = ontology[name]
+        if (("minimum" in definition and value < definition["minimum"]) or
+            ("maximum" in definition and value > definition["maximum"])):
+            raise ValueError(f"Customer context value for {name!r} is outside its ontology bounds.")
+    return context
+
+
+def parse_as_of(rules: list[dict], as_of: str | None) -> date | None:
+    if as_of is None and any("effective" in rule for rule in rules):
+        raise ValueError("An as-of date is required when rules have effective dates.")
+    try:
+        when = date.fromisoformat(as_of) if as_of is not None else None
+        if when is not None and as_of != when.isoformat():
+            raise ValueError
+        return when
+    except (TypeError, ValueError) as error:
+        raise ValueError("The as-of date must be in YYYY-MM-DD format.") from error
+
+
+def is_effective(rule: dict, when: date | None) -> bool:
+    effective = rule.get("effective")
+    if not effective:
+        return True
+    return when >= date.fromisoformat(effective["from"]) and (
+        effective["to"] is None or when < date.fromisoformat(effective["to"]))
+
+
+class SymbolicPolicy:
+    """Own the variables and solver context for a single request."""
+
+    def __init__(self, ontology: dict):
+        self.ontology = ontology
+        self.context = z3.Context()
+        self.variables = {}
+        self.domain = []
+        constructors = {"integer": z3.Int, "number": z3.Real, "boolean": z3.Bool,
+                        "string": z3.String, "enum": z3.String}
+        for name, definition in sorted(ontology.items()):
+            variable = constructors[definition["type"]](name, ctx=self.context)
+            self.variables[name] = variable
+            if definition["type"] == "enum":
+                self.domain.append(z3.Or([variable == value for value in definition["values"]]))
+            if "minimum" in definition:
+                self.domain.append(variable >= self.literal(name, definition["minimum"]))
+            if "maximum" in definition:
+                self.domain.append(variable <= self.literal(name, definition["maximum"]))
+
+    def literal(self, name: str, value: object):
+        if self.ontology[name]["type"] == "number":
+            return z3.RealVal(str(value), ctx=self.context)
+        return value
+
+    def predicate(self, rule: dict):
+        terms = []
+        for name, values in sorted(rule.get("applies_to", {}).items()):
+            terms.append(z3.Or([self.variables[name] == self.literal(name, value) for value in values]))
+        for condition in rule["conditions"]:
+            name, operator, value = condition["var"], condition["op"], condition["value"]
+            variable = self.variables[name]
+            if operator == "in":
+                terms.append(z3.Or([variable == self.literal(name, item) for item in value]))
+                continue
+            value = self.literal(name, value)
+            terms.append({"==": lambda: variable == value, "!=": lambda: variable != value,
+                          "<": lambda: variable < value, "<=": lambda: variable <= value,
+                          ">": lambda: variable > value, ">=": lambda: variable >= value}[operator]())
+        return z3.And(terms) if terms else z3.BoolVal(True, ctx=self.context)
+
+    def context_terms(self, context: dict) -> list:
+        return [self.variables[name] == self.literal(name, value) for name, value in sorted(context.items())]
+
+    def check(self, *constraints):
+        solver = z3.Solver(ctx=self.context)
+        solver.set(rlimit=100_000)
+        solver.add(*self.domain, *constraints)
+        status = solver.check()
+        return status, solver.model() if status == z3.sat else None

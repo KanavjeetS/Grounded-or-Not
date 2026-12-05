@@ -116,6 +116,17 @@ def test_policy_ir_schema_copies_match():
     )
 
 
+def test_invalid_ontology_bounds_are_rejected(tmp_path):
+    (tmp_path / "policy.txt").write_text("Policy.", encoding="utf-8")
+    snapshot = compile_text_policies(tmp_path)
+    rules = {"schema_version": "0.1", "ontology": {"days": {"type": "integer", "minimum": 10, "maximum": 2}}, "rules": []}
+    assert any("minimum exceeds maximum" in error for error in validate_rules(rules, snapshot))
+    rules["ontology"]["days"] = {"type": "integer", "minimum": 0.5}
+    assert any("invalid numeric type" in error for error in validate_rules(rules, snapshot))
+    rules["ontology"]["days"] = {"type": "string", "minimum": 0}
+    assert validate_rules(rules, snapshot)
+
+
 def test_validate_rules_cli_checks_snapshot_integrity(tmp_path):
     policies = tmp_path / "policies"
     policies.mkdir()

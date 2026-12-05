@@ -3,6 +3,7 @@
   "ontology": {
     "days_since_delivery": {
       "type": "integer",
+      "minimum": 0,
       "unit": "calendar_day",
       "anchor": "delivery"
     },

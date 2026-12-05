@@ -90,6 +90,16 @@ def validate_rules(rule_set: dict, snapshot: dict) -> list[str]:
 
     errors = []
     ontology = rule_set["ontology"]
+    for name, definition in ontology.items():
+        for bound in ("minimum", "maximum"):
+            if bound in definition:
+                value = definition[bound]
+                numeric = type(value) is int or (type(value) is float and math.isfinite(value))
+                if not numeric or (definition["type"] == "integer" and type(value) is not int):
+                    errors.append(f"Ontology {name!r}: {bound} has an invalid numeric type.")
+        if ("minimum" in definition and "maximum" in definition and
+            definition["minimum"] > definition["maximum"]):
+            errors.append(f"Ontology {name!r}: minimum exceeds maximum.")
     clauses = {clause["clause_id"]: clause for clause in snapshot["clauses"]}
     documents = {doc["document_id"]: doc for doc in snapshot["documents"]}
     rule_ids = [rule["rule_id"] for rule in rule_set["rules"]]

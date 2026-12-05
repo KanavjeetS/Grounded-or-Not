@@ -1,0 +1,84 @@
+import React, { useEffect, useRef, useState } from 'react';
+
+type Scenario = { facts: Record<string, unknown>; matching_rules: string[]; blocking_exceptions: string[] };
+type Analysis = {
+  status: string;
+  reason?: string;
+  conflicting_rules?: string[];
+  allowed_example?: Scenario | null;
+  denied_example?: Scenario | null;
+  example?: Scenario;
+  sources: { rule_id: string; clause: string; text: string }[];
+};
+
+function ScenarioView({ title, scenario }: { title: string; scenario: Scenario }) {
+  return <div className="scenario"><strong>{title}</strong><dl>{Object.entries(scenario.facts).map(([key, value]) =>
+    <React.Fragment key={key}><dt>{key}</dt><dd>{String(value)}</dd></React.Fragment>)}</dl>
+    <p>Matching rules: {scenario.matching_rules.join(', ') || 'none'}</p>
+    {scenario.blocking_exceptions.length > 0 && <p>Blocking exceptions: {scenario.blocking_exceptions.join(', ')}</p>}</div>;
+}
+
+export default function ActionAnalyzer({ snapshot, rules }: { snapshot: object | null; rules: object | null }) {
+  const [subject, setSubject] = useState('customer');
+  const [action, setAction] = useState('');
+  const [objectName, setObjectName] = useState('item');
+  const [context, setContext] = useState('{}');
+  const [asOf, setAsOf] = useState('');
+  const [result, setResult] = useState<Analysis | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const requestId = useRef(0);
+
+  useEffect(() => {
+    requestId.current += 1;
+    setResult(null);
+    setError('');
+    setBusy(false);
+  }, [snapshot, rules]);
+
+  async function analyze(event: React.FormEvent) {
+    event.preventDefault();
+    if (!snapshot || !rules) return;
+    setError('');
+    setResult(null);
+    setBusy(true);
+    const currentRequest = ++requestId.current;
+    try {
+      const facts: unknown = JSON.parse(context);
+      if (typeof facts !== 'object' || facts === null || Array.isArray(facts)) throw new Error('Customer context must be a JSON object.');
+      const response = await fetch('/v1/action-analysis', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ snapshot, rules, subject: subject.trim(), action: action.trim(), object: objectName.trim(), customer_context: facts, as_of: asOf || null }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'The action request is invalid.');
+      if (currentRequest === requestId.current) setResult(body);
+    } catch (cause) {
+      if (currentRequest === requestId.current) setError(cause instanceof Error ? cause.message : 'Unable to analyze this action.');
+    } finally {
+      if (currentRequest === requestId.current) setBusy(false);
+    }
+  }
+
+  return <section className="action-analysis"><p className="eyebrow">DRAFT RULE ANALYSIS</p><h3>Analyze an action</h3>
+    <p className="sub">Use the loaded snapshot and rules to explore what the policy permits under specific customer facts.</p>
+    <div className="explorer-grid"><form onSubmit={analyze}>
+      <label htmlFor="analysis-subject">SUBJECT</label><input id="analysis-subject" value={subject} onChange={event => { setSubject(event.target.value); setResult(null); }} disabled={busy} required />
+      <label htmlFor="analysis-action">ACTION</label><input id="analysis-action" value={action} onChange={event => { setAction(event.target.value); setResult(null); }} placeholder="e.g. receive_refund" disabled={busy} required />
+      <label htmlFor="analysis-object">OBJECT</label><input id="analysis-object" value={objectName} onChange={event => { setObjectName(event.target.value); setResult(null); }} disabled={busy} required />
+      <label htmlFor="analysis-context">CUSTOMER CONTEXT JSON</label><textarea id="analysis-context" value={context} onChange={event => { setContext(event.target.value); setResult(null); }} disabled={busy} rows={5} />
+      <label htmlFor="analysis-date">AS-OF DATE (WHEN RULES ARE DATED)</label><input id="analysis-date" type="date" value={asOf} onChange={event => { setAsOf(event.target.value); setResult(null); }} disabled={busy} />
+      <button disabled={!snapshot || !rules || !subject.trim() || !action.trim() || !objectName.trim() || busy}>{busy ? 'Analyzing…' : 'Analyze action'}</button>
+      {!snapshot || !rules ? <p className="sub">Load a snapshot and rules above to run this analysis.</p> : null}
+      {error && <p className="error" role="alert">{error}</p>}
+    </form><div aria-live="polite">{result ? <><p className="label">RESULT WITHIN THE SUPPLIED RULES</p><h3 className="analysis-status">{result.status.toLowerCase().replaceAll('_', ' ')}</h3><p className="sub">Coverage of the source policy has not been verified.</p>
+      {result.reason && <p className="sub">{result.reason}</p>}
+      {result.conflicting_rules && <p className="error">Conflicting rules: {result.conflicting_rules.join(', ')}</p>}
+      {result.example && <ScenarioView title="Example overlap" scenario={result.example} />}
+      {result.allowed_example && <ScenarioView title="Example allowed scenario" scenario={result.allowed_example} />}
+      {result.denied_example && <ScenarioView title="Example denied scenario" scenario={result.denied_example} />}
+      {result.sources.map((source, index) => <div className="evidence" key={`${source.rule_id}-${source.clause}-${index}`}><span>{source.rule_id} · {source.clause}</span><blockquote>{source.text}</blockquote></div>)}
+    </> : <p className="sub">Results and example scenarios will appear here.</p>}</div></div>
+    <p className="disclaimer">This analyzes proposed rules and supplied facts. It does not verify an answer or approve the policy.</p>
+  </section>;
+}

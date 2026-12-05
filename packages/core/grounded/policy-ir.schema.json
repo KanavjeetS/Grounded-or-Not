@@ -15,9 +15,14 @@
           "type": {"enum": ["integer", "number", "boolean", "string", "enum"]},
           "values": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"}},
           "unit": {"type": "string", "minLength": 1},
-          "anchor": {"type": "string", "minLength": 1}
+          "anchor": {"type": "string", "minLength": 1},
+          "minimum": {"type": "number"},
+          "maximum": {"type": "number"}
         },
-        "allOf": [{"if": {"properties": {"type": {"const": "enum"}}}, "then": {"required": ["values"]}}],
+        "allOf": [
+          {"if": {"properties": {"type": {"const": "enum"}}}, "then": {"required": ["values"]}},
+          {"if": {"properties": {"type": {"enum": ["boolean", "string", "enum"]}}}, "then": {"not": {"anyOf": [{"required": ["minimum"]}, {"required": ["maximum"]}]}}}
+        ],
         "additionalProperties": false
       }
     },

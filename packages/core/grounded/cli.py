@@ -15,6 +15,7 @@ from grounded.rule_analysis import analyze_rules
 from grounded.evidence import close_evidence
 from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
 from grounded.retrieval import build_index, search_index
+from grounded.action_reasoning import analyze_action
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -187,6 +188,28 @@ def search_policy(
     except RuntimeError as error:
         typer.echo(f"Search runtime failed: {error}", err=True)
         raise typer.Exit(3) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("analyze-action")
+def analyze_policy_action(
+    rules: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    snapshot: Path = typer.Option(..., "--snapshot", exists=True, dir_okay=False, readable=True),
+    subject: str = typer.Option(..., "--subject"),
+    action: str = typer.Option(..., "--action"),
+    object_name: str = typer.Option(..., "--object"),
+    context: Path = typer.Option(None, "--context", exists=True, dir_okay=False, readable=True),
+    as_of: str = typer.Option(None, "--as-of", help="Policy date in YYYY-MM-DD format."),
+) -> None:
+    """Analyze a structured action using draft policy rules."""
+    try:
+        rule_set = json.loads(rules.read_text(encoding="utf-8"))
+        customer_context = json.loads(context.read_text(encoding="utf-8")) if context else {}
+        result = analyze_action(read_draft_snapshot(snapshot), rule_set, subject, action, object_name,
+                                customer_context, as_of)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        typer.echo(f"Unable to analyze action: {error}", err=True)
+        raise typer.Exit(2) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 

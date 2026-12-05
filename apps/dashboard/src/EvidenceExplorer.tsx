@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import ActionAnalyzer from './ActionAnalyzer';
 
 type Closure = {
   snapshot_status: string;
@@ -24,8 +25,14 @@ export default function EvidenceExplorer() {
   const [result, setResult] = useState<Closure | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const requestId = useRef(0);
+  const snapshotReadId = useRef(0);
+  const rulesReadId = useRef(0);
 
-  async function readFile(file: File | undefined, setValue: (value: object | null) => void) {
+  async function readFile(file: File | undefined, setValue: (value: object | null) => void, readId: React.MutableRefObject<number>) {
+    const currentRead = ++readId.current;
+    requestId.current += 1;
+    setBusy(false);
     setValue(null);
     setResult(null);
     setSearchSummary(null);
@@ -34,9 +41,9 @@ export default function EvidenceExplorer() {
     try {
       const parsed: unknown = JSON.parse(await file.text());
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('Choose a JSON object.');
-      setValue(parsed);
+      if (currentRead === readId.current) setValue(parsed);
     } catch {
-      setError(`Could not read ${file.name} as a JSON object.`);
+      if (currentRead === readId.current) setError(`Could not read ${file.name} as a JSON object.`);
     }
   }
 
@@ -47,6 +54,7 @@ export default function EvidenceExplorer() {
     setResult(null);
     setSearchSummary(null);
     setBusy(true);
+    const currentRequest = ++requestId.current;
     try {
       const response = await fetch(searchMode ? '/v1/search' : '/v1/evidence', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -56,6 +64,7 @@ export default function EvidenceExplorer() {
       });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'The evidence request is invalid.');
+      if (currentRequest !== requestId.current) return;
       if (searchMode) {
         setSearchSummary(body);
         setResult(body.closure);
@@ -63,21 +72,21 @@ export default function EvidenceExplorer() {
         setResult(body);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to inspect evidence.');
+      if (currentRequest === requestId.current) setError(cause instanceof Error ? cause.message : 'Unable to inspect evidence.');
     } finally {
-      setBusy(false);
+      if (currentRequest === requestId.current) setBusy(false);
     }
   }
 
   return <section className="card explorer"><p className="eyebrow">POLICY STUDIO · DRAFT</p><h2>Inspect linked evidence</h2>
     <p className="sub">Load a draft snapshot and proposed rules to see the clauses connected to an action or seed clause.</p>
     <div className="explorer-grid"><form onSubmit={inspect}>
-      <label htmlFor="snapshot-file">DRAFT SNAPSHOT JSON</label><input id="snapshot-file" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], setSnapshot)} required />
-      <label htmlFor="rules-file">RULES JSON</label><input id="rules-file" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], setRules)} required />
-      <label className="search-toggle"><input type="checkbox" checked={searchMode} onChange={event => { setSearchMode(event.target.checked); setResult(null); setSearchSummary(null); }} /> Search a local lexical index</label>
-      {searchMode && <><label htmlFor="index-path">LOCAL INDEX DIRECTORY</label><input id="index-path" value={indexPath} onChange={event => setIndexPath(event.target.value)} required /><label htmlFor="search-query">SEARCH TEXT</label><input id="search-query" value={query} onChange={event => setQuery(event.target.value)} required /></>}
-      <label htmlFor="action">POLICY ACTION</label><input id="action" placeholder="e.g. receive_refund" value={action} onChange={event => setAction(event.target.value)} />
-      {!searchMode && <><label htmlFor="clause">SEED CLAUSE ID (OPTIONAL)</label><input id="clause" value={clause} onChange={event => setClause(event.target.value)} /></>}
+      <label htmlFor="snapshot-file">DRAFT SNAPSHOT JSON</label><input id="snapshot-file" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], setSnapshot, snapshotReadId)} required />
+      <label htmlFor="rules-file">RULES JSON</label><input id="rules-file" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], setRules, rulesReadId)} required />
+      <label className="search-toggle"><input type="checkbox" checked={searchMode} disabled={busy} onChange={event => { setSearchMode(event.target.checked); setResult(null); setSearchSummary(null); }} /> Search a local lexical index</label>
+      {searchMode && <><label htmlFor="index-path">LOCAL INDEX DIRECTORY</label><input id="index-path" value={indexPath} disabled={busy} onChange={event => { setIndexPath(event.target.value); setResult(null); }} required /><label htmlFor="search-query">SEARCH TEXT</label><input id="search-query" value={query} disabled={busy} onChange={event => { setQuery(event.target.value); setResult(null); }} required /></>}
+      <label htmlFor="action">POLICY ACTION</label><input id="action" placeholder="e.g. receive_refund" value={action} disabled={busy} onChange={event => { setAction(event.target.value); setResult(null); }} />
+      {!searchMode && <><label htmlFor="clause">SEED CLAUSE ID (OPTIONAL)</label><input id="clause" value={clause} disabled={busy} onChange={event => { setClause(event.target.value); setResult(null); }} /></>}
       <button disabled={!snapshot || !rules || (searchMode ? !indexPath.trim() || !query.trim() : !action.trim() && !clause.trim()) || busy}>{busy ? 'Inspecting…' : 'Inspect evidence'}</button>
       {error && <p className="error" role="alert">{error}</p>}
     </form><div aria-live="polite">{result ? <>{searchSummary && <><p className="sub">{searchSummary.match_count} lexical matches{searchSummary.candidate_truncated ? ' · candidate limit reached' : ''}. Results are candidates for review.</p><ol className="candidate-list">{searchSummary.candidates.map(item => <li key={item.clause}>{item.clause} · score {item.score.toFixed(6)}</li>)}</ol></>}<p className="label">{result.evidence.length} LINKED CLAUSES · {result.snapshot_status.toUpperCase()}</p>
@@ -85,5 +94,6 @@ export default function EvidenceExplorer() {
       {result.evidence.map(item => <div className="evidence" key={item.clause}><span>{item.document} · {item.roles.join(', ')}</span><blockquote>{item.text}</blockquote><p className="foot">{item.clause}<br/>Characters {item.chars[0]}–{item.chars[1]}{item.rules.length > 0 && <> · {item.rules.join(', ')}</>}</p></div>)}
     </> : <p className="sub">Linked clauses will appear here after inspection.</p>}</div></div>
     <p className="disclaimer">This view follows links in the supplied draft rules. Human review and policy publication are still required.</p>
+    <ActionAnalyzer snapshot={snapshot} rules={rules} />
   </section>;
 }

@@ -1,0 +1,122 @@
+"""Analyze a structured action against a draft permission rule set."""
+
+import z3
+
+from grounded.policy import validate_draft_snapshot, validate_rules
+from grounded.symbolic import SymbolicPolicy, is_effective, parse_as_of, validate_context
+
+
+def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, object_name: str,
+                   context: dict | None = None, as_of: str | None = None) -> dict:
+    """Find allowed and denied scenarios under a supplied partial context.
+
+    This is a diagnostic over draft rules, not a verdict on natural-language text.
+    Unsupported precedence and ambiguous permission/prohibition overlaps stop the
+    analysis instead of being resolved implicitly.
+    """
+    validate_draft_snapshot(snapshot)
+    errors = validate_rules(rule_set, snapshot)
+    if errors:
+        raise ValueError("Invalid rule set: " + " ".join(errors))
+    if not all(isinstance(value, str) and value.strip() for value in (subject, action, object_name)):
+        raise ValueError("Subject, action, and object must be nonempty strings.")
+    context = validate_context(rule_set["ontology"], context)
+    relevant = sorted((rule for rule in rule_set["rules"] if
+                       (rule["subject"], rule["action"], rule["object"]) == (subject, action, object_name)),
+                      key=lambda rule: rule["rule_id"])
+    when = parse_as_of(relevant, as_of)
+    active = [rule for rule in relevant if is_effective(rule, when)]
+    clauses = {clause["clause_id"]: clause for clause in snapshot["clauses"]}
+    documents = {document["document_id"]: document["text"] for document in snapshot["documents"]}
+    sources = []
+    for rule in active:
+        for source in sorted(rule["source"], key=lambda item: (item["clause"], item["chars"])):
+            clause = clauses[source["clause"]]
+            start, end = source["chars"]
+            sources.append({"rule_id": rule["rule_id"], "kind": rule["kind"], "clause": source["clause"],
+                            "document": clause["document_id"], "chars": source["chars"],
+                            "text": documents[clause["document_id"]][start:end]})
+    result = {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"], "snapshot_status": snapshot["status"],
+              "analysis_scope": "supplied_rules", "coverage_verified": False,
+              "subject": subject, "action": action, "object": object_name, "as_of": as_of,
+              "governing_rules": [rule["rule_id"] for rule in active], "sources": sources}
+    if not active:
+        return {**result, "status": "UNGOVERNED", "reason": "No active supplied rules match this action."}
+    if any(rule["review"]["status"] == "rejected" for rule in active):
+        return {**result, "status": "UNSUPPORTED_RULESET", "reason": "Rejected rules must be resolved before action analysis."}
+    permissions = [rule for rule in active if rule["kind"] == "PERMISSION"]
+    prohibitions = [rule for rule in active if rule["kind"] == "PROHIBITION"]
+    if len(permissions) + len(prohibitions) != len(active) or not permissions:
+        return {**result, "status": "UNSUPPORTED_RULESET", "reason": "Action analysis requires permission and prohibition rules with at least one permission."}
+
+    all_rules = {rule["rule_id"]: rule for rule in rule_set["rules"]}
+    if any(rule["overridden_by"] for rule in relevant) or any(rule["exceptions"] for rule in prohibitions):
+        return {**result, "status": "UNSUPPORTED_RULESET", "reason": "Override precedence and nested exceptions are not implemented."}
+    for permission in permissions:
+        for target in permission["exceptions"]:
+            exception = all_rules[target]
+            if (exception["kind"] != "PROHIBITION" or
+                (exception["subject"], exception["action"], exception["object"]) != (subject, action, object_name) or
+                exception["exceptions"] or exception["overridden_by"]):
+                return {**result, "status": "UNSUPPORTED_RULESET", "reason": "An exception has unsupported type, scope, or nested precedence."}
+
+    symbolic = SymbolicPolicy(rule_set["ontology"])
+    expressions = {rule["rule_id"]: symbolic.predicate(rule) for rule in active}
+    context_terms = symbolic.context_terms(context)
+    active_ids = set(expressions)
+    relevant_variables = set(context)
+    for rule in active:
+        relevant_variables.update(rule.get("applies_to", {}))
+        relevant_variables.update(condition["var"] for condition in rule["conditions"])
+
+    def scenario(model) -> dict:
+        facts = {}
+        for name in sorted(relevant_variables):
+            value = model.eval(symbolic.variables[name], model_completion=True)
+            kind = rule_set["ontology"][name]["type"]
+            if kind == "boolean":
+                facts[name] = z3.is_true(value)
+            elif kind == "integer":
+                facts[name] = value.as_long()
+            elif kind == "number":
+                fraction = value.as_fraction()
+                facts[name] = fraction.numerator if fraction.denominator == 1 else str(fraction)
+            else:
+                facts[name] = value.as_string()
+        matching = [rule["rule_id"] for rule in active if z3.is_true(model.eval(expressions[rule["rule_id"]], model_completion=True))]
+        blocked = sorted({target for rule in permissions if rule["rule_id"] in matching
+                          for target in rule["exceptions"] if target in active_ids and target in matching})
+        return {"facts": facts, "matching_rules": matching, "blocking_exceptions": blocked}
+
+    for permission in permissions:
+        for prohibition in prohibitions:
+            if prohibition["rule_id"] in permission["exceptions"]:
+                continue
+            status, model = symbolic.check(*context_terms, expressions[permission["rule_id"]], expressions[prohibition["rule_id"]])
+            if status == z3.unknown:
+                return {**result, "status": "UNKNOWN", "reason": "The solver reached its resource limit while checking precedence."}
+            if status == z3.sat:
+                return {**result, "status": "AMBIGUOUS", "reason": "Overlapping permission and prohibition lack explicit precedence.",
+                        "conflicting_rules": [permission["rule_id"], prohibition["rule_id"]], "example": scenario(model)}
+
+    effective_permissions = []
+    for permission in permissions:
+        exceptions = [expressions[target] for target in permission["exceptions"] if target in active_ids]
+        if exceptions:
+            effective_permissions.append(z3.And(expressions[permission["rule_id"]], z3.Not(z3.Or(exceptions))))
+        else:
+            effective_permissions.append(expressions[permission["rule_id"]])
+    allowed = z3.Or(effective_permissions)
+    allow_status, allow_model = symbolic.check(*context_terms, allowed)
+    deny_status, deny_model = symbolic.check(*context_terms, z3.Not(allowed))
+    if allow_status == z3.unknown or deny_status == z3.unknown:
+        return {**result, "status": "UNKNOWN", "reason": "The solver reached its resource limit."}
+    if allow_status == z3.sat and deny_status == z3.sat:
+        status = "DEPENDS_ON_CONTEXT"
+    elif allow_status == z3.sat:
+        status = "ALWAYS_ALLOWED"
+    else:
+        status = "ALWAYS_DENIED"
+    return {**result, "status": status,
+            "allowed_example": scenario(allow_model) if allow_model is not None else None,
+            "denied_example": scenario(deny_model) if deny_model is not None else None}
