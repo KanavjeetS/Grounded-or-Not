@@ -1,0 +1,2 @@
+# Example clause hashes and spans depend on exact source bytes across platforms.
+examples/refunds/policies/*.txt text eol=lf
