@@ -1,14 +1,58 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import report from '../../../packages/core/grounded/sample_report.json';
+import sample from '../../../packages/core/grounded/sample_report.json';
 import './style.css';
 
+type Report = {
+  answer: string;
+  answer_verdict: string;
+  claims: { claim_id: string; text: string; verdict: string; evidence: { clause: string; role: string; text: string }[]; no_evidence_reason?: string }[];
+  provenance: { snapshot: string; degraded: boolean };
+};
+
+function label(value: string) {
+  return value.toLowerCase().replaceAll('_', ' ');
+}
+
 function App() {
-  const claim = report.claims[0];
-  return <main><header><div className="brand"><span className="mark">G</span> Grounded <span className="muted">or Not</span></div><span className="sample">SAMPLE REPORT</span></header>
+  const [policy, setPolicy] = useState('Unused items in original packaging can be returned within 14 days of delivery. Final-sale and clearance items are not refundable.');
+  const [question, setQuestion] = useState('Can I return my clearance jacket for a refund?');
+  const [answer, setAnswer] = useState(sample.answer);
+  const [report, setReport] = useState<Report>(sample);
+  const [isSample, setIsSample] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function check(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/v1/verify', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ policy, question, answer }),
+      });
+      if (!response.ok) throw new Error(`Verification request failed (${response.status}).`);
+      setReport(await response.json());
+      setIsSample(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to reach the local verification service.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <main><header><div className="brand"><span className="mark">G</span> Grounded <span className="muted">or Not</span></div><span className="sample">{isSample ? 'SAMPLE REPORT' : 'LOCAL REVIEW'}</span></header>
     <section className="intro"><p className="eyebrow">VERIFICATION WORKSPACE</p><h1>Evidence you can follow.</h1><p>Explore how a customer support answer compares with its governing policy.</p></section>
-    <div className="layout"><section className="card"><div className="cardhead"><div><p className="eyebrow">ANSWER REVIEW</p><h2>Clearance item refund</h2></div><span className="badge">Policy violation</span></div><p className="label">CUSTOMER QUESTION</p><p>Can I return my clearance jacket for a refund?</p><p className="label">ASSISTANT ANSWER</p><div className="answer">{report.answer}</div><div className="claim"><span className="dot"/><div><strong>Contradicted</strong><p>The claim conflicts with the clearance exception.</p></div></div></section>
-    <aside className="card"><p className="eyebrow">EVIDENCE</p><h2>Why this was flagged</h2><p className="sub">The governing policy excludes clearance items from refunds.</p><div className="evidence"><span>REFUNDS POLICY · §4.3</span><blockquote>{claim.evidence[0].text}</blockquote></div><p className="label">RULE TRACE</p><ol><li>Refund eligibility rule considered</li><li>Clearance exception applies</li><li>Claim contradicts the policy</li></ol><p className="foot">Example data · {report.provenance.snapshot}</p></aside></div><p className="disclaimer">This is a fixed example report. Live verification is under development.</p></main>;
+    <div className="layout"><section className="card"><div className="cardhead"><div><p className="eyebrow">PLAYGROUND</p><h2>Check an answer</h2></div></div>
+      <form onSubmit={check}><label htmlFor="policy">POLICY TEXT</label><textarea id="policy" required value={policy} onChange={event => setPolicy(event.target.value)} rows={5}/><label htmlFor="question">CUSTOMER QUESTION</label><textarea id="question" value={question} onChange={event => setQuestion(event.target.value)} rows={2}/><label htmlFor="answer">ASSISTANT ANSWER</label><textarea id="answer" required value={answer} onChange={event => setAnswer(event.target.value)} rows={3}/><button disabled={busy}>{busy ? 'Checking…' : 'Check answer'}</button></form>
+      {error && <p className="error" role="alert">{error} Start the local API using the README instructions.</p>}
+    </section>
+    <aside className="card" aria-live="polite"><div className="cardhead"><div><p className="eyebrow">VERIFICATION REPORT</p><h2>{isSample ? 'Example result' : 'Review result'}</h2></div><span className="badge">{label(report.answer_verdict)}</span></div>
+      <p className="label">ANSWER REVIEWED</p><div className="answer">{report.answer}</div>
+      {report.claims.map(claim => <div key={claim.claim_id}><div className="claim"><span className="dot"/><div><strong>{label(claim.verdict)}</strong><p>{claim.text}</p></div></div>{claim.no_evidence_reason && <p className="sub">{claim.no_evidence_reason}</p>}{claim.evidence.map(evidence => <div className="evidence" key={`${evidence.clause}-${evidence.role}`}><span>{evidence.clause} · {evidence.role}</span><blockquote>{evidence.text}</blockquote></div>)}</div>)}
+      <p className="foot">Snapshot · {report.provenance.snapshot}</p></aside></div>
+    <p className="disclaimer">{isSample ? 'This example report is fixed.' : 'The current verification pipeline routes all answers to review while evidence checks are under development.'}</p></main>;
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

@@ -16,6 +16,13 @@ npm install
 npm run dev
 ```
 
-The sample uses fictional policy text and returns a fixed report. It does not evaluate arbitrary answers.
+The initial dashboard report uses fictional policy text and is fixed. To submit your own text to the development pipeline, install the server extra and start the API in a separate terminal:
 
-The versioned request and report contracts are in `schemas/`. The report schema is also packaged with the CLI. Run `python -m pip install -e ".[dev]"` followed by `python -m pytest tests` to check the sample and contracts.
+```powershell
+.\.venv\Scripts\python -m pip install -e ".[server]"
+.\.venv\Scripts\python -m uvicorn grounded.api:app --host 127.0.0.1 --port 8000
+```
+
+The dashboard sends the form to this local service through Vite. The service is for local development and has no authentication. For the CLI, run `grounded check --policy policy.txt --answer answer.txt --question question.txt`. The question is optional, and `--format table` provides a concise display. The check exits with code 30 for review. Until evidence verification is implemented, every submitted answer is retained as one claim and receives `ABSTAIN` and `NEEDS_REVIEW`. Risk is unscored and reports are marked degraded.
+
+The versioned request and report contracts are in `schemas/`. The report schema is also packaged with the CLI. Run `python -m pip install -e ".[dev,server]"` followed by `python -m pytest tests` to check the pipeline and contracts.
