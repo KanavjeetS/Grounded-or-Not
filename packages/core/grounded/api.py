@@ -53,6 +53,7 @@ class ActionAnalysisRequest(BaseModel):
     object: str = Field(min_length=1, max_length=500)
     customer_context: dict | None = None
     as_of: str | None = Field(default=None, max_length=10)
+    assumptions: list[dict] = Field(default_factory=list)
 
 
 app = FastAPI(title="Grounded local development API", version="0.1.0")
@@ -102,6 +103,6 @@ def search(request: SearchRequest) -> dict:
 def action_analysis(request: ActionAnalysisRequest) -> dict:
     try:
         return analyze_action(request.snapshot, request.rules, request.subject, request.action,
-                              request.object, request.customer_context, request.as_of)
+                              request.object, request.customer_context, request.as_of, request.assumptions)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

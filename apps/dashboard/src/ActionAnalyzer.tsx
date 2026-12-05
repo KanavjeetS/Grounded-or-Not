@@ -23,6 +23,7 @@ export default function ActionAnalyzer({ snapshot, rules }: { snapshot: object |
   const [action, setAction] = useState('');
   const [objectName, setObjectName] = useState('item');
   const [context, setContext] = useState('{}');
+  const [assumptions, setAssumptions] = useState('[]');
   const [asOf, setAsOf] = useState('');
   const [result, setResult] = useState<Analysis | null>(null);
   const [error, setError] = useState('');
@@ -46,9 +47,11 @@ export default function ActionAnalyzer({ snapshot, rules }: { snapshot: object |
     try {
       const facts: unknown = JSON.parse(context);
       if (typeof facts !== 'object' || facts === null || Array.isArray(facts)) throw new Error('Customer context must be a JSON object.');
+      const constraints: unknown = JSON.parse(assumptions);
+      if (!Array.isArray(constraints)) throw new Error('Assumptions must be a JSON array.');
       const response = await fetch('/v1/action-analysis', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ snapshot, rules, subject: subject.trim(), action: action.trim(), object: objectName.trim(), customer_context: facts, as_of: asOf || null }),
+        body: JSON.stringify({ snapshot, rules, subject: subject.trim(), action: action.trim(), object: objectName.trim(), customer_context: facts, assumptions: constraints, as_of: asOf || null }),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'The action request is invalid.');
@@ -67,6 +70,7 @@ export default function ActionAnalyzer({ snapshot, rules }: { snapshot: object |
       <label htmlFor="analysis-action">ACTION</label><input id="analysis-action" value={action} onChange={event => { setAction(event.target.value); setResult(null); }} placeholder="e.g. receive_refund" disabled={busy} required />
       <label htmlFor="analysis-object">OBJECT</label><input id="analysis-object" value={objectName} onChange={event => { setObjectName(event.target.value); setResult(null); }} disabled={busy} required />
       <label htmlFor="analysis-context">CUSTOMER CONTEXT JSON</label><textarea id="analysis-context" value={context} onChange={event => { setContext(event.target.value); setResult(null); }} disabled={busy} rows={5} />
+      <label htmlFor="analysis-assumptions">ASSUMPTIONS JSON (OPTIONAL)</label><textarea id="analysis-assumptions" value={assumptions} onChange={event => { setAssumptions(event.target.value); setResult(null); }} disabled={busy} rows={4} />
       <label htmlFor="analysis-date">AS-OF DATE (WHEN RULES ARE DATED)</label><input id="analysis-date" type="date" value={asOf} onChange={event => { setAsOf(event.target.value); setResult(null); }} disabled={busy} />
       <button disabled={!snapshot || !rules || !subject.trim() || !action.trim() || !objectName.trim() || busy}>{busy ? 'Analyzing…' : 'Analyze action'}</button>
       {!snapshot || !rules ? <p className="sub">Load a snapshot and rules above to run this analysis.</p> : null}

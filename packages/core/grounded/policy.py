@@ -19,6 +19,56 @@ def _hash(text: str) -> str:
     return sha256(text.encode("utf-8")).hexdigest()
 
 
+def _value_errors(ontology: dict, variable: str, value: object, location: str) -> list[str]:
+    definition = ontology.get(variable)
+    if definition is None:
+        return [f"{location}: unknown ontology variable {variable!r}."]
+    kind = definition["type"]
+    valid = {
+        "integer": lambda: type(value) is int,
+        "number": lambda: type(value) is int or (type(value) is float and math.isfinite(value)),
+        "boolean": lambda: type(value) is bool,
+        "string": lambda: isinstance(value, str),
+        "enum": lambda: isinstance(value, str) and value in definition["values"],
+    }[kind]()
+    return [] if valid else [f"{location}: value {value!r} does not match {variable!r} ({kind})."]
+
+
+def _condition_errors(conditions: list[dict], ontology: dict, location: str) -> list[str]:
+    errors = []
+    for condition in conditions:
+        variable, op, value = condition["var"], condition["op"], condition["value"]
+        definition = ontology.get(variable)
+        if op == "in":
+            if not isinstance(value, list) or not value:
+                errors.append(f"{location}: 'in' requires a nonempty list.")
+                continue
+            values = value
+        else:
+            values = [value]
+        for item in values:
+            errors.extend(_value_errors(ontology, variable, item, location))
+        if definition:
+            if op in {"<", "<=", ">", ">="} and definition["type"] not in {"integer", "number"}:
+                errors.append(f"{location}: {op} requires a numeric variable.")
+            for attribute in ("unit", "anchor"):
+                if condition.get(attribute) != definition.get(attribute):
+                    errors.append(f"{location}: {attribute} does not match ontology for {variable!r}.")
+    return errors
+
+
+def validate_assumptions(conditions: list[dict], ontology: dict) -> list[str]:
+    """Validate diagnostic constraints using the same schema and types as rule conditions."""
+    schema = json.loads(files("grounded").joinpath("policy-ir.schema.json").read_text(encoding="utf-8"))
+    array_schema = {"$schema": schema["$schema"], "$defs": schema["$defs"],
+                    "type": "array", "items": {"$ref": "#/$defs/condition"}}
+    errors = list(Draft202012Validator(array_schema).iter_errors(conditions))
+    if errors:
+        return [f"assumptions {'.'.join(map(str, error.absolute_path))}: {error.message}"
+                for error in sorted(errors, key=lambda item: list(map(str, item.absolute_path)))]
+    return _condition_errors(conditions, ontology, "assumptions")
+
+
 def compile_text_policies(directory: Path) -> dict:
     """Create a reproducible, unapproved snapshot from a directory of .txt files."""
     if not directory.is_dir():
@@ -106,22 +156,6 @@ def validate_rules(rule_set: dict, snapshot: dict) -> list[str]:
     if len(rule_ids) != len(set(rule_ids)):
         errors.append("Rule IDs must be unique.")
 
-    def check_value(variable: str, value: object, location: str) -> None:
-        definition = ontology.get(variable)
-        if definition is None:
-            errors.append(f"{location}: unknown ontology variable {variable!r}.")
-            return
-        kind = definition["type"]
-        valid = {
-            "integer": lambda: type(value) is int,
-            "number": lambda: type(value) is int or (type(value) is float and math.isfinite(value)),
-            "boolean": lambda: type(value) is bool,
-            "string": lambda: isinstance(value, str),
-            "enum": lambda: isinstance(value, str) and value in definition["values"],
-        }[kind]()
-        if not valid:
-            errors.append(f"{location}: value {value!r} does not match {variable!r} ({kind}).")
-
     for rule in rule_set["rules"]:
         rule_id = rule["rule_id"]
         for relation in ("exceptions", "overridden_by"):
@@ -130,25 +164,8 @@ def validate_rules(rule_set: dict, snapshot: dict) -> list[str]:
                     errors.append(f"{rule_id}: invalid {relation} reference {target!r}.")
         for variable, values in rule.get("applies_to", {}).items():
             for value in values:
-                check_value(variable, value, f"{rule_id} applies_to")
-        for condition in rule["conditions"]:
-            variable, op, value = condition["var"], condition["op"], condition["value"]
-            definition = ontology.get(variable)
-            if op == "in":
-                if not isinstance(value, list) or not value:
-                    errors.append(f"{rule_id}: 'in' requires a nonempty list.")
-                    continue
-                values = value
-            else:
-                values = [value]
-            for item in values:
-                check_value(variable, item, rule_id)
-            if definition:
-                if op in {"<", "<=", ">", ">="} and definition["type"] not in {"integer", "number"}:
-                    errors.append(f"{rule_id}: {op} requires a numeric variable.")
-                for attribute in ("unit", "anchor"):
-                    if condition.get(attribute) != definition.get(attribute):
-                        errors.append(f"{rule_id}: {attribute} does not match ontology for {variable!r}.")
+                errors.extend(_value_errors(ontology, variable, value, f"{rule_id} applies_to"))
+        errors.extend(_condition_errors(rule["conditions"], ontology, rule_id))
         for source in rule["source"]:
             clause = clauses.get(source["clause"])
             if clause is None:

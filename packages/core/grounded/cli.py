@@ -200,13 +200,16 @@ def analyze_policy_action(
     object_name: str = typer.Option(..., "--object"),
     context: Path = typer.Option(None, "--context", exists=True, dir_okay=False, readable=True),
     as_of: str = typer.Option(None, "--as-of", help="Policy date in YYYY-MM-DD format."),
+    assumptions: Path = typer.Option(None, "--assumptions", exists=True, dir_okay=False, readable=True,
+                                    help="JSON array of typed predicate constraints."),
 ) -> None:
     """Analyze a structured action using draft policy rules."""
     try:
         rule_set = json.loads(rules.read_text(encoding="utf-8"))
         customer_context = json.loads(context.read_text(encoding="utf-8")) if context else {}
+        claim_assumptions = json.loads(assumptions.read_text(encoding="utf-8")) if assumptions else []
         result = analyze_action(read_draft_snapshot(snapshot), rule_set, subject, action, object_name,
-                                customer_context, as_of)
+                                customer_context, as_of, claim_assumptions)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to analyze action: {error}", err=True)
         raise typer.Exit(2) from error

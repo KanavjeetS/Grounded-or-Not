@@ -2,12 +2,13 @@
 
 import z3
 
-from grounded.policy import validate_draft_snapshot, validate_rules
+from grounded.policy import validate_assumptions, validate_draft_snapshot, validate_rules
 from grounded.symbolic import SymbolicPolicy, is_effective, parse_as_of, validate_context
 
 
 def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, object_name: str,
-                   context: dict | None = None, as_of: str | None = None) -> dict:
+                   context: dict | None = None, as_of: str | None = None,
+                   assumptions: list[dict] | None = None) -> dict:
     """Find allowed and denied scenarios under a supplied partial context.
 
     This is a diagnostic over draft rules, not a verdict on natural-language text.
@@ -21,6 +22,10 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
     if not all(isinstance(value, str) and value.strip() for value in (subject, action, object_name)):
         raise ValueError("Subject, action, and object must be nonempty strings.")
     context = validate_context(rule_set["ontology"], context)
+    assumptions = [] if assumptions is None else assumptions
+    assumption_errors = validate_assumptions(assumptions, rule_set["ontology"])
+    if assumption_errors:
+        raise ValueError("Invalid assumptions: " + " ".join(assumption_errors))
     relevant = sorted((rule for rule in rule_set["rules"] if
                        (rule["subject"], rule["action"], rule["object"]) == (subject, action, object_name)),
                       key=lambda rule: rule["rule_id"])
@@ -38,8 +43,16 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
                             "text": documents[clause["document_id"]][start:end]})
     result = {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"], "snapshot_status": snapshot["status"],
               "analysis_scope": "supplied_rules", "coverage_verified": False,
-              "subject": subject, "action": action, "object": object_name, "as_of": as_of,
+              "subject": subject, "action": action, "object": object_name, "as_of": as_of, "assumptions": assumptions,
               "governing_rules": [rule["rule_id"] for rule in active], "sources": sources}
+    symbolic = SymbolicPolicy(rule_set["ontology"])
+    context_terms = symbolic.context_terms(context)
+    context_terms.append(symbolic.predicate({"conditions": assumptions}))
+    assumption_status, _ = symbolic.check(*context_terms)
+    if assumption_status == z3.unsat:
+        return {**result, "status": "INCONSISTENT_ASSUMPTIONS", "reason": "Customer context and assumptions cannot both hold within the ontology."}
+    if assumption_status == z3.unknown:
+        return {**result, "status": "UNKNOWN", "reason": "The solver reached its resource limit while checking assumptions."}
     if not active:
         return {**result, "status": "UNGOVERNED", "reason": "No active supplied rules match this action."}
     if any(rule["review"]["status"] == "rejected" for rule in active):
@@ -60,11 +73,10 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
                 exception["exceptions"] or exception["overridden_by"]):
                 return {**result, "status": "UNSUPPORTED_RULESET", "reason": "An exception has unsupported type, scope, or nested precedence."}
 
-    symbolic = SymbolicPolicy(rule_set["ontology"])
     expressions = {rule["rule_id"]: symbolic.predicate(rule) for rule in active}
-    context_terms = symbolic.context_terms(context)
     active_ids = set(expressions)
     relevant_variables = set(context)
+    relevant_variables.update(condition["var"] for condition in assumptions)
     for rule in active:
         relevant_variables.update(rule.get("applies_to", {}))
         relevant_variables.update(condition["var"] for condition in rule["conditions"])

@@ -142,3 +142,59 @@ def test_unconditional_rules_and_exact_rational_values(refund_policy):
     result = analyze(snapshot, rules, {"amount": 1.5})
     assert result["status"] == "ALWAYS_ALLOWED"
     assert result["allowed_example"]["facts"]["amount"] == "3/2"
+
+
+def test_typed_assumptions_find_a_deadline_counterexample(refund_policy):
+    snapshot, rules = refund_policy
+    context = {"item.condition": "unused", "item.packaging": "original", "item.category": "regular"}
+    assumption = {"var": "days_since_delivery", "op": "<=", "value": 30,
+                  "unit": "calendar_day", "anchor": "delivery"}
+    result = analyze_action(snapshot, rules, "customer", "receive_refund", "item", context, assumptions=[assumption])
+    assert result["status"] == "DEPENDS_ON_CONTEXT"
+    assert result["assumptions"] == [assumption]
+    assert 0 <= result["allowed_example"]["facts"]["days_since_delivery"] <= 14
+    assert 14 < result["denied_example"]["facts"]["days_since_delivery"] <= 30
+    assumption["value"] = 14
+    assert analyze_action(snapshot, rules, "customer", "receive_refund", "item", context,
+                          assumptions=[assumption])["status"] == "ALWAYS_ALLOWED"
+
+
+def test_inconsistent_or_invalid_assumptions_are_never_vacuously_proved(refund_policy):
+    snapshot, rules = refund_policy
+    assumption = {"var": "days_since_delivery", "op": "<=", "value": 14,
+                  "unit": "calendar_day", "anchor": "delivery"}
+    result = analyze_action(snapshot, rules, "customer", "receive_refund", "item",
+                            {"days_since_delivery": 20}, assumptions=[assumption])
+    assert result["status"] == "INCONSISTENT_ASSUMPTIONS"
+    unmodeled = analyze_action(snapshot, rules, "customer", "unmodeled_action", "item",
+                               {"days_since_delivery": 20}, assumptions=[assumption])
+    assert unmodeled["status"] == "INCONSISTENT_ASSUMPTIONS"
+    opposite = {**assumption, "op": ">", "value": 14}
+    result = analyze_action(snapshot, rules, "customer", "receive_refund", "item",
+                            assumptions=[assumption, opposite])
+    assert result["status"] == "INCONSISTENT_ASSUMPTIONS"
+    for invalid in ([{**assumption, "value": True}], [{**assumption, "anchor": "purchase"}],
+                    [{**assumption, "var": "unknown"}], [{**assumption, "op": "contains"}], {}):
+        with pytest.raises(ValueError, match="Invalid assumptions"):
+            analyze_action(snapshot, rules, "customer", "receive_refund", "item", assumptions=invalid)
+
+
+def test_assumptions_match_across_cli_and_api(refund_policy, tmp_path):
+    snapshot, rules = refund_policy
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    context = json.loads((base / "eligible-context.json").read_text(encoding="utf-8"))
+    assumptions = json.loads((base / "claim-30-days.json").read_text(encoding="utf-8"))
+    expected = analyze_action(snapshot, rules, "customer", "receive_refund", "item", context, assumptions=assumptions)
+    payload = {"snapshot": snapshot, "rules": rules, "subject": "customer", "action": "receive_refund",
+               "object": "item", "customer_context": context, "assumptions": assumptions}
+    response = TestClient(api).post("/v1/action-analysis", json=payload)
+    assert response.status_code == 200
+    assert response.json() == expected
+    snapshot_file = tmp_path / "snapshot.json"
+    snapshot_file.write_text(json.dumps(snapshot), encoding="utf-8")
+    cli_result = CliRunner().invoke(cli, ["analyze-action", str(base / "rules.json"), "--snapshot", str(snapshot_file),
+                                        "--subject", "customer", "--action", "receive_refund", "--object", "item",
+                                        "--context", str(base / "eligible-context.json"),
+                                        "--assumptions", str(base / "claim-30-days.json")])
+    assert cli_result.exit_code == 0, cli_result.output
+    assert json.loads(cli_result.stdout) == expected

@@ -1,0 +1,9 @@
+[
+  {
+    "var": "days_since_delivery",
+    "op": "<=",
+    "value": 30,
+    "unit": "calendar_day",
+    "anchor": "delivery"
+  }
+]
