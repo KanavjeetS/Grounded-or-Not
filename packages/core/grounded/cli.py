@@ -44,9 +44,11 @@ def check(
         typer.echo("Format must be json or table.", err=True)
         raise typer.Exit(2)
     try:
-        policy_text = policy.read_text(encoding="utf-8")
-        answer_text = answer.read_text(encoding="utf-8")
-        question_text = question.read_text(encoding="utf-8") if question else ""
+        # Decode bytes directly so report offsets refer to the original text,
+        # including CRLF line endings.
+        policy_text = policy.read_bytes().decode("utf-8")
+        answer_text = answer.read_bytes().decode("utf-8")
+        question_text = question.read_bytes().decode("utf-8") if question else ""
         context_data = json.loads(context.read_text(encoding="utf-8")) if context else None
         conversation_data = json.loads(conversation.read_text(encoding="utf-8")) if conversation else None
         report = verify(answer_text, policy_text, question_text,

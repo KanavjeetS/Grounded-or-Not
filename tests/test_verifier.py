@@ -54,3 +54,18 @@ def test_check_cli_context_changes_report_identity(tmp_path):
     assert without["report_id"] != with_context["report_id"]
     context.write_text("not json", encoding="utf-8")
     assert runner.invoke(app, args + ["--context", str(context)]).exit_code == 2
+
+
+def test_cli_preserves_original_line_endings_for_offsets(tmp_path):
+    policy = tmp_path / "policy.txt"
+    answer = tmp_path / "answer.txt"
+    policy.write_bytes(b"A policy.\r\n")
+    original = "First line.\r\n📦 Within two weeks of delivery."
+    answer.write_bytes(original.encode("utf-8"))
+    result = CliRunner().invoke(app, ["check", "--policy", str(policy), "--answer", str(answer)])
+    assert result.exit_code == 30
+    report = json.loads(result.stdout)
+    assert report["answer"] == original
+    duration, = report["claims"][0]["slots"]["durations"]
+    assert original[slice(*duration["span"])] == "Within two weeks"
+    assert original[slice(*duration["anchor_span"])] == "delivery"

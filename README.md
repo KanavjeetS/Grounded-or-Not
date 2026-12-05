@@ -25,6 +25,8 @@ The initial dashboard report uses fictional policy text and is fixed. To submit 
 
 The dashboard sends the form to this local service through Vite. The service is for local development and has no authentication. For the CLI, run `grounded check --policy policy.txt --answer answer.txt --question question.txt`. The question is optional, and `--format table` provides a concise display. The CLI also accepts `--context customer.json` and `--conversation conversation.json`. These values are included in the report identity but are not yet used to decide a verdict. The check exits with code 30 for review. Until evidence verification is implemented, every submitted answer is retained as one claim and receives `ABSTAIN` and `NEEDS_REVIEW`. Risk is unscored and reports are marked degraded.
 
+Reports extract explicit simple day and week durations into claim slots, including comparators, calendar or business-day units, explicit anchors, and half-open Unicode code-point spans. The current extractor leaves ranges, fractions, and ambiguous anchors unresolved. These slots describe the text and do not assert that the duration applies or agrees with the policy. Claim materiality is unclassified until its classifier is available.
+
 ## Draft policy snapshots
 
 Run `grounded compile ./policies --out snapshot.json --no-rules` to create a draft from UTF-8 `.txt` files. Store the output outside the policy folder. The compiler preserves source text and zero-based, half-open Unicode code-point spans for each paragraph, along with content hashes. It rejects unsupported file types and existing output files. The snapshot is a draft with no rules or approvals. Its content hash checks accidental changes and is not a signature.

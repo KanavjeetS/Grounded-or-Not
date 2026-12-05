@@ -17,6 +17,20 @@
   },
   "$defs": {
     "span": {"type": "array", "prefixItems": [{"type": "integer", "minimum": 0}, {"type": "integer", "minimum": 0}], "minItems": 2, "maxItems": 2},
+    "duration": {
+      "type": "object",
+      "required": ["value", "unit", "comparator", "anchor", "span", "anchor_span", "text"],
+      "properties": {
+        "value": {"type": "integer", "minimum": 0},
+        "unit": {"enum": ["calendar_day", "business_day"]},
+        "comparator": {"enum": ["<", "<=", ">", ">=", "==", null]},
+        "anchor": {"enum": ["delivery", "purchase", "request", "order", null]},
+        "span": {"$ref": "#/$defs/span"},
+        "anchor_span": {"anyOf": [{"$ref": "#/$defs/span"}, {"type": "null"}]},
+        "text": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
     "evidence": {
       "type": "object",
       "required": ["clause", "role", "text"],
@@ -30,7 +44,8 @@
         "text": {"type": "string"},
         "answer_span": {"$ref": "#/$defs/span"},
         "verdict": {"enum": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "UNSUPPORTED", "OFF_TOPIC", "NOT_CHECKWORTHY", "ABSTAIN"]},
-        "materiality": {"enum": ["money", "time_limit", "eligibility", "legal_right", "procedure", "informational"]},
+        "materiality": {"enum": ["money", "time_limit", "eligibility", "legal_right", "procedure", "informational", null]},
+        "slots": {"type": "object", "properties": {"durations": {"type": "array", "items": {"$ref": "#/$defs/duration"}}}},
         "confidence": {"type": "number", "minimum": 0, "maximum": 1},
         "decided_by": {"type": "string"},
         "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},

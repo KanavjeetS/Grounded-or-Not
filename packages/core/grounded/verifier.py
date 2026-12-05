@@ -8,6 +8,10 @@ condition during decomposition or asserting an unsupported decision.
 from hashlib import sha256
 import json
 
+from grounded.normalization import extract_durations
+
+PIPELINE_VERSION = "0.2.0-review-only"
+
 
 def verify(answer: str, policy: str, question: str = "", *,
            customer_context: dict | None = None, conversation: list | None = None) -> dict:
@@ -24,7 +28,7 @@ def verify(answer: str, policy: str, question: str = "", *,
     # Include all inputs in the report identity, including the question even though
     # the initial verifier cannot yet use it to determine intent.
     input_bytes = json.dumps(
-        {"answer": answer, "policy": policy, "question": question,
+        {"pipeline": PIPELINE_VERSION, "answer": answer, "policy": policy, "question": question,
          "customer_context": customer_context, "conversation": conversation},
         ensure_ascii=False,
         sort_keys=True,
@@ -43,14 +47,15 @@ def verify(answer: str, policy: str, question: str = "", *,
             "text": answer,
             "answer_span": [0, len(answer)],
             "verdict": "ABSTAIN",
-            "materiality": "informational",
+            "materiality": None,
+            "slots": {"durations": extract_durations(answer)},
             "evidence": [],
             "no_evidence_reason": "Policy compilation and evidence verification are not available yet.",
         }],
         "missing_required_facts": [],
         "provenance": {
             "snapshot": f"sha256:{policy_hash}",
-            "pipeline": "0.1.0-review-only",
+            "pipeline": PIPELINE_VERSION,
             "degraded": True,
         },
     }
