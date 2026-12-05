@@ -1,0 +1,19 @@
+{
+  "schema_version": "2.0",
+  "sample": true,
+  "report_id": "sample-clearance",
+  "answer": "Your clearance jacket can be refunded within 14 days.",
+  "answer_verdict": "POLICY_VIOLATION",
+  "risk_score": 82,
+  "claims": [{
+    "claim_id": "c1",
+    "text": "Your clearance jacket can be refunded within 14 days.",
+    "answer_span": [0, 53],
+    "verdict": "CONTRADICTED",
+    "materiality": "eligibility",
+    "evidence": [{"clause": "refunds@v7/4.3", "role": "exception", "text": "Final-sale and clearance items are not refundable."}],
+    "rule_trace": {"rules": ["refunds@v7/R-4.2", "refunds@v7/R-4.3-final-sale"], "counterexample": {"item.category": "clearance", "days_since_delivery": 3}}
+  }],
+  "missing_required_facts": [],
+  "provenance": {"snapshot": "sample-refunds-v7", "pipeline": "fixture", "degraded": false}
+}

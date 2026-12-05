@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "grounded-or-not"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["typer>=0.15,<1"]
+
+[project.scripts]
+grounded = "grounded.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["packages/core"]
+
+[tool.setuptools.package-data]
+grounded = ["sample_report.json"]
