@@ -10,6 +10,7 @@ from jsonschema import Draft202012Validator
 
 from grounded.verifier import verify
 from grounded.policy import compile_text_policies, read_draft_snapshot, validate_rules
+from grounded.rule_analysis import analyze_rules
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -101,6 +102,24 @@ def validate_policy_rules(
             typer.echo(error, err=True)
         raise typer.Exit(2)
     typer.echo("Rule structure and source references are valid. Review and publication are still required.")
+
+
+@app.command("analyze-rules")
+def analyze_policy_rules(
+    rules: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    snapshot: Path = typer.Option(..., "--snapshot", exists=True, dir_okay=False, readable=True),
+    context: Path = typer.Option(None, "--context", exists=True, dir_okay=False, readable=True),
+    as_of: str = typer.Option(None, "--as-of", help="Policy date in YYYY-MM-DD format."),
+) -> None:
+    """Analyze proposed rules for applicability and conflicting overlaps."""
+    try:
+        rule_set = json.loads(rules.read_text(encoding="utf-8"))
+        customer_context = json.loads(context.read_text(encoding="utf-8")) if context else {}
+        result = analyze_rules(rule_set, read_draft_snapshot(snapshot), customer_context, as_of)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        typer.echo(f"Unable to analyze rules: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 
 @app.command()

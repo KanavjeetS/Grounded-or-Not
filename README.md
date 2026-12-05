@@ -31,4 +31,14 @@ Run `grounded compile ./policies --out snapshot.json --no-rules` to create a dra
 
 The draft Policy IR schema is in `schemas/policy-ir.schema.json`. Run `grounded validate-rules rules.json --snapshot snapshot.json` to check proposed rule types, ontology values, links, and source spans against a snapshot. This structural check does not establish that a rule faithfully represents its source. Human review, policy conflict checks, and publication are under development.
 
+Run `grounded analyze-rules rules.json --snapshot snapshot.json --context customer.json --as-of 2026-12-06` to analyze proposed rules using Z3. Context is an optional JSON object keyed by ontology variable. Supply `--as-of` whenever rules have effective dates. The result reports whether each rule is applicable, inapplicable, possible with missing context, unsatisfiable, outside its effective period, or unknown. It also lists overlapping permissions and prohibitions for the same action and their explicit exception or override links. The analysis uses a bounded solver resource limit and reports unknown when it cannot decide. It does not resolve precedence or certify a policy, and its output is not an answer verdict.
+
+The synthetic refund example exercises this workflow from the repository root:
+
+```powershell
+grounded compile examples/refunds/policies --out refund-snapshot.json --no-rules
+grounded validate-rules examples/refunds/rules.json --snapshot refund-snapshot.json
+grounded analyze-rules examples/refunds/rules.json --snapshot refund-snapshot.json --context examples/refunds/clearance-context.json
+```
+
 The versioned request and report contracts are in `schemas/`. The report schema is also packaged with the CLI. Run `python -m pip install -e ".[dev,server]"` followed by `python -m pytest tests` to check the pipeline and contracts.

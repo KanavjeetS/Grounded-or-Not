@@ -8,6 +8,7 @@ Offsets are zero-based Unicode code-point offsets in the original decoded text.
 from hashlib import sha256
 from importlib.resources import files
 import json
+import math
 from pathlib import Path
 import re
 
@@ -103,7 +104,7 @@ def validate_rules(rule_set: dict, snapshot: dict) -> list[str]:
         kind = definition["type"]
         valid = {
             "integer": lambda: type(value) is int,
-            "number": lambda: type(value) in (int, float),
+            "number": lambda: type(value) is int or (type(value) is float and math.isfinite(value)),
             "boolean": lambda: type(value) is bool,
             "string": lambda: isinstance(value, str),
             "enum": lambda: isinstance(value, str) and value in definition["values"],

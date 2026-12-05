@@ -1,0 +1,113 @@
+{
+  "schema_version": "0.1",
+  "ontology": {
+    "days_since_delivery": {
+      "type": "integer",
+      "unit": "calendar_day",
+      "anchor": "delivery"
+    },
+    "item.condition": {
+      "type": "enum",
+      "values": [
+        "unused",
+        "used"
+      ]
+    },
+    "item.packaging": {
+      "type": "enum",
+      "values": [
+        "original",
+        "other"
+      ]
+    },
+    "item.category": {
+      "type": "enum",
+      "values": [
+        "clearance",
+        "final_sale",
+        "regular"
+      ]
+    }
+  },
+  "rules": [
+    {
+      "subject": "customer",
+      "action": "receive_refund",
+      "object": "item",
+      "applies_to": {},
+      "overridden_by": [],
+      "materiality": "eligibility",
+      "review": {
+        "status": "proposed",
+        "by": []
+      },
+      "rule_id": "refunds/R-4.2",
+      "kind": "PERMISSION",
+      "conditions": [
+        {
+          "var": "days_since_delivery",
+          "op": "<=",
+          "value": 14,
+          "unit": "calendar_day",
+          "anchor": "delivery"
+        },
+        {
+          "var": "item.condition",
+          "op": "==",
+          "value": "unused"
+        },
+        {
+          "var": "item.packaging",
+          "op": "==",
+          "value": "original"
+        }
+      ],
+      "exceptions": [
+        "refunds/R-4.3"
+      ],
+      "source": [
+        {
+          "clause": "refunds.txt/1#b8399bf9eb3e65d9aed04fb5de66fe839e4df8f02e93bdbc465e44375264fb78",
+          "chars": [
+            0,
+            105
+          ]
+        }
+      ]
+    },
+    {
+      "subject": "customer",
+      "action": "receive_refund",
+      "object": "item",
+      "applies_to": {},
+      "overridden_by": [],
+      "materiality": "eligibility",
+      "review": {
+        "status": "proposed",
+        "by": []
+      },
+      "rule_id": "refunds/R-4.3",
+      "kind": "PROHIBITION",
+      "conditions": [
+        {
+          "var": "item.category",
+          "op": "in",
+          "value": [
+            "final_sale",
+            "clearance"
+          ]
+        }
+      ],
+      "exceptions": [],
+      "source": [
+        {
+          "clause": "refunds.txt/2#e422cb7479fbd5e42d5234a896f56940db9032f101be27a35252053652323ab3",
+          "chars": [
+            107,
+            157
+          ]
+        }
+      ]
+    }
+  ]
+}
