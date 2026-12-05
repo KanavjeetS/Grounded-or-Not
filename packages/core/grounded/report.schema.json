@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://grounded-or-not.dev/schemas/report-2.0.json",
+  "title": "Grounded verification report",
+  "type": "object",
+  "required": ["schema_version", "report_id", "answer", "answer_verdict", "risk_score", "claims", "missing_required_facts", "provenance"],
+  "properties": {
+    "schema_version": {"const": "2.0"},
+    "sample": {"type": "boolean"},
+    "report_id": {"type": "string", "minLength": 1},
+    "answer": {"type": "string"},
+    "answer_verdict": {"enum": ["GROUNDED", "PARTIALLY_GROUNDED", "POLICY_VIOLATION", "NEEDS_REVIEW"]},
+    "risk_score": {"type": "number", "minimum": 0, "maximum": 100},
+    "claims": {"type": "array", "items": {"$ref": "#/$defs/claim"}},
+    "missing_required_facts": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+    "provenance": {"$ref": "#/$defs/provenance"}
+  },
+  "$defs": {
+    "span": {"type": "array", "prefixItems": [{"type": "integer", "minimum": 0}, {"type": "integer", "minimum": 0}], "minItems": 2, "maxItems": 2},
+    "evidence": {
+      "type": "object",
+      "required": ["clause", "role", "text"],
+      "properties": {"clause": {"type": "string", "minLength": 1}, "role": {"enum": ["primary", "exception", "override", "definition", "sibling"]}, "text": {"type": "string"}, "chars": {"$ref": "#/$defs/span"}}
+    },
+    "claim": {
+      "type": "object",
+      "required": ["claim_id", "text", "answer_span", "verdict", "materiality", "evidence"],
+      "properties": {
+        "claim_id": {"type": "string", "minLength": 1},
+        "text": {"type": "string"},
+        "answer_span": {"$ref": "#/$defs/span"},
+        "verdict": {"enum": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "UNSUPPORTED", "OFF_TOPIC", "NOT_CHECKWORTHY", "ABSTAIN"]},
+        "materiality": {"enum": ["money", "time_limit", "eligibility", "legal_right", "procedure", "informational"]},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "decided_by": {"type": "string"},
+        "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+        "no_evidence_reason": {"type": "string", "minLength": 1},
+        "rule_trace": {"type": "object", "properties": {"rules": {"type": "array", "items": {"type": "string"}}, "counterexample": {"type": "object"}, "unsat_core": {"type": "array", "items": {"type": "string"}}}}
+      },
+      "allOf": [{"if": {"properties": {"verdict": {"enum": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "UNSUPPORTED", "OFF_TOPIC", "ABSTAIN"]}}}, "then": {"anyOf": [{"properties": {"evidence": {"minItems": 1}}}, {"required": ["no_evidence_reason"]}]}}]
+    },
+    "finding": {"type": "object", "required": ["fact", "clause", "materiality"], "properties": {"fact": {"type": "string"}, "clause": {"type": "string"}, "materiality": {"enum": ["money", "time_limit", "eligibility", "legal_right", "procedure", "informational"]}}},
+    "provenance": {"type": "object", "required": ["snapshot", "pipeline", "degraded"], "properties": {"snapshot": {"type": "string"}, "pipeline": {"type": "string"}, "degraded": {"type": "boolean"}, "config_hash": {"type": "string"}, "models": {"type": "object", "additionalProperties": {"type": "string"}}, "hardware_class": {"type": "string"}, "trace_id": {"type": "string"}, "report_hash": {"type": "string"}}}
+  }
+}

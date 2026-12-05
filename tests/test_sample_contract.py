@@ -1,0 +1,50 @@
+import json
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+from typer.testing import CliRunner
+
+from grounded.cli import app
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_cli_sample_matches_shared_report_and_schema():
+    result = CliRunner().invoke(app, ["sample"])
+    assert result.exit_code == 0
+    report = json.loads(result.stdout)
+    fixture = json.loads((ROOT / "packages/core/grounded/sample_report.json").read_text(encoding="utf-8"))
+    schema = json.loads((ROOT / "schemas/report.schema.json").read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    Draft202012Validator(schema).validate(report)
+    assert report == fixture
+    claim = report["claims"][0]
+    start, end = claim["answer_span"]
+    assert report["answer"][start:end] == claim["text"]
+    assert report["sample"] is True
+    assert report["answer_verdict"] == "POLICY_VIOLATION"
+    assert claim["verdict"] == "CONTRADICTED"
+    assert claim["evidence"][0]["role"] == "exception"
+
+
+def test_contract_rejects_unexplained_scored_claim():
+    fixture = json.loads((ROOT / "packages/core/grounded/sample_report.json").read_text(encoding="utf-8"))
+    schema = json.loads((ROOT / "schemas/report.schema.json").read_text(encoding="utf-8"))
+    fixture["claims"][0]["evidence"] = []
+    assert list(Draft202012Validator(schema).iter_errors(fixture))
+
+
+def test_validate_cli_accepts_sample_and_rejects_invalid_report(tmp_path):
+    runner = CliRunner()
+    fixture = ROOT / "packages/core/grounded/sample_report.json"
+    assert runner.invoke(app, ["validate", str(fixture)]).exit_code == 0
+    invalid = tmp_path / "invalid.json"
+    invalid.write_text('{"schema_version": "2.0"}', encoding="utf-8")
+    assert runner.invoke(app, ["validate", str(invalid)]).exit_code == 2
+
+
+def test_packaged_schema_matches_repository_schema():
+    packaged = ROOT / "packages/core/grounded/report.schema.json"
+    canonical = ROOT / "schemas/report.schema.json"
+    assert json.loads(packaged.read_text(encoding="utf-8")) == json.loads(canonical.read_text(encoding="utf-8"))
