@@ -14,6 +14,7 @@ from grounded.policy import compile_text_policies, read_draft_snapshot, validate
 from grounded.rule_analysis import analyze_rules
 from grounded.evidence import close_evidence
 from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
+from grounded.retrieval import build_index, search_index
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -147,6 +148,45 @@ def inspect_evidence(
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to inspect evidence: {error}", err=True)
         raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("index")
+def index_policy(
+    snapshot: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    out: Path = typer.Option(..., "--out", help="New local index directory."),
+) -> None:
+    """Build a draft snapshot's local lexical index."""
+    try:
+        manifest = build_index(read_draft_snapshot(snapshot), out)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        typer.echo(f"Unable to create index: {error}", err=True)
+        raise typer.Exit(2) from error
+    except RuntimeError as error:
+        typer.echo(f"Index runtime failed: {error}", err=True)
+        raise typer.Exit(3) from error
+    typer.echo(json.dumps(manifest, indent=2))
+
+
+@app.command("search")
+def search_policy(
+    snapshot: Path = typer.Option(..., "--snapshot", exists=True, dir_okay=False, readable=True),
+    index: Path = typer.Option(..., "--index", exists=True, file_okay=False, readable=True),
+    query: str = typer.Option(..., "--query", help="Text to search for."),
+    rules: Path = typer.Option(None, "--rules", exists=True, dir_okay=False, readable=True),
+    action: str = typer.Option(None, "--action", help="Optional ontology action for closure."),
+    limit: int = typer.Option(50, "--limit", min=1, max=1000),
+) -> None:
+    """Find draft policy candidates and optionally close over linked rules."""
+    try:
+        rule_set = json.loads(rules.read_text(encoding="utf-8")) if rules else None
+        result = search_index(read_draft_snapshot(snapshot), index, query, limit, rule_set, action)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        typer.echo(f"Unable to search index: {error}", err=True)
+        raise typer.Exit(2) from error
+    except RuntimeError as error:
+        typer.echo(f"Search runtime failed: {error}", err=True)
+        raise typer.Exit(3) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 

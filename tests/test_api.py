@@ -7,6 +7,7 @@ from grounded.verifier import verify
 from grounded.evidence import close_evidence
 from grounded.policy import compile_text_policies
 from grounded.evaluation import evaluate_suite
+from grounded.retrieval import build_index, search_index
 import yaml
 
 
@@ -44,3 +45,17 @@ def test_evaluation_api_uses_shared_harness():
     assert response.status_code == 200
     assert response.json() == evaluate_suite(yaml.safe_load(suite))
     assert client.post("/v1/eval", json={"suite": "name: test"}).status_code == 422
+
+
+def test_search_api_uses_shared_index(tmp_path):
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    snapshot = compile_text_policies(base / "policies")
+    rules = json.loads((base / "rules.json").read_text(encoding="utf-8"))
+    index = tmp_path / "index"
+    build_index(snapshot, index)
+    payload = {"snapshot": snapshot, "index_path": str(index), "query": "unused", "rules": rules}
+    client = TestClient(app)
+    response = client.post("/v1/search", json=payload)
+    assert response.status_code == 200
+    assert response.json() == search_index(snapshot, index, "unused", rule_set=rules)
+    assert client.post("/v1/search", json={**payload, "index_path": str(tmp_path / 'missing')}).status_code == 422

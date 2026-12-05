@@ -1,0 +1,122 @@
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+from qdrant_edge import EdgeShard, Point, TextIndexParams, UpdateOperation
+from typer.testing import CliRunner
+
+from grounded.cli import app
+from grounded.policy import compile_text_policies
+from grounded.retrieval import build_index, search_index
+
+
+@pytest.fixture
+def indexed_refunds(tmp_path):
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    snapshot = compile_text_policies(base / "policies")
+    rules = json.loads((base / "rules.json").read_text(encoding="utf-8"))
+    index = tmp_path / "index"
+    build_index(snapshot, index)
+    return snapshot, rules, index
+
+
+def test_search_returns_source_spans_and_closes_over_exceptions(indexed_refunds):
+    snapshot, rules, index = indexed_refunds
+    result = search_index(snapshot, index, "unused packaging", rule_set=rules)
+    assert result["match_count"] == 1
+    assert result["candidate_truncated"] is False
+    candidate, = result["candidates"]
+    assert snapshot["documents"][0]["text"][slice(*candidate["chars"])] == candidate["text"]
+    assert any("exception" in item["roles"] and "clearance" in item["text"].lower()
+               for item in result["closure"]["evidence"])
+    assert search_index(snapshot, index, "unmatchedxyz")["candidates"] == []
+
+
+def test_search_rejects_mismatched_snapshot_and_mutated_index(indexed_refunds, tmp_path):
+    snapshot, rules, index = indexed_refunds
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "policy.txt").write_text("Another policy", encoding="utf-8")
+    with pytest.raises(ValueError, match="manifest"):
+        search_index(compile_text_policies(other), index, "policy")
+    shard = EdgeShard.load(str(index / "shard"))
+    try:
+        shard.update(UpdateOperation.upsert_points([Point(1, {"placeholder": [1.0]}, {"clause": "fake", "text": "fake"})]))
+        shard.flush()
+    finally:
+        shard.close()
+    with pytest.raises(ValueError, match="content"):
+        search_index(snapshot, index, "unused", rule_set=rules)
+
+
+def test_search_rejects_text_index_with_different_configuration(indexed_refunds):
+    snapshot, _, index = indexed_refunds
+    shard = EdgeShard.load(str(index / "shard"))
+    try:
+        shard.update(UpdateOperation.delete_field_index("text"))
+        shard.update(UpdateOperation.create_field_index("text", TextIndexParams(scoring=True, lowercase=False)))
+        shard.flush()
+    finally:
+        shard.close()
+    with pytest.raises(ValueError, match="configuration"):
+        search_index(snapshot, index, "unused")
+
+
+def test_ranking_ties_are_stable_and_limit_is_explicit(tmp_path):
+    source = tmp_path / "policies"
+    source.mkdir()
+    (source / "a.txt").write_text("Refunds require an item.", encoding="utf-8")
+    (source / "b.txt").write_text("Refunds require an item.", encoding="utf-8")
+    snapshot = compile_text_policies(source)
+    index = tmp_path / "index"
+    build_index(snapshot, index)
+    with pytest.raises(FileExistsError):
+        build_index(snapshot, index)
+    result = search_index(snapshot, index, "refunds", limit=1)
+    assert result["match_count"] == 2
+    assert result["candidate_truncated"] is True
+    assert result["candidates"][0]["clause"] == min(clause["clause_id"] for clause in snapshot["clauses"])
+
+
+def test_punctuation_only_clause_does_not_invalidate_index(tmp_path):
+    source = tmp_path / "policies"
+    source.mkdir()
+    (source / "policy.txt").write_text("Refunds are permitted.\n\n---", encoding="utf-8")
+    snapshot = compile_text_policies(source)
+    index = tmp_path / "index"
+    build_index(snapshot, index)
+    assert search_index(snapshot, index, "REFUNDS")["match_count"] == 1
+
+
+def test_concurrent_searches_across_processes_are_serialized(indexed_refunds, tmp_path):
+    snapshot, _, index = indexed_refunds
+    snapshot_file = tmp_path / "snapshot.json"
+    snapshot_file.write_text(json.dumps(snapshot), encoding="utf-8")
+    code = ("import json,sys; from pathlib import Path; from grounded.retrieval import search_index; "
+            "s=json.loads(Path(sys.argv[1]).read_text(encoding='utf-8')); "
+            "print(json.dumps(search_index(s,Path(sys.argv[2]),'unused'))) ")
+    def run_search(_):
+        return subprocess.run([sys.executable, "-c", code, str(snapshot_file), str(index)],
+                              capture_output=True, text=True, timeout=60, check=True).stdout
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(run_search, range(4)))
+    assert all(json.loads(result)["match_count"] == 1 for result in results)
+    assert len(set(results)) == 1
+
+
+def test_index_and_search_cli(indexed_refunds, tmp_path):
+    snapshot, rules, _ = indexed_refunds
+    snapshot_file = tmp_path / "snapshot.json"
+    rules_file = tmp_path / "rules.json"
+    snapshot_file.write_text(json.dumps(snapshot), encoding="utf-8")
+    rules_file.write_text(json.dumps(rules), encoding="utf-8")
+    index = tmp_path / "cli-index"
+    runner = CliRunner()
+    assert runner.invoke(app, ["index", str(snapshot_file), "--out", str(index)]).exit_code == 0
+    result = runner.invoke(app, ["search", "--snapshot", str(snapshot_file), "--index", str(index),
+                                 "--query", "unused", "--rules", str(rules_file)])
+    assert result.exit_code == 0, result.output
+    assert len(json.loads(result.stdout)["closure"]["evidence"]) == 2

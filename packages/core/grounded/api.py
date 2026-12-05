@@ -8,6 +8,8 @@ from grounded.verifier import verify
 from grounded.evidence import close_evidence
 from grounded.policy import validate_draft_snapshot
 from grounded.evaluation import evaluate_gates, evaluate_suite
+from grounded.retrieval import search_index
+from pathlib import Path
 
 
 class VerifyRequest(BaseModel):
@@ -30,6 +32,15 @@ class EvidenceRequest(BaseModel):
 class EvaluationRequest(BaseModel):
     suite: str = Field(min_length=1, max_length=2_000_000)
     gates: str | None = Field(default=None, max_length=100_000)
+
+
+class SearchRequest(BaseModel):
+    snapshot: dict
+    index_path: str = Field(min_length=1, max_length=4096)
+    query: str = Field(min_length=1, max_length=100_000)
+    rules: dict | None = None
+    action: str | None = Field(default=None, max_length=500)
+    limit: int = Field(default=50, ge=1, le=1000, strict=True)
 
 
 app = FastAPI(title="Grounded local development API", version="0.1.0")
@@ -62,3 +73,14 @@ def evaluate(request: EvaluationRequest) -> dict:
         return result
     except (ValueError, TypeError, yaml.YAMLError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/search")
+def search(request: SearchRequest) -> dict:
+    try:
+        return search_index(request.snapshot, Path(request.index_path), request.query,
+                            request.limit, request.rules, request.action)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
