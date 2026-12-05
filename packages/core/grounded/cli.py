@@ -1,6 +1,7 @@
 """Command line access to the sample report."""
 
 import json
+import os
 from importlib.resources import files
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import typer
 from jsonschema import Draft202012Validator
 
 from grounded.verifier import verify
+from grounded.policy import compile_text_policies, read_draft_snapshot, validate_rules
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -50,6 +52,55 @@ def check(
         typer.echo(f"Claim: {report['claims'][0]['verdict']}")
         typer.echo(report["claims"][0]["no_evidence_reason"])
     raise typer.Exit(30)
+
+
+@app.command("compile")
+def compile_policy(
+    directory: Path = typer.Argument(exists=True, file_okay=False, readable=True),
+    out: Path = typer.Option(..., "--out", help="New snapshot JSON file."),
+    no_rules: bool = typer.Option(False, "--no-rules", help="Create an unapproved draft without extracted rules."),
+) -> None:
+    """Compile UTF-8 text policies into an unapproved draft snapshot."""
+    if not no_rules:
+        typer.echo("Rule extraction is not available. Use --no-rules to create a draft.", err=True)
+        raise typer.Exit(2)
+    try:
+        snapshot = compile_text_policies(directory)
+        output = (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        # Exclusive creation preserves any existing snapshot and prevents concurrent
+        # compilers from replacing one another's output.
+        with out.open("xb") as destination:
+            try:
+                destination.write(output)
+                destination.flush()
+                os.fsync(destination.fileno())
+            except BaseException:
+                destination.close()
+                out.unlink(missing_ok=True)
+                raise
+    except (OSError, UnicodeError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(2) from error
+    typer.echo(f"Created draft snapshot {snapshot['snapshot_id']} at {out}")
+
+
+@app.command("validate-rules")
+def validate_policy_rules(
+    rules: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    snapshot: Path = typer.Option(..., "--snapshot", exists=True, dir_okay=False, readable=True),
+) -> None:
+    """Validate proposed Policy IR against a draft snapshot."""
+    try:
+        rule_set = json.loads(rules.read_text(encoding="utf-8"))
+        errors = validate_rules(rule_set, read_draft_snapshot(snapshot))
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        typer.echo(f"Unable to validate rules: {error}", err=True)
+        raise typer.Exit(2) from error
+    if errors:
+        for error in errors:
+            typer.echo(error, err=True)
+        raise typer.Exit(2)
+    typer.echo("Rule structure and source references are valid. Review and publication are still required.")
 
 
 @app.command()

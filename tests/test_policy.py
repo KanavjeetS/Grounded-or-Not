@@ -1,0 +1,131 @@
+import json
+from hashlib import sha256
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from grounded.cli import app
+from grounded.policy import compile_text_policies, read_draft_snapshot, validate_rules
+
+
+def test_snapshot_preserves_source_spans_and_is_stable(tmp_path):
+    source = tmp_path / "refunds.txt"
+    text = "  Returns 🧾\r\nwithin 14 days.\r\n\r\n  Clearance is final sale.\r\n"
+    source.write_bytes(text.encode("utf-8"))
+    snapshot = compile_text_policies(tmp_path)
+    assert snapshot == compile_text_policies(tmp_path)
+    assert snapshot["status"] == "draft"
+    assert snapshot["rules"] == []
+    assert len(snapshot["clauses"]) == 2
+    for clause in snapshot["clauses"]:
+        assert text[slice(*clause["chars"])] == clause["text"]
+    source.write_bytes(text.replace("14", "30").encode("utf-8"))
+    changed = compile_text_policies(tmp_path)
+    assert snapshot["snapshot_id"] != changed["snapshot_id"]
+    assert snapshot["clauses"][1]["content_hash"] == changed["clauses"][1]["content_hash"]
+
+
+def test_compile_cli_creates_draft_without_overwriting(tmp_path):
+    policies = tmp_path / "policies"
+    policies.mkdir()
+    (policies / "refunds.txt").write_text("Refunds are available within 14 days.", encoding="utf-8")
+    out = tmp_path / "snapshot.json"
+    runner = CliRunner()
+    args = ["compile", str(policies), "--out", str(out)]
+    assert runner.invoke(app, args).exit_code == 2
+    assert not out.exists()
+    result = runner.invoke(app, args + ["--no-rules"])
+    assert result.exit_code == 0
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["status"] == "draft"
+    before = out.read_bytes()
+    assert runner.invoke(app, args + ["--no-rules"]).exit_code == 2
+    assert out.read_bytes() == before
+
+
+def test_compile_rejects_unsupported_or_empty_documents(tmp_path):
+    with pytest.raises(ValueError, match="no documents"):
+        compile_text_policies(tmp_path)
+    (tmp_path / "policy.pdf").write_bytes(b"not a PDF")
+    with pytest.raises(ValueError, match="Only UTF-8"):
+        compile_text_policies(tmp_path)
+
+
+def test_rule_validation_checks_types_sources_and_relations(tmp_path):
+    (tmp_path / "policy.txt").write_text("Refunds within 14 days of delivery.", encoding="utf-8")
+    snapshot = compile_text_policies(tmp_path)
+    clause = snapshot["clauses"][0]
+    rule_set = {
+        "schema_version": "0.1",
+        "ontology": {"days_since_delivery": {"type": "integer", "unit": "calendar_day", "anchor": "delivery"}},
+        "rules": [{
+            "rule_id": "R1", "kind": "PERMISSION", "subject": "customer", "action": "receive_refund", "object": "item",
+            "conditions": [{"var": "days_since_delivery", "op": "<=", "value": 14, "unit": "calendar_day", "anchor": "delivery"}],
+            "exceptions": [], "overridden_by": [], "materiality": "time_limit",
+            "source": [{"clause": clause["clause_id"], "chars": clause["chars"]}],
+            "review": {"status": "proposed", "by": []},
+        }],
+    }
+    assert validate_rules(rule_set, snapshot) == []
+    rule = rule_set["rules"][0]
+    rule["conditions"][0]["value"] = True
+    rule["conditions"][0]["anchor"] = "purchase"
+    rule["exceptions"] = ["missing"]
+    rule["source"][0]["chars"] = [0, 1000]
+    errors = validate_rules(rule_set, snapshot)
+    assert any("does not match" in error for error in errors)
+    assert any("anchor" in error for error in errors)
+    assert any("exceptions" in error for error in errors)
+    assert any("outside clause" in error for error in errors)
+
+
+def test_snapshot_integrity_is_checked(tmp_path):
+    policies = tmp_path / "input"
+    policies.mkdir()
+    (policies / "policy.txt").write_text("Policy text.", encoding="utf-8")
+    snapshot = compile_text_policies(policies)
+    path = tmp_path / "snapshot.json"
+    path.write_text(json.dumps(snapshot), encoding="utf-8")
+    assert read_draft_snapshot(path) == snapshot
+    snapshot["documents"][0]["text"] = "Changed"
+    path.write_text(json.dumps(snapshot), encoding="utf-8")
+    with pytest.raises(ValueError, match="integrity"):
+        read_draft_snapshot(path)
+
+
+def test_snapshot_rejects_inconsistent_clause_even_with_recomputed_digest(tmp_path):
+    policies = tmp_path / "input"
+    policies.mkdir()
+    (policies / "policy.txt").write_text("Policy text.", encoding="utf-8")
+    snapshot = compile_text_policies(policies)
+    snapshot["clauses"][0]["chars"] = [0, 2]
+    content = {key: value for key, value in snapshot.items() if key != "snapshot_id"}
+    canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    snapshot["snapshot_id"] = f"sha256:{sha256(canonical).hexdigest()}"
+    path = tmp_path / "snapshot.json"
+    path.write_text(json.dumps(snapshot), encoding="utf-8")
+    with pytest.raises(ValueError, match="Clause text"):
+        read_draft_snapshot(path)
+
+
+def test_policy_ir_schema_copies_match():
+    root = Path(__file__).resolve().parents[1]
+    assert json.loads((root / "schemas/policy-ir.schema.json").read_text(encoding="utf-8")) == json.loads(
+        (root / "packages/core/grounded/policy-ir.schema.json").read_text(encoding="utf-8")
+    )
+
+
+def test_validate_rules_cli_checks_snapshot_integrity(tmp_path):
+    policies = tmp_path / "policies"
+    policies.mkdir()
+    (policies / "policy.txt").write_text("Policy text.", encoding="utf-8")
+    snapshot_path = tmp_path / "snapshot.json"
+    snapshot_path.write_text(json.dumps(compile_text_policies(policies)), encoding="utf-8")
+    rules_path = tmp_path / "rules.json"
+    rules_path.write_text(json.dumps({"schema_version": "0.1", "ontology": {}, "rules": []}), encoding="utf-8")
+    args = ["validate-rules", str(rules_path), "--snapshot", str(snapshot_path)]
+    runner = CliRunner()
+    assert runner.invoke(app, args).exit_code == 0
+    snapshot_path.write_text('{}', encoding="utf-8")
+    assert runner.invoke(app, args).exit_code == 2
