@@ -66,6 +66,24 @@ def test_partially_known_exception_defaults_only_when_claim_does_not_constrain_i
     assert result["diagnostic_verdict"] == "CONTRADICTED"
 
 
+def test_required_customer_segment_is_a_condition_not_a_default(inputs):
+    snapshot, rules, registry, claim = inputs
+    rules["ontology"]["plan"] = {"type": "enum", "values": ["basic", "premium"]}
+    rules["rules"][0]["applies_to"] = {"plan": ["premium"]}
+    registry["segments"] = [{"rule_id": "refunds/R-4.2", "variable": "plan"}]
+    claim["conditions"] += rules["rules"][0]["conditions"][1:]
+    result = diagnose_claim(snapshot, rules, claim, registry)
+    assert result["diagnostic_verdict"] == "CONDITION_OMITTED"
+    assert result["open_or_unsatisfied_segments"] == registry["segments"]
+    assert diagnose_claim(snapshot, rules, claim, registry, {"plan": "premium"})["diagnostic_verdict"] == "SUPPORTED"
+    assert diagnose_claim(snapshot, rules, claim, registry, {"plan": "basic"})["diagnostic_verdict"] == "CONTRADICTED"
+    claim["conditions"].append({"var": "plan", "op": "==", "value": "premium"})
+    assert diagnose_claim(snapshot, rules, claim, registry)["diagnostic_verdict"] == "SUPPORTED"
+    registry["segments"].append(dict(registry["segments"][0]))
+    with pytest.raises(ValueError, match="segment"):
+        diagnose_claim(snapshot, rules, claim, registry)
+
+
 def test_invalid_or_uncertain_inputs_abstain_or_fail(inputs, monkeypatch):
     snapshot, rules, registry, claim = inputs
     assert diagnose_claim(snapshot, rules, claim, registry, {"days_since_delivery": 20})["diagnostic_verdict"] == "ABSTAIN"

@@ -16,6 +16,7 @@ type Diagnostic = {
   initial_analysis?: Analysis;
   conditioned_analysis?: Analysis;
   open_or_unsatisfied_conditions?: { rule_id: string; condition_index: number }[];
+  open_or_unsatisfied_segments?: { rule_id: string; variable: string }[];
   open_or_triggered_exceptions?: { rule_id: string; state: string }[];
 };
 
@@ -107,6 +108,7 @@ export default function ActionAnalyzer({ snapshot, rules }: { snapshot: object |
       <p className="sub">Source coverage and the required facts registry have not been verified.</p>
       {claimResult.reason && <p className="sub">{claimResult.reason}</p>}
       {claimResult.open_or_unsatisfied_conditions?.map(item => <p key={`${item.rule_id}-${item.condition_index}`}>Required condition: {item.rule_id} (index {item.condition_index})</p>)}
+      {claimResult.open_or_unsatisfied_segments?.map(item => <p key={`${item.rule_id}-${item.variable}`}>Required segment: {item.rule_id} ({item.variable})</p>)}
       {claimResult.open_or_triggered_exceptions?.map(item => <p key={item.rule_id}>Exception {item.rule_id}: {item.state}</p>)}
       {(claimResult.conditioned_analysis || claimResult.initial_analysis)?.allowed_example && <ScenarioView title="Example allowed scenario" scenario={(claimResult.conditioned_analysis || claimResult.initial_analysis)!.allowed_example!} />}
       {(claimResult.conditioned_analysis || claimResult.initial_analysis)?.denied_example && <ScenarioView title="Example denied scenario" scenario={(claimResult.conditioned_analysis || claimResult.initial_analysis)!.denied_example!} />}
