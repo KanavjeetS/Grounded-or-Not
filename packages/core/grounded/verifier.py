@@ -10,8 +10,9 @@ import json
 
 from grounded.normalization import extract_durations
 from grounded.policy import text_paragraphs
+from grounded.replay import report_hash
 
-PIPELINE_VERSION = "0.3.0-review-only"
+PIPELINE_VERSION = "0.4.0-review-only"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -43,7 +44,7 @@ def verify(answer: str, policy: str, question: str = "", *,
     candidates = [{"clause": f"inline-policy/{index}#{sha256(item['text'].encode('utf-8')).hexdigest()}",
                    "text": item["text"], "chars": item["chars"]}
                   for index, item in enumerate(paragraphs, start=1)] if exhaustive else []
-    return {
+    report = {
         "schema_version": "2.0",
         "report_id": f"r_{sha256(input_bytes).hexdigest()}",
         "answer": answer,
@@ -68,3 +69,5 @@ def verify(answer: str, policy: str, question: str = "", *,
             "degraded": True,
         },
     }
+    report["provenance"]["report_hash"] = report_hash(report)
+    return report

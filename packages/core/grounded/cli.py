@@ -17,6 +17,7 @@ from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
 from grounded.retrieval import build_index, search_index
 from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
+from grounded.replay import replay_report
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -68,6 +69,28 @@ def check(
         retrieval = report["claims"][0]["candidate_retrieval"]
         typer.echo(f"Policy candidates: {retrieval['total_clauses']} paragraphs ({retrieval['status']}).")
     raise typer.Exit(30)
+
+
+@app.command("replay")
+def replay(
+    report: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    request: Path = typer.Option(..., "--request", exists=True, dir_okay=False, readable=True,
+                                 help="Original local request JSON, including answer and policy."),
+) -> None:
+    """Rerun a report with explicitly supplied inputs on the current local pipeline."""
+    try:
+        original = json.loads(report.read_text(encoding="utf-8"))
+        inputs = json.loads(request.read_text(encoding="utf-8"))
+        result = replay_report(original, inputs)
+    except (OSError, UnicodeError, ValueError, TypeError) as error:
+        typer.echo(f"Unable to replay: {error}", err=True)
+        raise typer.Exit(2) from error
+    except RuntimeError as error:
+        typer.echo(f"Unable to replay: {error}", err=True)
+        raise typer.Exit(3) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    if not result["matched"]:
+        raise typer.Exit(10)
 
 
 @app.command("compile")

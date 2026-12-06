@@ -11,6 +11,7 @@ from grounded.evaluation import evaluate_gates, evaluate_suite
 from grounded.retrieval import search_index
 from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
+from grounded.replay import replay_report
 from pathlib import Path
 
 
@@ -21,6 +22,12 @@ class VerifyRequest(BaseModel):
     question: str = Field(default="", max_length=100_000)
     customer_context: dict | None = None
     conversation: list[dict] | None = None
+
+
+class ReplayRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    report: dict
+    request: dict
 
 
 class EvidenceRequest(BaseModel):
@@ -77,6 +84,16 @@ def verify_answer(request: VerifyRequest) -> dict:
                       customer_context=request.customer_context, conversation=request.conversation)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/replay")
+def replay(request: ReplayRequest) -> dict:
+    try:
+        return replay_report(request.report, request.request)
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @app.post("/v1/evidence")
