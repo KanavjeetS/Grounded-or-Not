@@ -10,6 +10,14 @@ type Analysis = {
   example?: Scenario;
   sources: { rule_id: string; clause: string; text: string }[];
 };
+type Diagnostic = {
+  diagnostic_verdict: string;
+  reason?: string;
+  initial_analysis?: Analysis;
+  conditioned_analysis?: Analysis;
+  open_or_unsatisfied_conditions?: { rule_id: string; condition_index: number }[];
+  open_or_triggered_exceptions?: { rule_id: string; state: string }[];
+};
 
 function ScenarioView({ title, scenario }: { title: string; scenario: Scenario }) {
   return <div className="scenario"><strong>{title}</strong><dl>{Object.entries(scenario.facts).map(([key, value]) =>
@@ -25,7 +33,10 @@ export default function ActionAnalyzer({ snapshot, rules }: { snapshot: object |
   const [context, setContext] = useState('{}');
   const [assumptions, setAssumptions] = useState('[]');
   const [asOf, setAsOf] = useState('');
+  const [diagnostic, setDiagnostic] = useState(false);
+  const [registry, setRegistry] = useState('{"conditions":[],"exception_ids":[]}');
   const [result, setResult] = useState<Analysis | null>(null);
+  const [claimResult, setClaimResult] = useState<Diagnostic | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const requestId = useRef(0);
@@ -33,6 +44,7 @@ export default function ActionAnalyzer({ snapshot, rules }: { snapshot: object |
   useEffect(() => {
     requestId.current += 1;
     setResult(null);
+    setClaimResult(null);
     setError('');
     setBusy(false);
   }, [snapshot, rules]);
@@ -42,6 +54,7 @@ export default function ActionAnalyzer({ snapshot, rules }: { snapshot: object |
     if (!snapshot || !rules) return;
     setError('');
     setResult(null);
+    setClaimResult(null);
     setBusy(true);
     const currentRequest = ++requestId.current;
     try {
@@ -49,13 +62,19 @@ export default function ActionAnalyzer({ snapshot, rules }: { snapshot: object |
       if (typeof facts !== 'object' || facts === null || Array.isArray(facts)) throw new Error('Customer context must be a JSON object.');
       const constraints: unknown = JSON.parse(assumptions);
       if (!Array.isArray(constraints)) throw new Error('Assumptions must be a JSON array.');
-      const response = await fetch('/v1/action-analysis', {
+      const requiredFacts: unknown = diagnostic ? JSON.parse(registry) : null;
+      if (diagnostic && (typeof requiredFacts !== 'object' || requiredFacts === null || Array.isArray(requiredFacts))) throw new Error('Required facts must be a JSON object.');
+      const scope = { subject: subject.trim(), action: action.trim(), object: objectName.trim() };
+      const payload = diagnostic
+        ? { snapshot, rules, claim: { ...scope, conditions: constraints }, registry: requiredFacts, customer_context: facts, as_of: asOf || null }
+        : { snapshot, rules, ...scope, customer_context: facts, assumptions: constraints, as_of: asOf || null };
+      const response = await fetch(diagnostic ? '/v1/claim-diagnostic' : '/v1/action-analysis', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ snapshot, rules, subject: subject.trim(), action: action.trim(), object: objectName.trim(), customer_context: facts, assumptions: constraints, as_of: asOf || null }),
+        body: JSON.stringify(payload),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'The action request is invalid.');
-      if (currentRequest === requestId.current) setResult(body);
+      if (currentRequest === requestId.current) diagnostic ? setClaimResult(body) : setResult(body);
     } catch (cause) {
       if (currentRequest === requestId.current) setError(cause instanceof Error ? cause.message : 'Unable to analyze this action.');
     } finally {
@@ -65,14 +84,16 @@ export default function ActionAnalyzer({ snapshot, rules }: { snapshot: object |
 
   return <section className="action-analysis"><p className="eyebrow">DRAFT RULE ANALYSIS</p><h3>Analyze an action</h3>
     <p className="sub">Use the loaded snapshot and rules to explore what the policy permits under specific customer facts.</p>
-    <div className="explorer-grid"><form onSubmit={analyze}>
+    <div className="explorer-grid"><form onSubmit={analyze} onChange={() => { setResult(null); setClaimResult(null); }}>
+      <label><input type="checkbox" checked={diagnostic} onChange={event => setDiagnostic(event.target.checked)} disabled={busy} /> Diagnose a structured permission claim</label>
       <label htmlFor="analysis-subject">SUBJECT</label><input id="analysis-subject" value={subject} onChange={event => { setSubject(event.target.value); setResult(null); }} disabled={busy} required />
       <label htmlFor="analysis-action">ACTION</label><input id="analysis-action" value={action} onChange={event => { setAction(event.target.value); setResult(null); }} placeholder="e.g. receive_refund" disabled={busy} required />
       <label htmlFor="analysis-object">OBJECT</label><input id="analysis-object" value={objectName} onChange={event => { setObjectName(event.target.value); setResult(null); }} disabled={busy} required />
       <label htmlFor="analysis-context">CUSTOMER CONTEXT JSON</label><textarea id="analysis-context" value={context} onChange={event => { setContext(event.target.value); setResult(null); }} disabled={busy} rows={5} />
-      <label htmlFor="analysis-assumptions">ASSUMPTIONS JSON (OPTIONAL)</label><textarea id="analysis-assumptions" value={assumptions} onChange={event => { setAssumptions(event.target.value); setResult(null); }} disabled={busy} rows={4} />
+      <label htmlFor="analysis-assumptions">{diagnostic ? 'CLAIM CONDITIONS JSON' : 'ASSUMPTIONS JSON (OPTIONAL)'}</label><textarea id="analysis-assumptions" value={assumptions} onChange={event => { setAssumptions(event.target.value); setResult(null); }} disabled={busy} rows={4} />
+      {diagnostic && <><label htmlFor="analysis-registry">REQUIRED FACTS REGISTRY JSON</label><textarea id="analysis-registry" value={registry} onChange={event => setRegistry(event.target.value)} disabled={busy} rows={4} /></>}
       <label htmlFor="analysis-date">AS-OF DATE (WHEN RULES ARE DATED)</label><input id="analysis-date" type="date" value={asOf} onChange={event => { setAsOf(event.target.value); setResult(null); }} disabled={busy} />
-      <button disabled={!snapshot || !rules || !subject.trim() || !action.trim() || !objectName.trim() || busy}>{busy ? 'Analyzing…' : 'Analyze action'}</button>
+      <button disabled={!snapshot || !rules || !subject.trim() || !action.trim() || !objectName.trim() || busy}>{busy ? 'Analyzing…' : diagnostic ? 'Diagnose claim' : 'Analyze action'}</button>
       {!snapshot || !rules ? <p className="sub">Load a snapshot and rules above to run this analysis.</p> : null}
       {error && <p className="error" role="alert">{error}</p>}
     </form><div aria-live="polite">{result ? <><p className="label">RESULT WITHIN THE SUPPLIED RULES</p><h3 className="analysis-status">{result.status.toLowerCase().replaceAll('_', ' ')}</h3><p className="sub">Coverage of the source policy has not been verified.</p>
@@ -82,6 +103,14 @@ export default function ActionAnalyzer({ snapshot, rules }: { snapshot: object |
       {result.allowed_example && <ScenarioView title="Example allowed scenario" scenario={result.allowed_example} />}
       {result.denied_example && <ScenarioView title="Example denied scenario" scenario={result.denied_example} />}
       {result.sources.map((source, index) => <div className="evidence" key={`${source.rule_id}-${source.clause}-${index}`}><span>{source.rule_id} · {source.clause}</span><blockquote>{source.text}</blockquote></div>)}
+    </> : claimResult ? <><p className="label">DIAGNOSTIC WITHIN SUPPLIED DRAFT RULES</p><h3 className="analysis-status">{claimResult.diagnostic_verdict.toLowerCase().replaceAll('_', ' ')}</h3>
+      <p className="sub">Source coverage and the required facts registry have not been verified.</p>
+      {claimResult.reason && <p className="sub">{claimResult.reason}</p>}
+      {claimResult.open_or_unsatisfied_conditions?.map(item => <p key={`${item.rule_id}-${item.condition_index}`}>Required condition: {item.rule_id} (index {item.condition_index})</p>)}
+      {claimResult.open_or_triggered_exceptions?.map(item => <p key={item.rule_id}>Exception {item.rule_id}: {item.state}</p>)}
+      {(claimResult.conditioned_analysis || claimResult.initial_analysis)?.allowed_example && <ScenarioView title="Example allowed scenario" scenario={(claimResult.conditioned_analysis || claimResult.initial_analysis)!.allowed_example!} />}
+      {(claimResult.conditioned_analysis || claimResult.initial_analysis)?.denied_example && <ScenarioView title="Example denied scenario" scenario={(claimResult.conditioned_analysis || claimResult.initial_analysis)!.denied_example!} />}
+      {claimResult.initial_analysis?.sources.map((source, index) => <div className="evidence" key={`${source.rule_id}-${source.clause}-${index}`}><span>{source.rule_id} · {source.clause}</span><blockquote>{source.text}</blockquote></div>)}
     </> : <p className="sub">Results and example scenarios will appear here.</p>}</div></div>
     <p className="disclaimer">This analyzes proposed rules and supplied facts. It does not verify an answer or approve the policy.</p>
   </section>;

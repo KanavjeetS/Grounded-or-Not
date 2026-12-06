@@ -10,6 +10,7 @@ from grounded.policy import validate_draft_snapshot
 from grounded.evaluation import evaluate_gates, evaluate_suite
 from grounded.retrieval import search_index
 from grounded.action_reasoning import analyze_action
+from grounded.claim_reasoning import diagnose_claim
 from pathlib import Path
 
 
@@ -54,6 +55,16 @@ class ActionAnalysisRequest(BaseModel):
     customer_context: dict | None = None
     as_of: str | None = Field(default=None, max_length=10)
     assumptions: list[dict] = Field(default_factory=list)
+
+
+class ClaimDiagnosticRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    snapshot: dict
+    rules: dict
+    claim: dict
+    registry: dict
+    customer_context: dict | None = None
+    as_of: str | None = Field(default=None, max_length=10)
 
 
 app = FastAPI(title="Grounded local development API", version="0.1.0")
@@ -104,5 +115,14 @@ def action_analysis(request: ActionAnalysisRequest) -> dict:
     try:
         return analyze_action(request.snapshot, request.rules, request.subject, request.action,
                               request.object, request.customer_context, request.as_of, request.assumptions)
+    except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/claim-diagnostic")
+def claim_diagnostic(request: ClaimDiagnosticRequest) -> dict:
+    try:
+        return diagnose_claim(request.snapshot, request.rules, request.claim, request.registry,
+                              request.customer_context, request.as_of)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

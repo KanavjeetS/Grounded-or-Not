@@ -8,7 +8,10 @@ from grounded.symbolic import SymbolicPolicy, is_effective, parse_as_of, validat
 
 def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, object_name: str,
                    context: dict | None = None, as_of: str | None = None,
-                   assumptions: list[dict] | None = None) -> dict:
+                   assumptions: list[dict] | None = None, *,
+                   favorable_open_exceptions: bool = False,
+                   required_exception_ids: list[str] | None = None,
+                   assume_exceptions_absent: list[str] | None = None) -> dict:
     """Find allowed and denied scenarios under a supplied partial context.
 
     This is a diagnostic over draft rules, not a verdict on natural-language text.
@@ -75,6 +78,41 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
 
     expressions = {rule["rule_id"]: symbolic.predicate(rule) for rule in active}
     active_ids = set(expressions)
+    linked_exceptions = {target for permission in permissions for target in permission["exceptions"] if target in active_ids}
+    required = [] if required_exception_ids is None else required_exception_ids
+    absent = [] if assume_exceptions_absent is None else assume_exceptions_absent
+    for name, identifiers in (("required exceptions", required), ("assumed absent exceptions", absent)):
+        if (not isinstance(identifiers, list) or any(not isinstance(item, str) for item in identifiers) or
+            len(identifiers) != len(set(identifiers)) or not set(identifiers).issubset(linked_exceptions)):
+            raise ValueError(f"Invalid {name}: each ID must refer to a distinct active linked exception.")
+    context_terms.extend(z3.Not(expressions[identifier]) for identifier in sorted(absent))
+    absent_status, _ = symbolic.check(*context_terms)
+    if absent_status == z3.unsat:
+        return {**result, "status": "INCONSISTENT_ASSUMPTIONS", "reason": "The supplied facts conflict with an assumed absent exception."}
+    if absent_status == z3.unknown:
+        return {**result, "status": "UNKNOWN", "reason": "The solver reached its resource limit while checking exceptions."}
+    defaulted = []
+    if favorable_open_exceptions:
+        mentioned_variables = {condition["var"] for condition in assumptions}
+        for identifier in sorted(linked_exceptions - set(required) - set(absent)):
+            exception = all_rules[identifier]
+            exception_variables = set(exception.get("applies_to", {})) | {condition["var"] for condition in exception["conditions"]}
+            if exception_variables & mentioned_variables:
+                continue
+            triggered, _ = symbolic.check(*context_terms, expressions[identifier])
+            untriggered, _ = symbolic.check(*context_terms, z3.Not(expressions[identifier]))
+            if triggered == z3.unknown or untriggered == z3.unknown:
+                return {**result, "status": "UNKNOWN", "reason": "The solver reached its resource limit while checking an open exception."}
+            if triggered == z3.sat and untriggered == z3.sat:
+                defaulted.append(identifier)
+        context_terms.extend(z3.Not(expressions[identifier]) for identifier in defaulted)
+        default_status, _ = symbolic.check(*context_terms)
+        if default_status == z3.unsat:
+            return {**result, "status": "INCONSISTENT_DEFAULTS", "reason": "Open exceptions have no jointly favorable scenario."}
+        if default_status == z3.unknown:
+            return {**result, "status": "UNKNOWN", "reason": "The solver reached its resource limit while checking exception defaults."}
+    result["defaulted_exceptions"] = defaulted
+    result["assumed_absent_exceptions"] = sorted(absent)
     relevant_variables = set(context)
     relevant_variables.update(condition["var"] for condition in assumptions)
     for rule in active:

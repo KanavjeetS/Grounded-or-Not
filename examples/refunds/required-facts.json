@@ -1,0 +1,7 @@
+{
+  "conditions": [
+    {"rule_id": "refunds/R-4.2", "condition_index": 1},
+    {"rule_id": "refunds/R-4.2", "condition_index": 2}
+  ],
+  "exception_ids": []
+}

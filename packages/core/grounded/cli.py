@@ -16,6 +16,7 @@ from grounded.evidence import close_evidence
 from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
 from grounded.retrieval import build_index, search_index
 from grounded.action_reasoning import analyze_action
+from grounded.claim_reasoning import diagnose_claim
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -212,6 +213,29 @@ def analyze_policy_action(
                                 customer_context, as_of, claim_assumptions)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to analyze action: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("diagnose-claim")
+def diagnose_policy_claim(
+    rules: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    snapshot: Path = typer.Option(..., "--snapshot", exists=True, dir_okay=False, readable=True),
+    claim: Path = typer.Option(..., "--claim", exists=True, dir_okay=False, readable=True),
+    registry: Path = typer.Option(..., "--registry", exists=True, dir_okay=False, readable=True),
+    context: Path = typer.Option(None, "--context", exists=True, dir_okay=False, readable=True),
+    as_of: str = typer.Option(None, "--as-of", help="Policy date in YYYY-MM-DD format."),
+) -> None:
+    """Diagnose a caller-structured permission claim against draft rules."""
+    try:
+        rule_set = json.loads(rules.read_text(encoding="utf-8"))
+        claim_data = json.loads(claim.read_text(encoding="utf-8"))
+        registry_data = json.loads(registry.read_text(encoding="utf-8"))
+        customer_context = json.loads(context.read_text(encoding="utf-8")) if context else {}
+        result = diagnose_claim(read_draft_snapshot(snapshot), rule_set, claim_data, registry_data,
+                                customer_context, as_of)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        typer.echo(f"Unable to diagnose claim: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 

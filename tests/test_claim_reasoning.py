@@ -1,0 +1,96 @@
+import json
+from pathlib import Path
+
+import pytest
+import z3
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+from grounded.api import app as api
+from grounded.claim_reasoning import diagnose_claim
+from grounded.cli import app as cli
+from grounded.policy import compile_text_policies
+from grounded.symbolic import SymbolicPolicy
+
+
+@pytest.fixture
+def inputs():
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    snapshot = compile_text_policies(base / "policies")
+    rules = json.loads((base / "rules.json").read_text(encoding="utf-8"))
+    registry = json.loads((base / "required-facts.json").read_text(encoding="utf-8"))
+    claim = {"subject": "customer", "action": "receive_refund", "object": "item",
+             "conditions": [dict(rules["rules"][0]["conditions"][0])]}
+    return snapshot, rules, registry, claim
+
+
+def test_supported_omitted_and_contradicted(inputs):
+    snapshot, rules, registry, claim = inputs
+    omitted = diagnose_claim(snapshot, rules, claim, registry)
+    assert omitted["diagnostic_verdict"] == "CONDITION_OMITTED"
+    assert omitted["open_or_unsatisfied_conditions"] == registry["conditions"]
+    assert omitted["initial_analysis"]["defaulted_exceptions"] == ["refunds/R-4.3"]
+    assert omitted["coverage_verified"] is False
+    assert omitted["registry_review_verified"] is False
+    claim["conditions"] += rules["rules"][0]["conditions"][1:]
+    assert diagnose_claim(snapshot, rules, claim, registry)["diagnostic_verdict"] == "SUPPORTED"
+    claim["conditions"][0]["value"] = 30
+    result = diagnose_claim(snapshot, rules, claim, registry)
+    assert result["diagnostic_verdict"] == "CONTRADICTED"
+    assert 14 < result["conditioned_analysis"]["denied_example"]["facts"]["days_since_delivery"] <= 30
+
+
+def test_exception_handling_and_context(inputs):
+    snapshot, rules, registry, claim = inputs
+    claim["conditions"] += rules["rules"][0]["conditions"][1:]
+    assert diagnose_claim(snapshot, rules, claim, registry, {"item.category": "clearance"})["diagnostic_verdict"] == "CONTRADICTED"
+    registry["exception_ids"] = ["refunds/R-4.3"]
+    result = diagnose_claim(snapshot, rules, claim, registry)
+    assert result["diagnostic_verdict"] == "CONDITION_OMITTED"
+    assert result["open_or_triggered_exceptions"] == [{"rule_id": "refunds/R-4.3", "state": "open"}]
+    result = diagnose_claim(snapshot, rules, claim, registry, {"item.category": "clearance"})
+    assert result["diagnostic_verdict"] == "CONTRADICTED"
+    assert result["open_or_triggered_exceptions"][0]["state"] == "triggered"
+
+
+def test_partially_known_exception_defaults_only_when_claim_does_not_constrain_it(inputs):
+    snapshot, rules, registry, claim = inputs
+    rules["ontology"]["special"] = {"type": "boolean"}
+    rules["rules"][1]["conditions"].append({"var": "special", "op": "==", "value": True})
+    claim["conditions"] += rules["rules"][0]["conditions"][1:]
+    result = diagnose_claim(snapshot, rules, claim, registry, {"item.category": "clearance"})
+    assert result["diagnostic_verdict"] == "SUPPORTED"
+    assert result["initial_analysis"]["defaulted_exceptions"] == ["refunds/R-4.3"]
+    claim["conditions"].append({"var": "special", "op": "==", "value": True})
+    result = diagnose_claim(snapshot, rules, claim, registry, {"item.category": "clearance"})
+    assert result["diagnostic_verdict"] == "CONTRADICTED"
+
+
+def test_invalid_or_uncertain_inputs_abstain_or_fail(inputs, monkeypatch):
+    snapshot, rules, registry, claim = inputs
+    assert diagnose_claim(snapshot, rules, claim, registry, {"days_since_delivery": 20})["diagnostic_verdict"] == "ABSTAIN"
+    registry["conditions"].append(dict(registry["conditions"][0]))
+    with pytest.raises(ValueError, match="uniquely"):
+        diagnose_claim(snapshot, rules, claim, registry)
+    registry["conditions"].pop()
+    rules["rules"][0]["overridden_by"] = ["refunds/R-4.3"]
+    assert diagnose_claim(snapshot, rules, claim, registry)["diagnostic_verdict"] == "ABSTAIN"
+    monkeypatch.setattr(SymbolicPolicy, "check", lambda self, *args: (z3.unknown, None))
+    assert diagnose_claim(snapshot, rules, claim, registry)["diagnostic_verdict"] == "ABSTAIN"
+
+
+def test_cli_and_api_match(inputs, tmp_path):
+    snapshot, rules, registry, claim = inputs
+    expected = diagnose_claim(snapshot, rules, claim, registry)
+    payload = {"snapshot": snapshot, "rules": rules, "claim": claim, "registry": registry}
+    response = TestClient(api).post("/v1/claim-diagnostic", json=payload)
+    assert response.status_code == 200
+    assert response.json() == expected
+    paths = {}
+    for name, value in payload.items():
+        paths[name] = tmp_path / f"{name}.json"
+        paths[name].write_text(json.dumps(value), encoding="utf-8")
+    response = CliRunner().invoke(cli, ["diagnose-claim", str(paths["rules"]), "--snapshot", str(paths["snapshot"]),
+                                       "--claim", str(paths["claim"]), "--registry", str(paths["registry"])])
+    assert response.exit_code == 0, response.output
+    assert json.loads(response.stdout) == expected

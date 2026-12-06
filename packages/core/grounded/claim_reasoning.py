@@ -1,0 +1,121 @@
+"""Run a two-query diagnostic for caller-structured permission claims."""
+
+import z3
+from jsonschema import Draft202012Validator
+
+from grounded.action_reasoning import analyze_action
+from grounded.policy import validate_assumptions, validate_draft_snapshot, validate_rules
+from grounded.symbolic import SymbolicPolicy, is_effective, parse_as_of, validate_context
+
+
+_INPUT_SCHEMA = {
+    "type": "object", "required": ["subject", "action", "object", "conditions"], "additionalProperties": False,
+    "properties": {"subject": {"type": "string", "minLength": 1, "pattern": r"\S"},
+                   "action": {"type": "string", "minLength": 1, "pattern": r"\S"},
+                   "object": {"type": "string", "minLength": 1, "pattern": r"\S"},
+                   "conditions": {"type": "array"}}
+}
+_REGISTRY_SCHEMA = {
+    "type": "object", "required": ["conditions", "exception_ids"], "additionalProperties": False,
+    "properties": {
+        "conditions": {"type": "array", "items": {"type": "object", "required": ["rule_id", "condition_index"],
+            "properties": {"rule_id": {"type": "string", "minLength": 1},
+                           "condition_index": {"type": "integer", "minimum": 0}}, "additionalProperties": False}},
+        "exception_ids": {"type": "array", "uniqueItems": True, "items": {"type": "string", "minLength": 1}}
+    }
+}
+
+
+def diagnose_claim(snapshot: dict, rule_set: dict, claim: dict, registry: dict,
+                   context: dict | None = None, as_of: str | None = None) -> dict:
+    """Classify a structured permission claim against caller-supplied draft rules.
+
+    Results are diagnostic candidates until rule coverage, required facts and
+    the natural-language-to-structure mapping have been independently reviewed.
+    """
+    validate_draft_snapshot(snapshot)
+    rule_errors = validate_rules(rule_set, snapshot)
+    if rule_errors:
+        raise ValueError("Invalid rule set: " + " ".join(rule_errors))
+    for name, schema, value in (("claim", _INPUT_SCHEMA, claim), ("registry", _REGISTRY_SCHEMA, registry)):
+        errors = list(Draft202012Validator(schema).iter_errors(value))
+        if errors:
+            error = sorted(errors, key=lambda item: list(map(str, item.absolute_path)))[0]
+            raise ValueError(f"Invalid {name} at {'.'.join(map(str, error.absolute_path)) or 'root'}: {error.message}")
+    ontology = rule_set["ontology"]
+    context = validate_context(ontology, context)
+    condition_errors = validate_assumptions(claim["conditions"], ontology)
+    if condition_errors:
+        raise ValueError("Invalid claim conditions: " + " ".join(condition_errors))
+    scope = (claim["subject"], claim["action"], claim["object"])
+    relevant = [rule for rule in rule_set["rules"] if (rule["subject"], rule["action"], rule["object"]) == scope]
+    when = parse_as_of(relevant, as_of)
+    active = {rule["rule_id"]: rule for rule in relevant if is_effective(rule, when)}
+    required_conditions = []
+    seen = set()
+    for reference in registry["conditions"]:
+        key = (reference["rule_id"], reference["condition_index"])
+        rule = active.get(reference["rule_id"])
+        if (key in seen or type(reference["condition_index"]) is not int or rule is None or
+            rule["kind"] != "PERMISSION" or reference["condition_index"] >= len(rule["conditions"])):
+            raise ValueError("Each required condition must uniquely reference a condition of an active permission in scope.")
+        seen.add(key)
+        required_conditions.append(rule["conditions"][reference["condition_index"]])
+    linked = {identifier for rule in active.values() if rule["kind"] == "PERMISSION" for identifier in rule["exceptions"]}
+    if not set(registry["exception_ids"]).issubset(linked & active.keys()):
+        raise ValueError("Required exceptions must reference active linked exceptions in scope.")
+
+    symbolic = SymbolicPolicy(ontology)
+    required_terms = [symbolic.predicate({"conditions": [condition]}) for condition in required_conditions]
+    required_terms.extend(z3.Not(symbolic.predicate(active[identifier])) for identifier in sorted(registry["exception_ids"]))
+    registry_status, _ = symbolic.check(*required_terms)
+    result = {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"], "snapshot_status": snapshot["status"],
+              "analysis_scope": "supplied_rules_and_registry", "coverage_verified": False, "registry_review_verified": False,
+              "claim": claim, "registry": registry, "as_of": as_of}
+    if registry_status == z3.unsat:
+        return {**result, "diagnostic_verdict": "ABSTAIN", "reason": "Required facts are mutually inconsistent within the ontology."}
+    if registry_status == z3.unknown:
+        return {**result, "diagnostic_verdict": "ABSTAIN", "reason": "The solver could not validate required facts within its resource limit."}
+
+    first = analyze_action(snapshot, rule_set, *scope, context, as_of, claim["conditions"],
+                           favorable_open_exceptions=True, required_exception_ids=registry["exception_ids"])
+    result["initial_analysis"] = first
+    if first["status"] not in {"ALWAYS_ALLOWED", "ALWAYS_DENIED", "DEPENDS_ON_CONTEXT"}:
+        return {**result, "diagnostic_verdict": "ABSTAIN", "reason": first.get("reason", first["status"])}
+
+    base = symbolic.context_terms(context) + [symbolic.predicate({"conditions": claim["conditions"]})]
+    base.extend(z3.Not(symbolic.predicate(active[identifier])) for identifier in first["defaulted_exceptions"])
+    open_conditions = []
+    for reference, expression in zip(registry["conditions"], required_terms):
+        status, _ = symbolic.check(*base, z3.Not(expression))
+        if status == z3.unknown:
+            return {**result, "diagnostic_verdict": "ABSTAIN", "reason": "The solver could not check a required condition within its resource limit."}
+        if status == z3.sat:
+            open_conditions.append(reference)
+    open_exceptions = []
+    for identifier in registry["exception_ids"]:
+        expression = symbolic.predicate(active[identifier])
+        triggered, _ = symbolic.check(*base, expression)
+        untriggered, _ = symbolic.check(*base, z3.Not(expression))
+        if triggered == z3.unknown or untriggered == z3.unknown:
+            return {**result, "diagnostic_verdict": "ABSTAIN", "reason": "The solver could not check a required exception within its resource limit."}
+        if triggered == z3.sat:
+            open_exceptions.append({"rule_id": identifier, "state": "open" if untriggered == z3.sat else "triggered"})
+    result["open_or_unsatisfied_conditions"] = open_conditions
+    result["open_or_triggered_exceptions"] = open_exceptions
+    if first["status"] == "ALWAYS_ALLOWED":
+        verdict = "CONDITION_OMITTED" if open_conditions or open_exceptions else "SUPPORTED"
+        return {**result, "diagnostic_verdict": verdict}
+
+    absent = sorted(set(registry["exception_ids"]) | set(first["defaulted_exceptions"]))
+    second = analyze_action(snapshot, rule_set, *scope, context, as_of, claim["conditions"] + required_conditions,
+                            favorable_open_exceptions=True, required_exception_ids=registry["exception_ids"],
+                            assume_exceptions_absent=absent)
+    result["conditioned_analysis"] = second
+    if second["status"] == "ALWAYS_ALLOWED":
+        verdict = "CONDITION_OMITTED"
+    elif second["status"] in {"ALWAYS_DENIED", "DEPENDS_ON_CONTEXT", "INCONSISTENT_ASSUMPTIONS"}:
+        verdict = "CONTRADICTED"
+    else:
+        return {**result, "diagnostic_verdict": "ABSTAIN", "reason": second.get("reason", second["status"])}
+    return {**result, "diagnostic_verdict": verdict}
