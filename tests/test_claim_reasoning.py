@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -84,6 +85,38 @@ def test_required_customer_segment_is_a_condition_not_a_default(inputs):
         diagnose_claim(snapshot, rules, claim, registry)
 
 
+def test_required_fact_alternatives_preserve_distinct_permission_paths(inputs):
+    snapshot, rules, registry, claim = inputs
+    rules["ontology"]["plan"] = {"type": "enum", "values": ["basic", "premium", "guest"]}
+    basic = rules["rules"][0]
+    basic["exceptions"] = []
+    basic["applies_to"] = {"plan": ["basic"]}
+    premium = deepcopy(basic)
+    premium["rule_id"] = "refunds/premium"
+    premium["applies_to"] = {"plan": ["premium"]}
+    premium["conditions"][0]["value"] = 30
+    rules["rules"] = [basic, premium]
+    registry["alternatives"] = [
+        {"conditions": [], "segments": [{"rule_id": basic["rule_id"], "variable": "plan"}]},
+        {"conditions": [], "segments": [{"rule_id": premium["rule_id"], "variable": "plan"}]},
+    ]
+    claim["conditions"] += basic["conditions"][1:]
+    omitted = diagnose_claim(snapshot, rules, claim, registry)
+    assert omitted["diagnostic_verdict"] == "CONDITION_OMITTED"
+    assert omitted["required_alternatives_open_or_unsatisfied"] is True
+    assert omitted["conditioned_analysis"]["status"] == "ALWAYS_ALLOWED"
+    claim["conditions"][0]["value"] = 30
+    contradicted = diagnose_claim(snapshot, rules, claim, registry)
+    assert contradicted["diagnostic_verdict"] == "CONTRADICTED"
+    witness = contradicted["conditioned_analysis"]["denied_example"]["facts"]
+    assert witness["plan"] == "basic" and 14 < witness["days_since_delivery"] <= 30
+    assert diagnose_claim(snapshot, rules, claim, registry, {"plan": "premium"})["diagnostic_verdict"] == "SUPPORTED"
+    assert diagnose_claim(snapshot, rules, claim, registry, {"plan": "guest"})["diagnostic_verdict"] == "CONTRADICTED"
+    registry["alternatives"].append({"conditions": [], "segments": []})
+    with pytest.raises(ValueError, match="alternative"):
+        diagnose_claim(snapshot, rules, claim, registry)
+
+
 def test_invalid_or_uncertain_inputs_abstain_or_fail(inputs, monkeypatch):
     snapshot, rules, registry, claim = inputs
     assert diagnose_claim(snapshot, rules, claim, registry, {"days_since_delivery": 20})["diagnostic_verdict"] == "ABSTAIN"
@@ -99,6 +132,7 @@ def test_invalid_or_uncertain_inputs_abstain_or_fail(inputs, monkeypatch):
 
 def test_cli_and_api_match(inputs, tmp_path):
     snapshot, rules, registry, claim = inputs
+    registry["alternatives"] = [{"conditions": [{"rule_id": "refunds/R-4.2", "condition_index": 1}], "segments": []}]
     expected = diagnose_claim(snapshot, rules, claim, registry)
     payload = {"snapshot": snapshot, "rules": rules, "claim": claim, "registry": registry}
     response = TestClient(api).post("/v1/claim-diagnostic", json=payload)

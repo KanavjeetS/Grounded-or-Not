@@ -11,7 +11,8 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
                    assumptions: list[dict] | None = None, *,
                    favorable_open_exceptions: bool = False,
                    required_exception_ids: list[str] | None = None,
-                   assume_exceptions_absent: list[str] | None = None) -> dict:
+                   assume_exceptions_absent: list[str] | None = None,
+                   assumption_alternatives: list[list[dict]] | None = None) -> dict:
     """Find allowed and denied scenarios under a supplied partial context.
 
     This is a diagnostic over draft rules, not a verdict on natural-language text.
@@ -29,6 +30,15 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
     assumption_errors = validate_assumptions(assumptions, rule_set["ontology"])
     if assumption_errors:
         raise ValueError("Invalid assumptions: " + " ".join(assumption_errors))
+    if assumption_alternatives is not None:
+        if not isinstance(assumption_alternatives, list) or not assumption_alternatives:
+            raise ValueError("Assumption alternatives must be a nonempty array of nonempty condition arrays.")
+        for alternative in assumption_alternatives:
+            if not isinstance(alternative, list) or not alternative:
+                raise ValueError("Assumption alternatives must be a nonempty array of nonempty condition arrays.")
+            errors = validate_assumptions(alternative, rule_set["ontology"])
+            if errors:
+                raise ValueError("Invalid assumption alternatives: " + " ".join(errors))
     relevant = sorted((rule for rule in rule_set["rules"] if
                        (rule["subject"], rule["action"], rule["object"]) == (subject, action, object_name)),
                       key=lambda rule: rule["rule_id"])
@@ -48,9 +58,13 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
               "analysis_scope": "supplied_rules", "coverage_verified": False,
               "subject": subject, "action": action, "object": object_name, "as_of": as_of, "assumptions": assumptions,
               "governing_rules": [rule["rule_id"] for rule in active], "sources": sources}
+    if assumption_alternatives is not None:
+        result["assumption_alternatives"] = assumption_alternatives
     symbolic = SymbolicPolicy(rule_set["ontology"])
     context_terms = symbolic.context_terms(context)
     context_terms.append(symbolic.predicate({"conditions": assumptions}))
+    if assumption_alternatives is not None:
+        context_terms.append(z3.Or([symbolic.predicate({"conditions": alternative}) for alternative in assumption_alternatives]))
     assumption_status, _ = symbolic.check(*context_terms)
     if assumption_status == z3.unsat:
         return {**result, "status": "INCONSISTENT_ASSUMPTIONS", "reason": "Customer context and assumptions cannot both hold within the ontology."}
@@ -94,6 +108,7 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
     defaulted = []
     if favorable_open_exceptions:
         mentioned_variables = {condition["var"] for condition in assumptions}
+        mentioned_variables.update(condition["var"] for alternative in (assumption_alternatives or []) for condition in alternative)
         for identifier in sorted(linked_exceptions - set(required) - set(absent)):
             exception = all_rules[identifier]
             exception_variables = set(exception.get("applies_to", {})) | {condition["var"] for condition in exception["conditions"]}
@@ -115,6 +130,7 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
     result["assumed_absent_exceptions"] = sorted(absent)
     relevant_variables = set(context)
     relevant_variables.update(condition["var"] for condition in assumptions)
+    relevant_variables.update(condition["var"] for alternative in (assumption_alternatives or []) for condition in alternative)
     for rule in active:
         relevant_variables.update(rule.get("applies_to", {}))
         relevant_variables.update(condition["var"] for condition in rule["conditions"])

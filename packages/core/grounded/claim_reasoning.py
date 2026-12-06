@@ -24,6 +24,16 @@ _REGISTRY_SCHEMA = {
         "segments": {"type": "array", "items": {"type": "object", "required": ["rule_id", "variable"],
             "properties": {"rule_id": {"type": "string", "minLength": 1},
                            "variable": {"type": "string", "minLength": 1}}, "additionalProperties": False}},
+        "alternatives": {"type": "array", "minItems": 1, "items": {"type": "object",
+            "required": ["conditions", "segments"], "additionalProperties": False,
+            "properties": {
+                "conditions": {"type": "array", "items": {"type": "object", "required": ["rule_id", "condition_index"],
+                    "properties": {"rule_id": {"type": "string", "minLength": 1},
+                                   "condition_index": {"type": "integer", "minimum": 0}}, "additionalProperties": False}},
+                "segments": {"type": "array", "items": {"type": "object", "required": ["rule_id", "variable"],
+                    "properties": {"rule_id": {"type": "string", "minLength": 1},
+                                   "variable": {"type": "string", "minLength": 1}}, "additionalProperties": False}}
+            }}},
         "exception_ids": {"type": "array", "uniqueItems": True, "items": {"type": "string", "minLength": 1}}
     }
 }
@@ -54,36 +64,46 @@ def diagnose_claim(snapshot: dict, rule_set: dict, claim: dict, registry: dict,
     relevant = [rule for rule in rule_set["rules"] if (rule["subject"], rule["action"], rule["object"]) == scope]
     when = parse_as_of(relevant, as_of)
     active = {rule["rule_id"]: rule for rule in relevant if is_effective(rule, when)}
-    required_conditions = []
-    seen = set()
-    for reference in registry["conditions"]:
-        key = (reference["rule_id"], reference["condition_index"])
-        rule = active.get(reference["rule_id"])
-        if (key in seen or type(reference["condition_index"]) is not int or rule is None or
-            rule["kind"] != "PERMISSION" or reference["condition_index"] >= len(rule["conditions"])):
-            raise ValueError("Each required condition must uniquely reference a condition of an active permission in scope.")
-        seen.add(key)
-        required_conditions.append(rule["conditions"][reference["condition_index"]])
-    required_segments = []
-    seen_segments = set()
-    for reference in registry.get("segments", []):
-        key = (reference["rule_id"], reference["variable"])
-        rule = active.get(reference["rule_id"])
-        if key in seen_segments or rule is None or rule["kind"] != "PERMISSION" or reference["variable"] not in rule["applies_to"]:
-            raise ValueError("Each required segment must uniquely reference an active permission's segment variable in scope.")
-        seen_segments.add(key)
-        variable = reference["variable"]
-        condition = {"var": variable, "op": "in", "value": rule["applies_to"][variable]}
-        for attribute in ("unit", "anchor"):
-            if attribute in ontology[variable]:
-                condition[attribute] = ontology[variable][attribute]
-        required_segments.append(condition)
+    def resolve_references(group):
+        conditions, segments, seen, seen_segments = [], [], set(), set()
+        for reference in group["conditions"]:
+            key = (reference["rule_id"], reference["condition_index"])
+            rule = active.get(reference["rule_id"])
+            if (key in seen or type(reference["condition_index"]) is not int or rule is None or
+                rule["kind"] != "PERMISSION" or reference["condition_index"] >= len(rule["conditions"])):
+                raise ValueError("Each required condition must uniquely reference a condition of an active permission in scope.")
+            seen.add(key)
+            conditions.append(rule["conditions"][reference["condition_index"]])
+        for reference in group.get("segments", []):
+            key = (reference["rule_id"], reference["variable"])
+            rule = active.get(reference["rule_id"])
+            if key in seen_segments or rule is None or rule["kind"] != "PERMISSION" or reference["variable"] not in rule["applies_to"]:
+                raise ValueError("Each required segment must uniquely reference an active permission's segment variable in scope.")
+            seen_segments.add(key)
+            variable = reference["variable"]
+            condition = {"var": variable, "op": "in", "value": rule["applies_to"][variable]}
+            for attribute in ("unit", "anchor"):
+                if attribute in ontology[variable]:
+                    condition[attribute] = ontology[variable][attribute]
+            segments.append(condition)
+        return conditions, segments
+
+    required_conditions, required_segments = resolve_references(registry)
+    alternatives = []
+    for group in registry.get("alternatives", []):
+        conditions, segments = resolve_references(group)
+        if not conditions and not segments:
+            raise ValueError("Each required-fact alternative must contain a condition or segment.")
+        alternatives.append(conditions + segments)
     linked = {identifier for rule in active.values() if rule["kind"] == "PERMISSION" for identifier in rule["exceptions"]}
     if not set(registry["exception_ids"]).issubset(linked & active.keys()):
         raise ValueError("Required exceptions must reference active linked exceptions in scope.")
 
     symbolic = SymbolicPolicy(ontology)
     required_terms = [symbolic.predicate({"conditions": [condition]}) for condition in required_conditions + required_segments]
+    alternative_term = z3.Or([symbolic.predicate({"conditions": group}) for group in alternatives]) if alternatives else None
+    if alternative_term is not None:
+        required_terms.append(alternative_term)
     required_terms.extend(z3.Not(symbolic.predicate(active[identifier])) for identifier in sorted(registry["exception_ids"]))
     registry_status, _ = symbolic.check(*required_terms)
     result = {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"], "snapshot_status": snapshot["status"],
@@ -128,14 +148,21 @@ def diagnose_claim(snapshot: dict, rule_set: dict, claim: dict, registry: dict,
     result["open_or_unsatisfied_conditions"] = open_conditions
     result["open_or_unsatisfied_segments"] = open_segments
     result["open_or_triggered_exceptions"] = open_exceptions
+    alternatives_open = False
+    if alternative_term is not None:
+        status, _ = symbolic.check(*base, z3.Not(alternative_term))
+        if status == z3.unknown:
+            return {**result, "diagnostic_verdict": "ABSTAIN", "reason": "The solver could not check required alternatives within its resource limit."}
+        alternatives_open = status == z3.sat
+    result["required_alternatives_open_or_unsatisfied"] = alternatives_open
     if first["status"] == "ALWAYS_ALLOWED":
-        verdict = "CONDITION_OMITTED" if open_conditions or open_segments or open_exceptions else "SUPPORTED"
+        verdict = "CONDITION_OMITTED" if open_conditions or open_segments or open_exceptions or alternatives_open else "SUPPORTED"
         return {**result, "diagnostic_verdict": verdict}
 
     absent = sorted(set(registry["exception_ids"]) | set(first["defaulted_exceptions"]))
     second = analyze_action(snapshot, rule_set, *scope, context, as_of, claim["conditions"] + required_conditions + required_segments,
                             favorable_open_exceptions=True, required_exception_ids=registry["exception_ids"],
-                            assume_exceptions_absent=absent)
+                            assume_exceptions_absent=absent, assumption_alternatives=alternatives or None)
     result["conditioned_analysis"] = second
     if second["status"] == "ALWAYS_ALLOWED":
         verdict = "CONDITION_OMITTED"
