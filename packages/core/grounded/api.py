@@ -12,6 +12,7 @@ from grounded.retrieval import search_index
 from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
 from grounded.replay import replay_report
+from grounded.policy_diff import compare_snapshots
 from pathlib import Path
 
 
@@ -28,6 +29,12 @@ class ReplayRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     report: dict
     request: dict
+
+
+class SnapshotDiffRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    before: dict
+    after: dict
 
 
 class EvidenceRequest(BaseModel):
@@ -94,6 +101,14 @@ def replay(request: ReplayRequest) -> dict:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except RuntimeError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@app.post("/v1/snapshot-diff")
+def snapshot_diff(request: SnapshotDiffRequest) -> dict:
+    try:
+        return compare_snapshots(request.before, request.after)
+    except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @app.post("/v1/evidence")

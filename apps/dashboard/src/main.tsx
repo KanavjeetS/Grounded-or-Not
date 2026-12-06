@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import sample from '../../../packages/core/grounded/sample_report.json';
 import EvidenceExplorer from './EvidenceExplorer';
 import EvaluationPanel from './EvaluationPanel';
+import SnapshotDiff from './SnapshotDiff';
 import './style.css';
 
 type Report = {
@@ -80,6 +81,7 @@ function App() {
       <p className="foot">Snapshot · {report.provenance.snapshot}</p>{!isSample && <><button type="button" disabled={busy || !lastRequest} onClick={replay}>Replay locally</button>{replayStatus && <p className="sub" role="status">{replayStatus} This does not verify replay across replicas.</p>}</>}</aside></div>
     <p className="disclaimer">{isSample ? 'This example report is fixed.' : 'The current verification pipeline routes all answers to review while evidence checks are under development.'}</p>
     <EvidenceExplorer />
+    <SnapshotDiff />
     <EvaluationPanel />
   </main>;
 }

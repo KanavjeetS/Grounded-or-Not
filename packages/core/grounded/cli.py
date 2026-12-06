@@ -18,6 +18,7 @@ from grounded.retrieval import build_index, search_index
 from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
 from grounded.replay import replay_report
+from grounded.policy_diff import compare_snapshots
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -121,6 +122,31 @@ def compile_policy(
         typer.echo(str(error), err=True)
         raise typer.Exit(2) from error
     typer.echo(f"Created draft snapshot {snapshot['snapshot_id']} at {out}")
+
+
+@app.command("diff")
+def diff_snapshots(
+    before: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    after: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    format: str = typer.Option("json", "--format", help="Output format: json or table."),
+) -> None:
+    """Compare two draft policy snapshots by exact source text."""
+    if format not in {"json", "table"}:
+        typer.echo("Format must be json or table.", err=True)
+        raise typer.Exit(2)
+    try:
+        result = compare_snapshots(read_draft_snapshot(before), read_draft_snapshot(after))
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        typer.echo(f"Unable to compare snapshots: {error}", err=True)
+        raise typer.Exit(2) from error
+    if format == "json":
+        typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        for document in result["documents"]:
+            typer.echo(f"{document['status'].upper():9} {document['document']}")
+        clauses = result["clauses"]
+        typer.echo(f"Clauses: {len(clauses['added'])} added, {len(clauses['removed'])} removed, {len(clauses['retained'])} retained.")
+        typer.echo("Text changes are represented as additions and removals; downstream impact is not computed.")
 
 
 @app.command("validate-rules")

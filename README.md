@@ -43,6 +43,7 @@ The synthetic refund example exercises this workflow from the repository root:
 
 ```powershell
 grounded compile examples/refunds/policies --out refund-snapshot.json --no-rules
+grounded diff refund-snapshot.json refund-snapshot.json --format table
 grounded validate-rules examples/refunds/rules.json --snapshot refund-snapshot.json
 grounded analyze-rules examples/refunds/rules.json --snapshot refund-snapshot.json --context examples/refunds/clearance-context.json
 grounded analyze-action examples/refunds/rules.json --snapshot refund-snapshot.json --subject customer --action receive_refund --object item --context examples/refunds/clearance-context.json
@@ -64,6 +65,8 @@ The optional local index uses Qdrant Edge BM25. `grounded index` creates a new d
 An optional `--assumptions` JSON array constrains the scenario with typed Policy IR predicates. The second example asks whether eligible regular items can be returned at any point within 30 days. The solver finds allowed and denied scenarios, including a denied day after the 14-day limit. Contradictory context and assumptions produce `INCONSISTENT_ASSUMPTIONS`. These constraints are supplied by the caller; they are not automatically linked to natural-language claims.
 
 `diagnose-claim` accepts a structured permission claim and a caller-supplied required-facts registry. Registry condition references identify active permission rules and zero-based condition indexes; `exception_ids` identifies linked exceptions that must be mentioned. An optional `segments` array identifies required segment variables by `rule_id` and `variable`, referencing a permission's `applies_to` entry. It compares the claim against the supplied rules, then checks whether adding required facts changes the result. Unspecified non-required exceptions can receive a favorable default, which is listed in the analysis. The example finds a counterexample to the 30-day claim. The dashboard offers the same diagnostic in **Analyze an action**. Results are candidates scoped to the supplied draft rules and registry: neither source coverage, registry completeness, nor a natural-language mapping has been verified. This diagnostic does not enable production answer verification.
+
+`grounded diff BEFORE AFTER` and the dashboard's **Compare snapshots** view compare validated draft snapshots. Documents are classified by exact content hash; clauses are matched by exact text and occurrence within the same document. Edited text is shown as an addition and a removal, and duplicate occurrences are paired in source order. This is a text comparison, not semantic change detection or downstream impact analysis.
 
 For alternative eligibility paths, the registry may include `alternatives`, a nonempty array of groups. Each group contains `conditions` and `segments` arrays with the same reference formats as the top-level registry, and must contain at least one reference. All references within a group are required together, while satisfying any one group satisfies the alternatives requirement. Top-level references remain required in every path; exception IDs are currently top-level only. The conditioned analysis reports the resolved alternative predicates used by the solver.
 
