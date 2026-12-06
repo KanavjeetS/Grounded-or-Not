@@ -1,6 +1,7 @@
 """Command line access to the sample report."""
 
 import json
+from hashlib import sha256
 import os
 from importlib.resources import files
 from pathlib import Path
@@ -19,6 +20,7 @@ from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
+from grounded.factcg import FactCGScorer, benchmark_cases
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -299,6 +301,31 @@ def diagnose_policy_claim(
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to diagnose claim: {error}", err=True)
         raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("benchmark-factcg")
+def benchmark_factcg(
+    suite: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    model_dir: Path = typer.Option(..., "--model-dir", exists=True, file_okay=False, readable=True),
+    threshold: float = typer.Option(0.5, "--threshold", min=0, max=1, help="Uncalibrated benchmark threshold."),
+) -> None:
+    """Run an opt-in local FactCG support benchmark; never assigns verdicts."""
+    try:
+        suite_bytes = suite.read_bytes()
+        data = yaml.safe_load(suite_bytes.decode("utf-8"))
+        if not isinstance(data, dict) or set(data) != {"name", "cases"} or not isinstance(data["name"], str):
+            raise ValueError("Benchmark suite must contain name and cases.")
+        scorer = FactCGScorer(model_dir)
+        result = benchmark_cases(data["cases"], scorer, threshold)
+        result["suite"] = data["name"]
+        result["suite_sha256"] = sha256(suite_bytes).hexdigest()
+    except (OSError, UnicodeError, ValueError, TypeError, yaml.YAMLError) as error:
+        typer.echo(f"Unable to run FactCG benchmark: {error}", err=True)
+        raise typer.Exit(2) from error
+    except RuntimeError as error:
+        typer.echo(f"Unable to run FactCG benchmark: {error}", err=True)
+        raise typer.Exit(3) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 

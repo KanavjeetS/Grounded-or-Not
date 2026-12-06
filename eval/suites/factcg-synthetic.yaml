@@ -1,0 +1,34 @@
+name: factcg-synthetic-smoke
+cases:
+  - id: exact-support
+    evidence: Unused items in original packaging may be returned within 14 calendar days of delivery.
+    claim: Unused items in their original packaging can be returned within 14 days of delivery.
+    supported: true
+  - id: changed-deadline
+    evidence: Unused items in original packaging may be returned within 14 calendar days of delivery.
+    claim: Unused items in their original packaging can be returned within 30 days of delivery.
+    supported: false
+  - id: changed-anchor
+    evidence: Unused items in original packaging may be returned within 14 calendar days of delivery.
+    claim: The return window is 14 days from purchase.
+    supported: false
+  - id: clearance-exception
+    evidence: Final-sale and clearance items are not refundable.
+    claim: Clearance items can be refunded.
+    supported: false
+  - id: fabricated-benefit
+    evidence: Unused items in original packaging may be returned within 14 calendar days of delivery.
+    claim: The company pays for return shipping.
+    supported: false
+  - id: premium-support
+    evidence: Premium members have 30 calendar days from delivery to return eligible items.
+    claim: Eligible premium members have 30 days from delivery to return items.
+    supported: true
+  - id: procedure-support
+    evidence: Return requests need the order number and a photo of the item.
+    claim: A photo is required with the return request.
+    supported: true
+  - id: payment-support
+    evidence: Refunds go to the original payment method within 5–7 business days.
+    claim: Refunds are sent to the original payment method.
+    supported: true
