@@ -65,11 +65,14 @@ def check(
         typer.echo(json.dumps(report, indent=2, ensure_ascii=False))
     else:
         typer.echo(f"Verdict: {report['answer_verdict']}")
-        typer.echo(f"Claim: {report['claims'][0]['verdict']}")
-        typer.echo(report["claims"][0]["no_evidence_reason"])
-        retrieval = report["claims"][0]["candidate_retrieval"]
-        typer.echo(f"Policy candidates: {retrieval['total_clauses']} paragraphs ({retrieval['status']}).")
-    raise typer.Exit(30)
+        for claim in report["claims"]:
+            typer.echo(f"Claim: {claim['verdict']}")
+            if claim.get("no_evidence_reason"):
+                typer.echo(claim["no_evidence_reason"])
+            if retrieval := claim.get("candidate_retrieval"):
+                typer.echo(f"Policy candidates: {retrieval['total_clauses']} paragraphs ({retrieval['status']}).")
+    exit_codes = {"GROUNDED": 0, "PARTIALLY_GROUNDED": 10, "POLICY_VIOLATION": 20, "NEEDS_REVIEW": 30}
+    raise typer.Exit(exit_codes[report["answer_verdict"]])
 
 
 @app.command("replay")

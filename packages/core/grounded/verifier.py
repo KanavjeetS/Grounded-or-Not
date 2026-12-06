@@ -11,8 +11,9 @@ import json
 from grounded.normalization import extract_durations
 from grounded.policy import text_paragraphs
 from grounded.replay import report_hash
+from grounded.aggregation import aggregate_answer
 
-PIPELINE_VERSION = "0.4.0-review-only"
+PIPELINE_VERSION = "0.5.0-review-only"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -69,5 +70,6 @@ def verify(answer: str, policy: str, question: str = "", *,
             "degraded": True,
         },
     }
+    report["answer_verdict"] = aggregate_answer(report["claims"], report["missing_required_facts"])
     report["provenance"]["report_hash"] = report_hash(report)
     return report
