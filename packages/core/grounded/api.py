@@ -2,6 +2,7 @@
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+import os
 import yaml
 
 from grounded.verifier import verify
@@ -13,6 +14,7 @@ from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
+from grounded.grounding_diagnostic import LocalGroundingService, ModelUnavailable
 from pathlib import Path
 
 
@@ -29,6 +31,12 @@ class ReplayRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     report: dict
     request: dict
+
+
+class GroundingDiagnosticRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    evidence: str = Field(min_length=1, max_length=100_000)
+    claim: str = Field(min_length=1, max_length=100_000)
 
 
 class SnapshotDiffRequest(BaseModel):
@@ -84,6 +92,7 @@ class ClaimDiagnosticRequest(BaseModel):
 
 
 app = FastAPI(title="Grounded local development API", version="0.1.0")
+grounding_service = LocalGroundingService(os.environ.get("GROUNDED_FACTCG_MODEL_DIR"))
 
 
 @app.post("/v1/verify")
@@ -93,6 +102,18 @@ def verify_answer(request: VerifyRequest) -> dict:
                       customer_context=request.customer_context, conversation=request.conversation)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/grounding-diagnostic")
+def grounding_diagnostic(request: GroundingDiagnosticRequest) -> dict:
+    try:
+        return grounding_service.score(request.evidence, request.claim)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except ModelUnavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail="Local grounding inference failed.") from error
 
 
 @app.post("/v1/replay")

@@ -21,6 +21,7 @@ from grounded.claim_reasoning import diagnose_claim
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
 from grounded.factcg import FactCGScorer, benchmark_cases
+from grounded.grounding_diagnostic import score_support
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -301,6 +302,27 @@ def diagnose_policy_claim(
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to diagnose claim: {error}", err=True)
         raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("score-support")
+def score_policy_support(
+    evidence: Path = typer.Option(..., "--evidence", exists=True, dir_okay=False, readable=True),
+    claim: Path = typer.Option(..., "--claim", exists=True, dir_okay=False, readable=True),
+    model_dir: Path = typer.Option(..., "--model-dir", exists=True, file_okay=False, readable=True),
+) -> None:
+    """Score a selected evidence/claim pair with local, uncalibrated FactCG."""
+    try:
+        evidence_text, claim_text = evidence.read_bytes().decode("utf-8"), claim.read_bytes().decode("utf-8")
+        if not evidence_text.strip() or not claim_text.strip():
+            raise ValueError("Evidence and claim must be nonempty strings.")
+        result = score_support(FactCGScorer(model_dir), evidence_text, claim_text)
+    except (OSError, UnicodeError, ValueError) as error:
+        typer.echo(f"Unable to score support: {error}", err=True)
+        raise typer.Exit(2) from error
+    except RuntimeError as error:
+        typer.echo(f"Unable to score support: {error}", err=True)
+        raise typer.Exit(3) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 
