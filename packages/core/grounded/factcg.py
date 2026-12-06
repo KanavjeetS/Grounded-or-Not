@@ -61,10 +61,16 @@ class FactCGScorer:
         if self.model.config.num_labels != 2:
             raise ValueError("FactCG must have exactly two output labels.")
 
-    def score(self, evidence: str, claim: str) -> float:
+    def _encode(self, evidence: str, claim: str):
         prompt = (f'{evidence}\n\nChoose your answer: based on the paragraph above can we conclude that "{claim}"?'
                   '\n\nOPTIONS:\n- Yes\n- No\nI think the answer is ')
-        encoded = self.tokenizer(prompt, truncation=False, return_tensors="pt")
+        return self.tokenizer(prompt, truncation=False, return_tensors="pt")
+
+    def fits(self, evidence: str, claim: str) -> bool:
+        return self._encode(evidence, claim)["input_ids"].shape[1] <= MAX_TOKENS
+
+    def score(self, evidence: str, claim: str) -> float:
+        encoded = self._encode(evidence, claim)
         if encoded["input_ids"].shape[1] > MAX_TOKENS:
             raise ValueError("Evidence and claim exceed the benchmark token limit; no truncation was performed.")
         with self.torch.inference_mode():

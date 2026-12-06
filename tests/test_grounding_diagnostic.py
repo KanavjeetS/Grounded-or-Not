@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from grounded.api import app
 from grounded.cli import app as cli
-from grounded.grounding_diagnostic import LocalGroundingService, ModelUnavailable, score_support
+from grounded.grounding_diagnostic import LocalGroundingService, ModelUnavailable, evidence_chunks, score_support
 
 
 class FakeScorer:
@@ -84,3 +84,56 @@ def test_cli_and_api_use_same_score_contract(tmp_path, monkeypatch):
     assert client.post("/v1/grounding-diagnostic", json={**payload, "claim": " "}).status_code == 422
     monkeypatch.setattr("grounded.api.grounding_service", LocalGroundingService(None))
     assert client.post("/v1/grounding-diagnostic", json=payload).status_code == 503
+
+
+def test_chunked_scoring_keeps_source_offsets_and_uses_stable_maximum():
+    class SmallScorer:
+        def fits(self, evidence, claim):
+            return len(evidence) + len(claim) <= 26
+
+        def score(self, evidence, claim):
+            return 0.8 if "clearance" in evidence else 0.2
+
+    text = "📦 First policy clause.\r\n\r\nclearance is final sale.\n\nLast clause."
+    result = score_support(SmallScorer(), text, "claim", chunked=True)
+    chunks = result["chunks"]
+    assert len(chunks) > 1 and result["aggregation"] == "max"
+    assert result["score"] == 0.8 and result["verdict"] is None
+    assert "clearance" in text[slice(*chunks[result["best_chunk"]]["chars"])]
+    assert all(SmallScorer().fits(text[slice(*item["chars"])], "claim") for item in chunks)
+    covered = set(index for item in chunks for index in range(*item["chars"]))
+    assert all(index in covered for index, char in enumerate(text) if not char.isspace())
+    assert chunks == score_support(SmallScorer(), text, "claim", chunked=True)["chunks"]
+
+
+def test_chunking_caps_work_and_rejects_claim_that_does_not_fit():
+    class TinyScorer:
+        def fits(self, evidence, claim):
+            return len(evidence) + len(claim) <= 5
+
+    with pytest.raises(ValueError, match="claim exceeds"):
+        evidence_chunks(TinyScorer(), "text", "claim too long")
+    with pytest.raises(ValueError, match="more than 32"):
+        evidence_chunks(TinyScorer(), "abc " * 100, "q")
+
+
+def test_chunked_cli_and_api_match(tmp_path, monkeypatch):
+    class SmallScorer:
+        def fits(self, evidence, claim):
+            return len(evidence) <= 10
+
+        def score(self, evidence, claim):
+            return 0.8 if "final" in evidence else 0.2
+
+    monkeypatch.setattr("grounded.api.grounding_service", LocalGroundingService(str(tmp_path), lambda directory: SmallScorer()))
+    monkeypatch.setattr("grounded.cli.FactCGScorer", lambda directory: SmallScorer())
+    payload = {"evidence": "First.\n\nfinal.", "claim": "claim", "chunked": True}
+    client = TestClient(app)
+    response = client.post("/v1/grounding-diagnostic", json=payload)
+    assert response.status_code == 200 and len(response.json()["chunks"]) == 2
+    evidence, claim = tmp_path / "evidence.txt", tmp_path / "claim.txt"
+    evidence.write_bytes(payload["evidence"].encode("utf-8"))
+    claim.write_bytes(payload["claim"].encode("utf-8"))
+    result = CliRunner().invoke(cli, ["score-support", "--evidence", str(evidence), "--claim", str(claim), "--model-dir", str(tmp_path), "--chunked"])
+    assert result.exit_code == 0 and json.loads(result.stdout) == response.json()
+    assert client.post("/v1/grounding-diagnostic", json={**payload, "chunked": "yes"}).status_code == 422

@@ -37,6 +37,7 @@ class GroundingDiagnosticRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     evidence: str = Field(min_length=1, max_length=100_000)
     claim: str = Field(min_length=1, max_length=100_000)
+    chunked: bool = Field(default=False, strict=True)
 
 
 class SnapshotDiffRequest(BaseModel):
@@ -107,7 +108,7 @@ def verify_answer(request: VerifyRequest) -> dict:
 @app.post("/v1/grounding-diagnostic")
 def grounding_diagnostic(request: GroundingDiagnosticRequest) -> dict:
     try:
-        return grounding_service.score(request.evidence, request.claim)
+        return grounding_service.score(request.evidence, request.claim, chunked=request.chunked)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except ModelUnavailable as error:

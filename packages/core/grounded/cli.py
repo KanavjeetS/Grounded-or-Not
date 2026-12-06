@@ -310,13 +310,14 @@ def score_policy_support(
     evidence: Path = typer.Option(..., "--evidence", exists=True, dir_okay=False, readable=True),
     claim: Path = typer.Option(..., "--claim", exists=True, dir_okay=False, readable=True),
     model_dir: Path = typer.Option(..., "--model-dir", exists=True, file_okay=False, readable=True),
+    chunked: bool = typer.Option(False, "--chunked", help="Score bounded evidence chunks and return their maximum."),
 ) -> None:
     """Score a selected evidence/claim pair with local, uncalibrated FactCG."""
     try:
         evidence_text, claim_text = evidence.read_bytes().decode("utf-8"), claim.read_bytes().decode("utf-8")
         if not evidence_text.strip() or not claim_text.strip():
             raise ValueError("Evidence and claim must be nonempty strings.")
-        result = score_support(FactCGScorer(model_dir), evidence_text, claim_text)
+        result = score_support(FactCGScorer(model_dir), evidence_text, claim_text, chunked=chunked)
     except (OSError, UnicodeError, ValueError) as error:
         typer.echo(f"Unable to score support: {error}", err=True)
         raise typer.Exit(2) from error
