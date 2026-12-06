@@ -9,8 +9,10 @@ from hashlib import sha256
 import json
 
 from grounded.normalization import extract_durations
+from grounded.policy import text_paragraphs
 
-PIPELINE_VERSION = "0.2.0-review-only"
+PIPELINE_VERSION = "0.3.0-review-only"
+EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
 def verify(answer: str, policy: str, question: str = "", *,
@@ -36,6 +38,11 @@ def verify(answer: str, policy: str, question: str = "", *,
         allow_nan=False,
     ).encode("utf-8")
     policy_hash = sha256(policy.encode("utf-8")).hexdigest()
+    paragraphs = text_paragraphs(policy)
+    exhaustive = len(paragraphs) <= EXHAUSTIVE_CLAUSE_LIMIT
+    candidates = [{"clause": f"inline-policy/{index}#{sha256(item['text'].encode('utf-8')).hexdigest()}",
+                   "text": item["text"], "chars": item["chars"]}
+                  for index, item in enumerate(paragraphs, start=1)] if exhaustive else []
     return {
         "schema_version": "2.0",
         "report_id": f"r_{sha256(input_bytes).hexdigest()}",
@@ -51,6 +58,8 @@ def verify(answer: str, policy: str, question: str = "", *,
             "slots": {"durations": extract_durations(answer)},
             "evidence": [],
             "no_evidence_reason": "Policy compilation and evidence verification are not available yet.",
+            "candidate_retrieval": {"method": "exhaustive_paragraphs", "status": "complete" if exhaustive else "limit_exceeded",
+                                    "total_clauses": len(paragraphs), "candidates": candidates},
         }],
         "missing_required_facts": [],
         "provenance": {

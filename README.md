@@ -25,6 +25,8 @@ The initial dashboard report uses fictional policy text and is fixed. To submit 
 
 The dashboard sends the form to this local service through Vite. The service is for local development and has no authentication. For the CLI, run `grounded check --policy policy.txt --answer answer.txt --question question.txt`. The question is optional, and `--format table` provides a concise display. The CLI also accepts `--context customer.json` and `--conversation conversation.json`. These values are included in the report identity but are not yet used to decide a verdict. The check exits with code 30 for review. Until evidence verification is implemented, every submitted answer is retained as one claim and receives `ABSTAIN` and `NEEDS_REVIEW`. Risk is unscored and reports are marked degraded.
 
+For review, checks expose every nonempty plain-text policy paragraph when there are at most 200. These unranked candidates include exact Unicode code-point offsets into the supplied policy, and are not verified evidence. If the limit is exceeded the report marks retrieval `limit_exceeded` and returns no partial candidate set. The separate snapshot index and rule-closure tools provide additional draft-policy exploration.
+
 Reports extract explicit simple day and week durations into claim slots, including comparators, calendar or business-day units, explicit anchors, and half-open Unicode code-point spans. The current extractor leaves ranges, fractions, and ambiguous anchors unresolved. These slots describe the text and do not assert that the duration applies or agrees with the policy. Claim materiality is unclassified until its classifier is available.
 
 ## Draft policy snapshots

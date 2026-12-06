@@ -65,6 +65,8 @@ def check(
         typer.echo(f"Verdict: {report['answer_verdict']}")
         typer.echo(f"Claim: {report['claims'][0]['verdict']}")
         typer.echo(report["claims"][0]["no_evidence_reason"])
+        retrieval = report["claims"][0]["candidate_retrieval"]
+        typer.echo(f"Policy candidates: {retrieval['total_clauses']} paragraphs ({retrieval['status']}).")
     raise typer.Exit(30)
 
 

@@ -8,7 +8,7 @@ import './style.css';
 type Report = {
   answer: string;
   answer_verdict: string;
-  claims: { claim_id: string; text: string; verdict: string; evidence: { clause: string; role: string; text: string }[]; no_evidence_reason?: string; slots?: { durations?: { text: string; value: number; unit: string; comparator: string | null; anchor: string | null }[] } }[];
+  claims: { claim_id: string; text: string; verdict: string; evidence: { clause: string; role: string; text: string }[]; no_evidence_reason?: string; candidate_retrieval?: { status: string; total_clauses: number; candidates: { clause: string; text: string; chars: [number, number] }[] }; slots?: { durations?: { text: string; value: number; unit: string; comparator: string | null; anchor: string | null }[] } }[];
   provenance: { snapshot: string; degraded: boolean };
 };
 
@@ -53,6 +53,7 @@ function App() {
     <aside className="card" aria-live="polite"><div className="cardhead"><div><p className="eyebrow">VERIFICATION REPORT</p><h2>{isSample ? 'Example result' : 'Review result'}</h2></div><span className="badge">{label(report.answer_verdict)}</span></div>
       <p className="label">ANSWER REVIEWED</p><div className="answer">{report.answer}</div>
       {report.claims.map(claim => <div key={claim.claim_id}><div className="claim"><span className="dot"/><div><strong>{label(claim.verdict)}</strong><p>{claim.text}</p></div></div>{claim.no_evidence_reason && <p className="sub">{claim.no_evidence_reason}</p>}{!!claim.slots?.durations?.length && <><p className="label">EXTRACTED DURATIONS</p><ul className="slots">{claim.slots.durations.map((duration, index) => <li key={`${duration.text}-${index}`}><strong>“{duration.text}”</strong> · {duration.comparator ? `${duration.comparator} ` : ''}{duration.value} {label(duration.unit)}{duration.anchor ? ` · anchor: ${duration.anchor}` : ''}</li>)}</ul></>}{claim.evidence.map(evidence => <div className="evidence" key={`${evidence.clause}-${evidence.role}`}><span>{evidence.clause} · {evidence.role}</span><blockquote>{evidence.text}</blockquote></div>)}</div>)}
+      {report.claims.map(claim => claim.candidate_retrieval && <details key={`candidates-${claim.claim_id}`}><summary>Policy candidates for review ({claim.candidate_retrieval.total_clauses} paragraphs)</summary><p className="sub">These are unranked policy paragraphs. Their relevance and meaning have not been verified.</p>{claim.candidate_retrieval.status === 'limit_exceeded' ? <p className="sub">The policy exceeds the 200-paragraph exhaustive limit.</p> : claim.candidate_retrieval.candidates.map(candidate => <div className="evidence" key={candidate.clause}><span>Characters {candidate.chars[0]}–{candidate.chars[1]}</span><blockquote>{candidate.text}</blockquote></div>)}</details>)}
       <p className="foot">Snapshot · {report.provenance.snapshot}</p></aside></div>
     <p className="disclaimer">{isSample ? 'This example report is fixed.' : 'The current verification pipeline routes all answers to review while evidence checks are under development.'}</p>
     <EvidenceExplorer />

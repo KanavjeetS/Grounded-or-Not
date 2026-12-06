@@ -50,6 +50,12 @@
         "decided_by": {"type": "string"},
         "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
         "no_evidence_reason": {"type": "string", "minLength": 1},
+        "candidate_retrieval": {"type": "object", "required": ["method", "status", "total_clauses", "candidates"], "properties": {
+          "method": {"const": "exhaustive_paragraphs"}, "status": {"enum": ["complete", "limit_exceeded"]},
+          "total_clauses": {"type": "integer", "minimum": 0},
+          "candidates": {"type": "array", "maxItems": 200, "items": {"type": "object", "required": ["clause", "text", "chars"], "properties": {
+            "clause": {"type": "string", "minLength": 1}, "text": {"type": "string", "minLength": 1}, "chars": {"$ref": "#/$defs/span"}}, "additionalProperties": false}}
+        }, "additionalProperties": false},
         "rule_trace": {"type": "object", "properties": {"rules": {"type": "array", "items": {"type": "string"}}, "counterexample": {"type": "object"}, "unsat_core": {"type": "array", "items": {"type": "string"}}}}
       },
       "allOf": [{"if": {"properties": {"verdict": {"enum": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "UNSUPPORTED", "OFF_TOPIC", "ABSTAIN"]}}}, "then": {"anyOf": [{"properties": {"evidence": {"minItems": 1}}}, {"required": ["no_evidence_reason"]}]}}]

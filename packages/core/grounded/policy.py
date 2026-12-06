@@ -69,6 +69,21 @@ def validate_assumptions(conditions: list[dict], ontology: dict) -> list[str]:
     return _condition_errors(conditions, ontology, "assumptions")
 
 
+def text_paragraphs(text: str) -> list[dict]:
+    """Split plain text into exact, half-open Unicode source spans."""
+    boundaries = list(re.finditer(r"(?:\r?\n[ \t]*){2,}", text))
+    starts = [0] + [match.end() for match in boundaries]
+    ends = [match.start() for match in boundaries] + [len(text)]
+    paragraphs = []
+    for start, end in zip(starts, ends):
+        raw = text[start:end]
+        left, right = len(raw) - len(raw.lstrip()), len(raw.rstrip())
+        if left < right:
+            begin, finish = start + left, start + right
+            paragraphs.append({"text": text[begin:finish], "chars": [begin, finish]})
+    return paragraphs
+
+
 def compile_text_policies(directory: Path) -> dict:
     """Create a reproducible, unapproved snapshot from a directory of .txt files."""
     if not directory.is_dir():
@@ -91,18 +106,9 @@ def compile_text_policies(directory: Path) -> dict:
         if not text.strip():
             raise ValueError(f"Policy document is empty: {name}")
         documents.append({"document_id": name, "sha256": _hash(text), "text": text})
-        boundaries = list(re.finditer(r"(?:\r?\n[ \t]*){2,}", text))
-        starts = [0] + [match.end() for match in boundaries]
-        ends = [match.start() for match in boundaries] + [len(text)]
-        for start, end in zip(starts, ends):
-            raw = text[start:end]
-            left = len(raw) - len(raw.lstrip())
-            right = len(raw.rstrip())
-            if left >= right:
-                continue
-            clause_start = start + left
-            clause_end = start + right
-            clause_text = text[clause_start:clause_end]
+        for paragraph in text_paragraphs(text):
+            clause_start, clause_end = paragraph["chars"]
+            clause_text = paragraph["text"]
             content_hash = _hash(clause_text)
             clauses.append({
                 "clause_id": f"{name}/{len(clauses) + 1}#{content_hash}",

@@ -69,3 +69,40 @@ def test_cli_preserves_original_line_endings_for_offsets(tmp_path):
     duration, = report["claims"][0]["slots"]["durations"]
     assert original[slice(*duration["span"])] == "Within two weeks"
     assert original[slice(*duration["anchor_span"])] == "delivery"
+
+
+def test_review_candidates_preserve_policy_spans_and_do_not_claim_support():
+    policy = "  Returns 🧾 within 14 days.\r\n\r\n Clearance is final sale.\r\n"
+    report = verify("Can I return this?", policy)
+    claim = report["claims"][0]
+    retrieval = claim["candidate_retrieval"]
+    assert retrieval["status"] == "complete"
+    assert retrieval["total_clauses"] == 2
+    assert [item["text"] for item in retrieval["candidates"]] == ["Returns 🧾 within 14 days.", "Clearance is final sale."]
+    for candidate in retrieval["candidates"]:
+        assert policy[slice(*candidate["chars"])] == candidate["text"]
+    assert claim["evidence"] == []
+    assert claim["verdict"] == "ABSTAIN"
+    schema = json.loads((Path(__file__).resolve().parents[1] / "schemas/report.schema.json").read_text(encoding="utf-8"))
+    Draft202012Validator(schema).validate(report)
+
+
+def test_exhaustive_candidate_limit_never_returns_a_partial_set():
+    policy = "\n\n".join(f"Clause {index}." for index in range(200))
+    retrieval = verify("Answer", policy)["claims"][0]["candidate_retrieval"]
+    assert retrieval["status"] == "complete" and len(retrieval["candidates"]) == 200
+    retrieval = verify("Answer", policy + "\n\nLast clause.")["claims"][0]["candidate_retrieval"]
+    assert retrieval == {"method": "exhaustive_paragraphs", "status": "limit_exceeded", "total_clauses": 201, "candidates": []}
+
+
+def test_cli_json_and_table_include_review_candidate_status(tmp_path):
+    policy, answer = tmp_path / "policy.txt", tmp_path / "answer.txt"
+    policy.write_text("First.\n\nSecond.", encoding="utf-8")
+    answer.write_text("An answer.", encoding="utf-8")
+    runner = CliRunner()
+    args = ["check", "--policy", str(policy), "--answer", str(answer)]
+    response = runner.invoke(app, args)
+    assert response.exit_code == 30
+    assert json.loads(response.stdout)["claims"][0]["candidate_retrieval"]["total_clauses"] == 2
+    response = runner.invoke(app, args + ["--format", "table"])
+    assert response.exit_code == 30 and "2 paragraphs (complete)" in response.stdout
