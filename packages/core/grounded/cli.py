@@ -23,6 +23,7 @@ from grounded.policy_diff import compare_snapshots
 from grounded.factcg import FactCGScorer, benchmark_cases
 from grounded.grounding_diagnostic import score_support
 from grounded.slot_validation import compare_durations
+from grounded.modernbert import ModernBertScorer, benchmark_nli
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -340,6 +341,29 @@ def score_policy_support(
         raise typer.Exit(2) from error
     except RuntimeError as error:
         typer.echo(f"Unable to score support: {error}", err=True)
+        raise typer.Exit(3) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("benchmark-nli")
+def benchmark_nli_model(
+    suite: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    model_dir: Path = typer.Option(..., "--model-dir", exists=True, file_okay=False, readable=True),
+) -> None:
+    """Run an opt-in local ModernBERT NLI benchmark; never assigns verdicts."""
+    try:
+        suite_bytes = suite.read_bytes()
+        data = yaml.safe_load(suite_bytes.decode("utf-8"))
+        if not isinstance(data, dict) or set(data) != {"name", "cases"} or not isinstance(data["name"], str):
+            raise ValueError("Benchmark suite must contain name and cases.")
+        result = benchmark_nli(data["cases"], ModernBertScorer(model_dir))
+        result["suite"] = data["name"]
+        result["suite_sha256"] = sha256(suite_bytes).hexdigest()
+    except (OSError, UnicodeError, ValueError, TypeError, yaml.YAMLError) as error:
+        typer.echo(f"Unable to run NLI benchmark: {error}", err=True)
+        raise typer.Exit(2) from error
+    except RuntimeError as error:
+        typer.echo(f"Unable to run NLI benchmark: {error}", err=True)
         raise typer.Exit(3) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 

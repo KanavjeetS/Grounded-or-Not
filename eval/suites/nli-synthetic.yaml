@@ -1,0 +1,38 @@
+name: modernbert-nli-synthetic-smoke
+cases:
+  - id: supported-returns
+    evidence: Unused items in original packaging may be returned within 14 calendar days of delivery.
+    claim: Unused items in original packaging can be returned within 14 calendar days of delivery.
+    expected: entailment
+  - id: supported-photo
+    evidence: Return requests need the order number and a photo of the item.
+    claim: A return request must include a photo of the item.
+    expected: entailment
+  - id: supported-payment
+    evidence: Refunds go to the original payment method within 5–7 business days.
+    claim: Refunds go to the original payment method.
+    expected: entailment
+  - id: denied-clearance
+    evidence: Final-sale and clearance items are not refundable.
+    claim: Clearance items are refundable.
+    expected: contradiction
+  - id: denied-late-return
+    evidence: Eligible items may be returned within 14 days of delivery and cannot be returned after that period.
+    claim: Eligible items may be returned 30 days after delivery.
+    expected: contradiction
+  - id: denied-payment
+    evidence: Refunds are paid only to the original payment method, never to a different payment method.
+    claim: Refunds can be paid to a different payment method.
+    expected: contradiction
+  - id: unmentioned-shipping
+    evidence: Unused items in original packaging may be returned within 14 days of delivery.
+    claim: The company pays for return shipping.
+    expected: neutral
+  - id: unmentioned-warranty
+    evidence: Return requests need the order number and a photo of the item.
+    claim: The product has a two-year warranty.
+    expected: neutral
+  - id: unmentioned-amount
+    evidence: Refunds go to the original payment method within 5–7 business days.
+    claim: The refund amount is 50 dollars.
+    expected: neutral
