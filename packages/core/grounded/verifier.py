@@ -1,8 +1,7 @@
 """The first deterministic verification pipeline.
 
-Until policy compilation and evidence checks are available, the pipeline retains the
-complete answer as a single claim and routes it to review. This avoids losing a
-condition during decomposition or asserting an unsupported decision.
+Until semantic extraction and evidence checks are available, provisional sentence
+candidates are routed to review and never used to assert an automatic verdict.
 """
 
 from hashlib import sha256
@@ -12,8 +11,9 @@ from grounded.normalization import extract_durations
 from grounded.policy import text_paragraphs
 from grounded.replay import report_hash
 from grounded.aggregation import aggregate_answer
+from grounded.segmentation import segment_answer
 
-PIPELINE_VERSION = "0.5.0-review-only"
+PIPELINE_VERSION = "0.6.0-review-only"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -45,24 +45,30 @@ def verify(answer: str, policy: str, question: str = "", *,
     candidates = [{"clause": f"inline-policy/{index}#{sha256(item['text'].encode('utf-8')).hexdigest()}",
                    "text": item["text"], "chars": item["chars"]}
                   for index, item in enumerate(paragraphs, start=1)] if exhaustive else []
+    segmentation = segment_answer(answer)
+    claims = []
+    for index, (start, end) in enumerate(segmentation["spans"], start=1):
+        text = answer[start:end]
+        durations = extract_durations(text)
+        for duration in durations:
+            duration["span"] = [offset + start for offset in duration["span"]]
+            if duration["anchor_span"] is not None:
+                duration["anchor_span"] = [offset + start for offset in duration["anchor_span"]]
+        claim = {"claim_id": f"c{index}", "text": text, "answer_span": [start, end], "verdict": "ABSTAIN",
+                 "materiality": None, "slots": {"durations": durations}, "evidence": [],
+                 "no_evidence_reason": "Policy compilation and evidence verification are not available yet."}
+        if index == 1:
+            claim["candidate_retrieval"] = {"method": "exhaustive_paragraphs", "status": "complete" if exhaustive else "limit_exceeded",
+                                            "total_clauses": len(paragraphs), "candidates": candidates}
+        claims.append(claim)
     report = {
         "schema_version": "2.0",
         "report_id": f"r_{sha256(input_bytes).hexdigest()}",
         "answer": answer,
         "answer_verdict": "NEEDS_REVIEW",
         "risk_score": None,
-        "claims": [{
-            "claim_id": "c1",
-            "text": answer,
-            "answer_span": [0, len(answer)],
-            "verdict": "ABSTAIN",
-            "materiality": None,
-            "slots": {"durations": extract_durations(answer)},
-            "evidence": [],
-            "no_evidence_reason": "Policy compilation and evidence verification are not available yet.",
-            "candidate_retrieval": {"method": "exhaustive_paragraphs", "status": "complete" if exhaustive else "limit_exceeded",
-                                    "total_clauses": len(paragraphs), "candidates": candidates},
-        }],
+        "claims": claims,
+        "segmentation": {"method": segmentation["method"], "reason": segmentation["reason"]},
         "missing_required_facts": [],
         "provenance": {
             "snapshot": f"sha256:{policy_hash}",
