@@ -1,0 +1,67 @@
+import json
+from itertools import product
+
+import pytest
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+from grounded.api import app as api
+from grounded.cli import app as cli
+from grounded.slot_validation import compare_durations
+
+
+def slot(value=14, comparator="<=", **changes):
+    return {"variable": "days_since_delivery", "value": value, "unit": "calendar_day",
+            "comparator": comparator, "anchor": "delivery", **changes}
+
+
+def test_duration_containment_and_counterexamples():
+    assert compare_durations(slot(14), slot(14))["status"] == "CONTAINED"
+    assert compare_durations(slot(7), slot(14))["status"] == "CONTAINED"
+    result = compare_durations(slot(30), slot(14))
+    assert result["status"] == "COUNTEREXAMPLE"
+    assert result["counterexample"] == {"value": 15, "unit": "calendar_day", "anchor": "delivery"}
+    assert result["binding_verified"] is False
+    assert compare_durations(slot(14, "<"), slot(14, "<="))["status"] == "CONTAINED"
+    assert compare_durations(slot(14, "<="), slot(14, "<"))["counterexample"]["value"] == 14
+
+
+def test_mismatch_unknown_and_empty_ranges_do_not_create_false_proofs():
+    assert compare_durations(slot(anchor="purchase"), slot())["differences"] == ["anchor"]
+    assert compare_durations(slot(unit="business_day"), slot())["status"] == "INCOMPARABLE"
+    assert compare_durations(slot(variable="processing_days"), slot())["status"] == "INCOMPARABLE"
+    assert compare_durations(slot(anchor=None), slot())["status"] == "INCOMPLETE"
+    assert compare_durations(slot(comparator=None), slot())["status"] == "INCOMPLETE"
+    assert compare_durations(slot(0, "<"), slot())["status"] == "INCONSISTENT_CLAIM"
+    assert compare_durations(slot(), slot(0, "<"))["status"] == "INCONSISTENT_POLICY"
+    for value in (True, -1, 1.5, 1_000_000_000_001):
+        with pytest.raises(ValueError):
+            compare_durations(slot(value), slot())
+
+
+def test_all_comparators_against_independent_finite_domain():
+    operators = {"<": lambda x, n: x < n, "<=": lambda x, n: x <= n,
+                 ">": lambda x, n: x > n, ">=": lambda x, n: x >= n, "==": lambda x, n: x == n}
+    for claim_op, policy_op, claim_value, policy_value in product(operators, operators, range(6), range(6)):
+        claim_values = {x for x in range(30) if operators[claim_op](x, claim_value)}
+        policy_values = {x for x in range(30) if operators[policy_op](x, policy_value)}
+        result = compare_durations(slot(claim_value, claim_op), slot(policy_value, policy_op))
+        expected = ("INCONSISTENT_CLAIM" if not claim_values else "INCONSISTENT_POLICY" if not policy_values else
+                    "CONTAINED" if claim_values <= policy_values else "COUNTEREXAMPLE")
+        assert result["status"] == expected
+        if expected == "COUNTEREXAMPLE":
+            witness = result["counterexample"]["value"]
+            assert operators[claim_op](witness, claim_value) and not operators[policy_op](witness, policy_value)
+
+
+def test_duration_comparison_cli_api_parity(tmp_path):
+    claim, policy = slot(30), slot(14)
+    expected = compare_durations(claim, policy)
+    response = TestClient(api).post("/v1/duration-comparison", json={"claim": claim, "policy": policy})
+    assert response.status_code == 200 and response.json() == expected
+    paths = [tmp_path / "claim.json", tmp_path / "policy.json"]
+    for path, value in zip(paths, (claim, policy)):
+        path.write_text(json.dumps(value), encoding="utf-8")
+    result = CliRunner().invoke(cli, ["compare-duration", "--claim", str(paths[0]), "--policy", str(paths[1])])
+    assert result.exit_code == 0 and json.loads(result.stdout) == expected
+    assert TestClient(api).post("/v1/duration-comparison", json={"claim": slot(True), "policy": policy}).status_code == 422

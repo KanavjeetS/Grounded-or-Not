@@ -15,6 +15,7 @@ from grounded.claim_reasoning import diagnose_claim
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
 from grounded.grounding_diagnostic import LocalGroundingService, ModelUnavailable
+from grounded.slot_validation import compare_durations
 from pathlib import Path
 
 
@@ -38,6 +39,12 @@ class GroundingDiagnosticRequest(BaseModel):
     evidence: str = Field(min_length=1, max_length=100_000)
     claim: str = Field(min_length=1, max_length=100_000)
     chunked: bool = Field(default=False, strict=True)
+
+
+class DurationComparisonRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    claim: dict
+    policy: dict
 
 
 class SnapshotDiffRequest(BaseModel):
@@ -102,6 +109,14 @@ def verify_answer(request: VerifyRequest) -> dict:
         return verify(request.answer, request.policy, request.question,
                       customer_context=request.customer_context, conversation=request.conversation)
     except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/duration-comparison")
+def duration_comparison(request: DurationComparisonRequest) -> dict:
+    try:
+        return compare_durations(request.claim, request.policy)
+    except (ValueError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 

@@ -33,6 +33,8 @@ The shared answer aggregator has a provisional conservative precedence: any cont
 
 Reports extract explicit simple day and week durations into claim slots, including comparators, calendar or business-day units, explicit anchors, and half-open Unicode code-point spans. The current extractor leaves ranges, fractions, and ambiguous anchors unresolved. These slots describe the text and do not assert that the duration applies or agrees with the policy. Claim materiality is unclassified until its classifier is available.
 
+For caller-bound duration predicates, run `grounded compare-duration --claim examples/refunds/duration-claim-30.json --policy examples/refunds/duration-policy-14.json`, or use **Compare duration predicates** in the dashboard. The comparison checks set containment over nonnegative whole days and returns a counterexample where one exists. A missing comparator or anchor is incomplete; a different variable, calendar basis, or anchor is incomparable. It does not infer the text-to-rule binding or evaluate a full claim, and does not convert business days to calendar days.
+
 ## Draft policy snapshots
 
 Run `grounded compile ./policies --out snapshot.json --no-rules` to create a draft from UTF-8 `.txt` files. Store the output outside the policy folder. The compiler preserves source text and zero-based, half-open Unicode code-point spans for each paragraph, along with content hashes. It rejects unsupported file types and existing output files. The snapshot is a draft with no rules or approvals. Its content hash checks accidental changes and is not a signature.

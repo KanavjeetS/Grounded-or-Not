@@ -5,6 +5,7 @@ import EvidenceExplorer from './EvidenceExplorer';
 import EvaluationPanel from './EvaluationPanel';
 import SnapshotDiff from './SnapshotDiff';
 import GroundingDiagnostic from './GroundingDiagnostic';
+import DurationComparator from './DurationComparator';
 import './style.css';
 
 type Report = {
@@ -85,6 +86,7 @@ function App() {
     <p className="disclaimer">{isSample ? 'This example report is fixed.' : 'The current verification pipeline routes all answers to review while evidence checks are under development.'}</p>
     <EvidenceExplorer />
     <GroundingDiagnostic policy={policy} answer={answer} />
+    <DurationComparator />
     <SnapshotDiff />
     <EvaluationPanel />
   </main>;

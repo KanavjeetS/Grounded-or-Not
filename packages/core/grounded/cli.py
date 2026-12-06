@@ -22,6 +22,7 @@ from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
 from grounded.factcg import FactCGScorer, benchmark_cases
 from grounded.grounding_diagnostic import score_support
+from grounded.slot_validation import compare_durations
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -301,6 +302,22 @@ def diagnose_policy_claim(
                                 customer_context, as_of)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to diagnose claim: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("compare-duration")
+def compare_duration_slots(
+    claim: Path = typer.Option(..., "--claim", exists=True, dir_okay=False, readable=True),
+    policy: Path = typer.Option(..., "--policy", exists=True, dir_okay=False, readable=True),
+) -> None:
+    """Compare two caller-bound whole-day predicates without inferring a verdict."""
+    try:
+        claim_slot = json.loads(claim.read_text(encoding="utf-8"))
+        policy_slot = json.loads(policy.read_text(encoding="utf-8"))
+        result = compare_durations(claim_slot, policy_slot)
+    except (OSError, UnicodeError, ValueError, TypeError) as error:
+        typer.echo(f"Unable to compare durations: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
