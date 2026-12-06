@@ -68,6 +68,8 @@ An optional `--assumptions` JSON array constrains the scenario with typed Policy
 
 `grounded diff BEFORE AFTER` and the dashboard's **Compare snapshots** view compare validated draft snapshots. Documents are classified by exact content hash; clauses are matched by exact text and occurrence within the same document. Edited text is shown as an addition and a removal, and duplicate occurrences are paired in source order. This is a text comparison, not semantic change detection or downstream impact analysis.
 
+Optionally supply `--before-rules BEFORE_RULES.json --after-rules AFTER_RULES.json`, or load both files in the dashboard, to compare proposed rule sets as well. Each set is validated against its respective snapshot. Rules are matched by ID and ontology entries by variable name; changed fields and full before/after values are reported. Structural changes include review metadata, source references, and array ordering, and do not establish a semantic change or policy approval.
+
 For alternative eligibility paths, the registry may include `alternatives`, a nonempty array of groups. Each group contains `conditions` and `segments` arrays with the same reference formats as the top-level registry, and must contain at least one reference. All references within a group are required together, while satisfying any one group satisfies the alternatives requirement. Top-level references remain required in every path; exception IDs are currently top-level only. The conditioned analysis reports the resolved alternative predicates used by the solver.
 
 ## Evaluate the verifier

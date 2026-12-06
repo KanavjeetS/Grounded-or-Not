@@ -1,11 +1,12 @@
 """Compare exact content of two validated plain-text draft snapshots."""
 
 from collections import defaultdict
+import json
 
-from grounded.policy import validate_draft_snapshot
+from grounded.policy import validate_draft_snapshot, validate_rules
 
 
-def compare_snapshots(before: dict, after: dict) -> dict:
+def compare_snapshots(before: dict, after: dict, before_rules: dict | None = None, after_rules: dict | None = None) -> dict:
     """Match equal clause text within a document, preserving repeated occurrences.
 
     Changed text is represented as an addition and a removal. This does not infer
@@ -13,6 +14,13 @@ def compare_snapshots(before: dict, after: dict) -> dict:
     """
     validate_draft_snapshot(before)
     validate_draft_snapshot(after)
+    if (before_rules is None) != (after_rules is None):
+        raise ValueError("Both before and after rule sets are required for rule comparison.")
+    if before_rules is not None:
+        for label, rules, snapshot in (("before", before_rules, before), ("after", after_rules, after)):
+            errors = validate_rules(rules, snapshot)
+            if errors:
+                raise ValueError(f"Invalid {label} rule set: " + " ".join(errors))
     old_documents = {item["document_id"]: item for item in before["documents"]}
     new_documents = {item["document_id"]: item for item in after["documents"]}
     documents = []
@@ -48,7 +56,28 @@ def compare_snapshots(before: dict, after: dict) -> dict:
     added.sort(key=sort_key)
     removed.sort(key=sort_key)
     retained.sort(key=lambda item: sort_key(item["before"]))
-    return {"schema_version": "0.1", "before_snapshot": before["snapshot_id"], "after_snapshot": after["snapshot_id"],
+    result = {"schema_version": "0.1", "before_snapshot": before["snapshot_id"], "after_snapshot": after["snapshot_id"],
             "snapshot_status": "draft", "matching": "exact_text_within_document_by_occurrence",
             "impact_computed": False, "documents": documents,
             "clauses": {"added": added, "removed": removed, "retained": retained}}
+    if before_rules is not None:
+        def encoded(value):
+            return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+        def changes(old_items, new_items, name):
+            output = []
+            for identifier in sorted(old_items.keys() | new_items.keys()):
+                old, new = old_items.get(identifier), new_items.get(identifier)
+                status = ("added" if old is None else "removed" if new is None else
+                          "unchanged" if encoded(old) == encoded(new) else "modified")
+                fields = [] if old is None or new is None else sorted(
+                    field for field in old.keys() | new.keys()
+                    if field not in old or field not in new or encoded(old[field]) != encoded(new[field]))
+                output.append({name: identifier, "status": status, "changed_fields": fields, "before": old, "after": new})
+            return output
+
+        result["rules"] = changes({item["rule_id"]: item for item in before_rules["rules"]},
+                                  {item["rule_id"]: item for item in after_rules["rules"]}, "rule_id")
+        result["ontology"] = changes(before_rules["ontology"], after_rules["ontology"], "variable")
+        result["rule_matching"] = "exact_rule_id_and_structural_fields"
+    return result

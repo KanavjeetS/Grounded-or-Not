@@ -129,13 +129,17 @@ def diff_snapshots(
     before: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
     after: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
     format: str = typer.Option("json", "--format", help="Output format: json or table."),
+    before_rules: Path = typer.Option(None, "--before-rules", exists=True, dir_okay=False, readable=True),
+    after_rules: Path = typer.Option(None, "--after-rules", exists=True, dir_okay=False, readable=True),
 ) -> None:
     """Compare two draft policy snapshots by exact source text."""
     if format not in {"json", "table"}:
         typer.echo("Format must be json or table.", err=True)
         raise typer.Exit(2)
     try:
-        result = compare_snapshots(read_draft_snapshot(before), read_draft_snapshot(after))
+        old_rules = json.loads(before_rules.read_text(encoding="utf-8")) if before_rules else None
+        new_rules = json.loads(after_rules.read_text(encoding="utf-8")) if after_rules else None
+        result = compare_snapshots(read_draft_snapshot(before), read_draft_snapshot(after), old_rules, new_rules)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to compare snapshots: {error}", err=True)
         raise typer.Exit(2) from error
@@ -146,6 +150,10 @@ def diff_snapshots(
             typer.echo(f"{document['status'].upper():9} {document['document']}")
         clauses = result["clauses"]
         typer.echo(f"Clauses: {len(clauses['added'])} added, {len(clauses['removed'])} removed, {len(clauses['retained'])} retained.")
+        for rule in result.get("rules", []):
+            typer.echo(f"RULE {rule['status'].upper():9} {rule['rule_id']} {', '.join(rule['changed_fields'])}")
+        for variable in result.get("ontology", []):
+            typer.echo(f"ONTOLOGY {variable['status'].upper():9} {variable['variable']} {', '.join(variable['changed_fields'])}")
         typer.echo("Text changes are represented as additions and removals; downstream impact is not computed.")
 
 

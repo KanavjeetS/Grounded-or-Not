@@ -2,16 +2,22 @@ import React, { useRef, useState } from 'react';
 
 type Clause = { clause: string; document: string; chars: [number, number]; text: string };
 type Diff = { documents: { document: string; status: string }[];
-  clauses: { added: Clause[]; removed: Clause[]; retained: { before: Clause; after: Clause }[] } };
+  clauses: { added: Clause[]; removed: Clause[]; retained: { before: Clause; after: Clause }[] };
+  rules?: { rule_id: string; status: string; changed_fields: string[]; before: unknown; after: unknown }[];
+  ontology?: { variable: string; status: string; changed_fields: string[]; before: unknown; after: unknown }[] };
 
 export default function SnapshotDiff() {
   const [before, setBefore] = useState<object | null>(null);
   const [after, setAfter] = useState<object | null>(null);
+  const [beforeRules, setBeforeRules] = useState<object | null>(null);
+  const [afterRules, setAfterRules] = useState<object | null>(null);
   const [result, setResult] = useState<Diff | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const beforeRead = useRef(0);
   const afterRead = useRef(0);
+  const beforeRulesRead = useRef(0);
+  const afterRulesRead = useRef(0);
   const requestId = useRef(0);
 
   async function read(file: File | undefined, setter: (value: object | null) => void, readId: React.MutableRefObject<number>) {
@@ -35,7 +41,7 @@ export default function SnapshotDiff() {
     setBusy(true); setError(''); setResult(null);
     try {
       const response = await fetch('/v1/snapshot-diff', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ before, after }) });
+        body: JSON.stringify({ before, after, before_rules: beforeRules, after_rules: afterRules }) });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Comparison failed.');
       if (current === requestId.current) setResult(body);
@@ -51,12 +57,17 @@ export default function SnapshotDiff() {
     <div className="explorer-grid"><form onSubmit={compare}>
       <label htmlFor="diff-before">BEFORE SNAPSHOT JSON</label><input id="diff-before" type="file" accept=".json,application/json" onChange={event => read(event.target.files?.[0], setBefore, beforeRead)} required />
       <label htmlFor="diff-after">AFTER SNAPSHOT JSON</label><input id="diff-after" type="file" accept=".json,application/json" onChange={event => read(event.target.files?.[0], setAfter, afterRead)} required />
-      <button disabled={!before || !after || busy}>{busy ? 'Comparing…' : 'Compare snapshots'}</button>
+      <label htmlFor="diff-before-rules">BEFORE RULES JSON (OPTIONAL)</label><input id="diff-before-rules" type="file" accept=".json,application/json" onChange={event => read(event.target.files?.[0], setBeforeRules, beforeRulesRead)} />
+      <label htmlFor="diff-after-rules">AFTER RULES JSON (OPTIONAL)</label><input id="diff-after-rules" type="file" accept=".json,application/json" onChange={event => read(event.target.files?.[0], setAfterRules, afterRulesRead)} />
+      {Boolean(beforeRules) !== Boolean(afterRules) && <p className="sub">Choose both rule sets to compare rules.</p>}
+      <button disabled={!before || !after || Boolean(beforeRules) !== Boolean(afterRules) || busy}>{busy ? 'Comparing…' : 'Compare snapshots'}</button>
       {error && <p className="error" role="alert">{error}</p>}
     </form><div aria-live="polite">{result ? <><p className="label">DOCUMENTS</p>
       {result.documents.map(item => <p key={item.document}>{item.document} · {item.status}</p>)}
       <p className="label">{result.clauses.added.length} ADDED · {result.clauses.removed.length} REMOVED · {result.clauses.retained.length} RETAINED</p>
       {(['added', 'removed'] as const).flatMap(kind => result.clauses[kind].map(clause => <div className="evidence" key={`${kind}-${clause.clause}`}><span>{kind} · {clause.document} · characters {clause.chars[0]}–{clause.chars[1]}</span><blockquote>{clause.text}</blockquote></div>))}
+      {result.rules && <><p className="label">RULE CHANGES</p>{result.rules.map(rule => <details key={rule.rule_id}><summary>{rule.rule_id} · {rule.status}{rule.changed_fields.length > 0 && ` · ${rule.changed_fields.join(', ')}`}</summary><pre>{JSON.stringify({ before: rule.before, after: rule.after }, null, 2)}</pre></details>)}</>}
+      {result.ontology && <><p className="label">ONTOLOGY CHANGES</p>{result.ontology.map(item => <details key={item.variable}><summary>{item.variable} · {item.status}{item.changed_fields.length > 0 && ` · ${item.changed_fields.join(', ')}`}</summary><pre>{JSON.stringify({ before: item.before, after: item.after }, null, 2)}</pre></details>)}</>}
     </> : <p className="sub">Document and clause changes will appear here.</p>}</div></div>
     <p className="disclaimer">Edited text appears as an addition and a removal. Semantic equivalence and downstream impact have not been assessed.</p>
   </section>;

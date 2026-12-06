@@ -1,4 +1,8 @@
 import json
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
 
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
@@ -60,3 +64,43 @@ def test_cli_and_api_compare_same_snapshots_and_reject_tampering(tmp_path):
     assert "3 added, 3 removed" in runner.invoke(cli, ["diff", *map(str, paths), "--format", "table"]).stdout
     after["documents"][0]["text"] = "tampered"
     assert TestClient(api).post("/v1/snapshot-diff", json={"before": before, "after": after}).status_code == 422
+
+
+def test_rule_and_ontology_comparison_validates_both_versions(tmp_path):
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    snapshot = compile_text_policies(base / "policies")
+    before = json.loads((base / "rules.json").read_text(encoding="utf-8"))
+    after = deepcopy(before)
+    after["rules"][0]["conditions"][0]["value"] = 30
+    after["rules"][0]["review"]["status"] = "approved"
+    added = deepcopy(after["rules"][0])
+    added["rule_id"] = "refunds/new"
+    after["rules"].append(added)
+    after["ontology"]["days_since_delivery"]["maximum"] = 365
+    after["ontology"]["new_flag"] = {"type": "boolean"}
+    result = compare_snapshots(snapshot, snapshot, before, after)
+    rules = {rule["rule_id"]: rule for rule in result["rules"]}
+    assert rules["refunds/R-4.2"]["status"] == "modified"
+    assert rules["refunds/R-4.2"]["changed_fields"] == ["conditions", "review"]
+    assert rules["refunds/R-4.3"]["status"] == "unchanged"
+    assert rules["refunds/new"]["status"] == "added"
+    assert {item["variable"]: item["status"] for item in result["ontology"]}["new_flag"] == "added"
+    assert next(item for item in result["ontology"] if item["variable"] == "days_since_delivery")["changed_fields"] == ["maximum"]
+    assert result["impact_computed"] is False
+    with pytest.raises(ValueError, match="Both"):
+        compare_snapshots(snapshot, snapshot, before, None)
+    invalid = deepcopy(after)
+    invalid["rules"][0]["source"][0]["clause"] = "missing"
+    with pytest.raises(ValueError, match="Invalid after rule set"):
+        compare_snapshots(snapshot, snapshot, before, invalid)
+
+    payload = {"before": snapshot, "after": snapshot, "before_rules": before, "after_rules": after}
+    response = TestClient(api).post("/v1/snapshot-diff", json=payload)
+    assert response.status_code == 200 and response.json() == result
+    paths = []
+    for key, value in payload.items():
+        path = tmp_path / f"{key}.json"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        paths.append(path)
+    response = CliRunner().invoke(cli, ["diff", str(paths[0]), str(paths[1]), "--before-rules", str(paths[2]), "--after-rules", str(paths[3])])
+    assert response.exit_code == 0 and json.loads(response.stdout) == result

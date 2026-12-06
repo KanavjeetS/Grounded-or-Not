@@ -35,6 +35,8 @@ class SnapshotDiffRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     before: dict
     after: dict
+    before_rules: dict | None = None
+    after_rules: dict | None = None
 
 
 class EvidenceRequest(BaseModel):
@@ -106,7 +108,7 @@ def replay(request: ReplayRequest) -> dict:
 @app.post("/v1/snapshot-diff")
 def snapshot_diff(request: SnapshotDiffRequest) -> dict:
     try:
-        return compare_snapshots(request.before, request.after)
+        return compare_snapshots(request.before, request.after, request.before_rules, request.after_rules)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
