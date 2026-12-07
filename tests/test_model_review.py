@@ -1,0 +1,75 @@
+import json
+
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+from grounded.api import app
+from grounded.cli import app as cli
+from grounded.ensemble_diagnostic import LocalNliService
+from grounded.grounding_diagnostic import LocalGroundingService
+from grounded.model_review import review_with_models
+from grounded.replay import replay_report, report_hash
+from grounded.verifier import verify
+
+
+class Support:
+    def fits(self, evidence, claim):
+        return True
+
+    def score(self, evidence, claim):
+        return 0.2
+
+
+class Nli:
+    def score(self, evidence, claim):
+        return {"entailment": 0.1, "neutral": 0.2, "contradiction": 0.7}
+
+
+def services(tmp_path):
+    return LocalGroundingService(str(tmp_path), lambda _: Support()), LocalNliService(str(tmp_path), lambda _: Nli())
+
+
+def test_observations_are_separate_from_replayable_review_report(tmp_path):
+    support, nli = services(tmp_path)
+    request = {"answer": "Refunds are available. Requests need a photo.", "policy": "Policy text.", "question": "Question?"}
+    result = review_with_models(**request, grounding_service=support, nli_service=nli)
+    assert result["report"] == verify(**request)
+    assert result["report"]["provenance"]["report_hash"] == report_hash(result["report"])
+    assert replay_report(result["report"], request)["matched"] is True
+    assert result["report"]["answer_verdict"] == "NEEDS_REVIEW"
+    assert all(claim["verdict"] == "ABSTAIN" for claim in result["report"]["claims"])
+    observations = result["model_analysis"]["observations"]
+    assert result["model_analysis"]["status"] == "complete" and len(observations) == 2
+    assert observations[0]["signals"]["support"]["score"] == 0.2
+    assert observations[0]["signals"]["nli"]["scores"]["contradiction"] == 0.7
+
+
+def test_model_failure_and_limit_are_explicit(tmp_path):
+    support, nli = services(tmp_path)
+    answer = " ".join(f"Statement {i}." for i in range(10))
+    result = review_with_models(answer, "Policy", "", support, nli)
+    observations = result["model_analysis"]["observations"]
+    assert [item["status"] for item in observations] == ["scored"] * 8 + ["skipped"] * 2
+    assert result["model_analysis"]["status"] == "partial"
+    result = review_with_models("First statement. Second statement.", "Policy", "", support, LocalNliService(None))
+    assert [item["status"] for item in result["model_analysis"]["observations"]] == ["unavailable", "skipped"]
+    assert result["report"]["answer_verdict"] == "NEEDS_REVIEW"
+
+
+def test_model_review_cli_api_share_core(tmp_path, monkeypatch):
+    support, nli = services(tmp_path)
+    monkeypatch.setattr("grounded.api.grounding_service", support)
+    monkeypatch.setattr("grounded.api.nli_service", nli)
+    monkeypatch.setattr("grounded.cli.LocalGroundingService", lambda _: services(tmp_path)[0])
+    monkeypatch.setattr("grounded.cli.LocalNliService", lambda _: services(tmp_path)[1])
+    request = {"answer": "Answer.", "policy": "Policy."}
+    response = TestClient(app).post("/v1/model-review", json=request)
+    assert response.status_code == 200
+    paths = []
+    for name in ("answer", "policy"):
+        path = tmp_path / f"{name}.txt"
+        path.write_bytes(request[name].encode("utf-8"))
+        paths.append(path)
+    result = CliRunner().invoke(cli, ["review-models", "--answer", str(paths[0]), "--policy", str(paths[1]),
+                                      "--support-model", str(tmp_path), "--nli-model", str(tmp_path)])
+    assert result.exit_code == 30 and json.loads(result.stdout) == response.json()

@@ -17,6 +17,7 @@ from grounded.policy_diff import compare_snapshots
 from grounded.grounding_diagnostic import LocalGroundingService, ModelUnavailable
 from grounded.slot_validation import compare_durations
 from grounded.ensemble_diagnostic import LocalNliService, diagnose_ensemble
+from grounded.model_review import review_with_models
 from pathlib import Path
 
 
@@ -110,6 +111,15 @@ def verify_answer(request: VerifyRequest) -> dict:
     try:
         return verify(request.answer, request.policy, request.question,
                       customer_context=request.customer_context, conversation=request.conversation)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/model-review")
+def model_review(request: VerifyRequest) -> dict:
+    try:
+        return review_with_models(request.answer, request.policy, request.question, grounding_service, nli_service,
+                                  customer_context=request.customer_context, conversation=request.conversation)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

@@ -26,6 +26,7 @@ from grounded.slot_validation import compare_durations
 from grounded.modernbert import ModernBertScorer, benchmark_nli
 from grounded.ensemble_diagnostic import LocalNliService, diagnose_ensemble
 from grounded.grounding_diagnostic import LocalGroundingService
+from grounded.model_review import review_with_models
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -80,6 +81,30 @@ def check(
                 typer.echo(f"Policy candidates: {retrieval['total_clauses']} paragraphs ({retrieval['status']}).")
     exit_codes = {"GROUNDED": 0, "PARTIALLY_GROUNDED": 10, "POLICY_VIOLATION": 20, "NEEDS_REVIEW": 30}
     raise typer.Exit(exit_codes[report["answer_verdict"]])
+
+
+@app.command("review-models")
+def review_models(
+    policy: Path = typer.Option(..., exists=True, dir_okay=False, readable=True),
+    answer: Path = typer.Option(..., exists=True, dir_okay=False, readable=True),
+    support_model: Path = typer.Option(..., "--support-model", exists=True, file_okay=False, readable=True),
+    nli_model: Path = typer.Option(..., "--nli-model", exists=True, file_okay=False, readable=True),
+    question: Path = typer.Option(None, exists=True, dir_okay=False, readable=True),
+    context: Path = typer.Option(None, exists=True, dir_okay=False, readable=True),
+    conversation: Path = typer.Option(None, exists=True, dir_okay=False, readable=True),
+) -> None:
+    """Review an answer with separate, uncalibrated local model observations."""
+    try:
+        result = review_with_models(answer.read_bytes().decode("utf-8"), policy.read_bytes().decode("utf-8"),
+                                    question.read_bytes().decode("utf-8") if question else "",
+                                    LocalGroundingService(str(support_model)), LocalNliService(str(nli_model)),
+                                    customer_context=json.loads(context.read_text(encoding="utf-8")) if context else None,
+                                    conversation=json.loads(conversation.read_text(encoding="utf-8")) if conversation else None)
+    except (OSError, UnicodeError, ValueError, TypeError) as error:
+        typer.echo(f"Unable to review: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    raise typer.Exit(30)
 
 
 @app.command("replay")
