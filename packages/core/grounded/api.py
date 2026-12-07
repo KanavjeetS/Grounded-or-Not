@@ -18,6 +18,7 @@ from grounded.grounding_diagnostic import LocalGroundingService, ModelUnavailabl
 from grounded.slot_validation import compare_durations
 from grounded.ensemble_diagnostic import LocalNliService, diagnose_ensemble
 from grounded.model_review import review_with_models
+from grounded.snapshot_review import review_snapshot
 from pathlib import Path
 
 
@@ -63,6 +64,16 @@ class EvidenceRequest(BaseModel):
     clause_ids: list[str] = Field(default_factory=list, max_length=100)
     action: str | None = Field(default=None, max_length=500)
     max_depth: int = Field(default=2, ge=0, le=10)
+
+
+class SnapshotReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    snapshot: dict
+    rules: dict
+    answer: str = Field(min_length=1, max_length=100_000)
+    action: str | None = Field(default=None, max_length=500)
+    index_path: str | None = Field(default=None, max_length=4096)
+    include_models: bool = Field(default=False, strict=True)
 
 
 class EvaluationRequest(BaseModel):
@@ -172,6 +183,18 @@ def snapshot_diff(request: SnapshotDiffRequest) -> dict:
         return compare_snapshots(request.before, request.after, request.before_rules, request.after_rules)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/snapshot-review")
+def snapshot_review(request: SnapshotReviewRequest) -> dict:
+    try:
+        return review_snapshot(request.snapshot, request.rules, request.answer, action=request.action,
+                               index_path=Path(request.index_path) if request.index_path else None,
+                               include_models=request.include_models, grounding_service=grounding_service, nli_service=nli_service)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail="Unable to retrieve snapshot evidence.") from error
 
 
 @app.post("/v1/evidence")

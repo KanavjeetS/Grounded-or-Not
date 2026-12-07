@@ -27,6 +27,7 @@ from grounded.modernbert import ModernBertScorer, benchmark_nli
 from grounded.ensemble_diagnostic import LocalNliService, diagnose_ensemble
 from grounded.grounding_diagnostic import LocalGroundingService
 from grounded.model_review import review_with_models
+from grounded.snapshot_review import review_snapshot
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -81,6 +82,36 @@ def check(
                 typer.echo(f"Policy candidates: {retrieval['total_clauses']} paragraphs ({retrieval['status']}).")
     exit_codes = {"GROUNDED": 0, "PARTIALLY_GROUNDED": 10, "POLICY_VIOLATION": 20, "NEEDS_REVIEW": 30}
     raise typer.Exit(exit_codes[report["answer_verdict"]])
+
+
+@app.command("review-snapshot")
+def review_snapshot_answer(
+    snapshot: Path = typer.Option(..., "--snapshot", exists=True, dir_okay=False, readable=True),
+    rules: Path = typer.Option(..., "--rules", exists=True, dir_okay=False, readable=True),
+    answer: Path = typer.Option(..., "--answer", exists=True, dir_okay=False, readable=True),
+    action: str = typer.Option(None, "--action", help="Caller-selected policy action."),
+    index: Path = typer.Option(None, "--index", exists=True, file_okay=False, readable=True),
+    support_model: Path = typer.Option(None, "--support-model", exists=True, file_okay=False, readable=True),
+    nli_model: Path = typer.Option(None, "--nli-model", exists=True, file_okay=False, readable=True),
+) -> None:
+    """Inspect draft snapshot evidence for provisional claims."""
+    if (support_model is None) != (nli_model is None):
+        typer.echo("Both --support-model and --nli-model are required for model observations.", err=True)
+        raise typer.Exit(2)
+    try:
+        result = review_snapshot(read_draft_snapshot(snapshot), json.loads(rules.read_text(encoding="utf-8")),
+                                 answer.read_bytes().decode("utf-8"), action=action, index_path=index,
+                                 include_models=support_model is not None,
+                                 grounding_service=LocalGroundingService(str(support_model)) if support_model else None,
+                                 nli_service=LocalNliService(str(nli_model)) if nli_model else None)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        typer.echo(f"Unable to review snapshot: {error}", err=True)
+        raise typer.Exit(2) from error
+    except RuntimeError as error:
+        typer.echo(f"Unable to review snapshot: {error}", err=True)
+        raise typer.Exit(3) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    raise typer.Exit(30)
 
 
 @app.command("review-models")

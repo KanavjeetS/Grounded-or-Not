@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import ActionAnalyzer from './ActionAnalyzer';
+import SnapshotAnswerReview from './SnapshotAnswerReview';
 
 type Closure = {
   snapshot_status: string;
@@ -13,7 +14,7 @@ type SearchSummary = {
   candidates: { clause: string; score: number }[];
 };
 
-export default function EvidenceExplorer() {
+export default function EvidenceExplorer({ answer }: { answer: string }) {
   const [snapshot, setSnapshot] = useState<object | null>(null);
   const [rules, setRules] = useState<object | null>(null);
   const [action, setAction] = useState('');
@@ -95,5 +96,6 @@ export default function EvidenceExplorer() {
     </> : <p className="sub">Linked clauses will appear here after inspection.</p>}</div></div>
     <p className="disclaimer">This view follows links in the supplied draft rules. Human review and policy publication are still required.</p>
     <ActionAnalyzer snapshot={snapshot} rules={rules} />
+    <SnapshotAnswerReview snapshot={snapshot} rules={rules} answer={answer} action={action} indexPath={searchMode ? indexPath : ''} />
   </section>;
 }
