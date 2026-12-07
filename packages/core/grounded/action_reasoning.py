@@ -56,6 +56,8 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
                             "text": documents[clause["document_id"]][start:end]})
             if "page" in clause:
                 sources[-1]["page"] = clause["page"]
+            if "source_path" in clause:
+                sources[-1]["source_path"] = clause["source_path"]
     result = {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"], "snapshot_status": snapshot["status"],
               "analysis_scope": "supplied_rules", "coverage_verified": False,
               "subject": subject, "action": action, "object": object_name, "as_of": as_of, "assumptions": assumptions,

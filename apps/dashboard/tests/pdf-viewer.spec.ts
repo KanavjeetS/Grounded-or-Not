@@ -11,8 +11,10 @@ test('checks the source hash and renders the cited PDF pages locally', async ({ 
   await page.route('**/v1/evidence', route => route.fulfill({ json: {
     snapshot_status: 'draft', truncated: false,
     reference_analysis: { issues: [{ clause: 'c1', section: '9.1', status: 'missing' }] },
-    evidence: [1, 2].map(number => ({ clause: `c${number}`, document: 'policy.pdf', page: number,
+    evidence: [...[1, 2].map(number => ({ clause: `c${number}`, document: 'policy.pdf', page: number,
       chars: [0, 12], text: `Page ${number}`, roles: ['primary'], rules: [] })),
+      { clause: 'c3', document: 'policy.docx', source_path: [1, 0, 0, 0],
+        chars: [0, 12], text: 'DOCX cell', roles: ['primary'], rules: [] }],
   } }));
   await page.route('**/v1/action-analysis', route => route.fulfill({ json: {
     status: 'ALWAYS_ALLOWED', sources: [{ rule_id: 'R1', clause: 'c2', document: 'policy.pdf', page: 2, text: 'Page 2' }],
@@ -24,6 +26,7 @@ test('checks the source hash and renders the cited PDF pages locally', async ({ 
   await page.locator('#action').fill('refund');
   await page.getByRole('button', { name: 'Inspect evidence', exact: true }).click();
   await expect(page.getByText('Reference to section 9.1 is missing in c1.')).toBeVisible();
+  await expect(page.getByText('DOCX path 1/0/0/0', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'View source page' }).nth(1).click();
   const source = page.locator('#source-pdf');
   await source.setInputFiles({ name: 'wrong.pdf', mimeType: 'application/pdf', buffer: Buffer.from('incorrect file') });

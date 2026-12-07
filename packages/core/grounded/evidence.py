@@ -123,6 +123,8 @@ def close_evidence(snapshot: dict, rule_set: dict, clause_ids: list[str], action
         }
         if "page" in clause:
             item["page"] = clause["page"]
+        if "source_path" in clause:
+            item["source_path"] = clause["source_path"]
         evidence.append(item)
     return {
         "schema_version": "0.1",

@@ -9,7 +9,7 @@ type Analysis = {
   allowed_example?: Scenario | null;
   denied_example?: Scenario | null;
   example?: Scenario;
-  sources: { rule_id: string; clause: string; document: string; page?: number; text: string }[];
+  sources: { rule_id: string; clause: string; document: string; page?: number; source_path?: number[]; text: string }[];
 };
 type Diagnostic = {
   diagnostic_verdict: string;
@@ -105,7 +105,7 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
       {result.example && <ScenarioView title="Example overlap" scenario={result.example} />}
       {result.allowed_example && <ScenarioView title="Example allowed scenario" scenario={result.allowed_example} />}
       {result.denied_example && <ScenarioView title="Example denied scenario" scenario={result.denied_example} />}
-      {result.sources.map((source, index) => <div className="evidence" key={`${source.rule_id}-${source.clause}-${index}`}><span>{source.rule_id} · {source.clause}{source.page != null && ` · page ${source.page}`}</span><blockquote>{source.text}</blockquote>{source.page != null && <button type="button" onClick={() => onViewPdf({ document: source.document, page: source.page! })}>View source page</button>}</div>)}
+      {result.sources.map((source, index) => <div className="evidence" key={`${source.rule_id}-${source.clause}-${index}`}><span>{source.rule_id} · {source.clause}{source.page != null && ` · page ${source.page}`}{source.source_path && ` · DOCX path ${source.source_path.join('/')}`}</span><blockquote>{source.text}</blockquote>{source.page != null && <button type="button" onClick={() => onViewPdf({ document: source.document, page: source.page! })}>View source page</button>}</div>)}
     </> : claimResult ? <><p className="label">DIAGNOSTIC WITHIN SUPPLIED DRAFT RULES</p><h3 className="analysis-status">{claimResult.diagnostic_verdict.toLowerCase().replaceAll('_', ' ')}</h3>
       <p className="sub">Source coverage and the required facts registry have not been verified.</p>
       {claimResult.reason && <p className="sub">{claimResult.reason}</p>}
@@ -115,7 +115,7 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
       {claimResult.open_or_triggered_exceptions?.map(item => <p key={item.rule_id}>Exception {item.rule_id}: {item.state}</p>)}
       {(claimResult.conditioned_analysis || claimResult.initial_analysis)?.allowed_example && <ScenarioView title="Example allowed scenario" scenario={(claimResult.conditioned_analysis || claimResult.initial_analysis)!.allowed_example!} />}
       {(claimResult.conditioned_analysis || claimResult.initial_analysis)?.denied_example && <ScenarioView title="Example denied scenario" scenario={(claimResult.conditioned_analysis || claimResult.initial_analysis)!.denied_example!} />}
-      {claimResult.initial_analysis?.sources.map((source, index) => <div className="evidence" key={`${source.rule_id}-${source.clause}-${index}`}><span>{source.rule_id} · {source.clause}{source.page != null && ` · page ${source.page}`}</span><blockquote>{source.text}</blockquote>{source.page != null && <button type="button" onClick={() => onViewPdf({ document: source.document, page: source.page! })}>View source page</button>}</div>)}
+      {claimResult.initial_analysis?.sources.map((source, index) => <div className="evidence" key={`${source.rule_id}-${source.clause}-${index}`}><span>{source.rule_id} · {source.clause}{source.page != null && ` · page ${source.page}`}{source.source_path && ` · DOCX path ${source.source_path.join('/')}`}</span><blockquote>{source.text}</blockquote>{source.page != null && <button type="button" onClick={() => onViewPdf({ document: source.document, page: source.page! })}>View source page</button>}</div>)}
     </> : <p className="sub">Results and example scenarios will appear here.</p>}</div></div>
     <p className="disclaimer">This analyzes proposed rules and supplied facts. It does not verify an answer or approve the policy.</p>
   </section>;

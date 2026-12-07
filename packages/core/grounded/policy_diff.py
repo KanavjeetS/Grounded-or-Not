@@ -50,6 +50,8 @@ def compare_snapshots(before: dict, after: dict, before_rules: dict | None = Non
                   "chars": clause["chars"], "text": clause["text"]}
         if "page" in clause:
             result["page"] = clause["page"]
+        if "source_path" in clause:
+            result["source_path"] = clause["source_path"]
         return result
 
     old_groups, new_groups = groups(before), groups(after)
