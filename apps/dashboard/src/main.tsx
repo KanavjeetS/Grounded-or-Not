@@ -6,6 +6,7 @@ import EvaluationPanel from './EvaluationPanel';
 import SnapshotDiff from './SnapshotDiff';
 import GroundingDiagnostic from './GroundingDiagnostic';
 import DurationComparator from './DurationComparator';
+import ReviewAgreement from './ReviewAgreement';
 import './style.css';
 
 type Report = {
@@ -96,6 +97,7 @@ function App() {
     <DurationComparator />
     <SnapshotDiff />
     <EvaluationPanel />
+    <ReviewAgreement />
   </main>;
 }
 

@@ -100,6 +100,24 @@ Run the synthetic canonical cases with `grounded eval eval/suites/refunds-canoni
 
 Label each evaluated case with `material_violation: true` or `false` independently of `expected_answer`; a material omission may have a partially grounded answer label. Optionally add a `domain` string to report per-domain counts and rates. Older suites without labels use the expected policy-violation verdict as a provisional fallback, and report label coverage. Unsafe-pass gates and `min_material_violation_answers` require explicit labels for every evaluated case; all configured gates fail if any case is skipped. Gates can include `min_automatic_coverage`, `max_unsafe_pass_upper_95`, and an integer `min_material_violation_answers` such as 300. A confidence bound requires independent, representative samples; the synthetic suite cannot establish production quality.
 
+For reviewer agreement, have two reviewers independently label the same fixed claim dataset, then run `grounded compare-reviews reviewer-a.json reviewer-b.json` or use **Compare reviewer labels** in the dashboard. Each file has this shape (the hashes below are illustrative):
+
+```json
+{
+  "schema_version": "1.0",
+  "dataset_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "reviewer_id": "reviewer-a",
+  "labels": [{
+    "case_id": "case-001",
+    "claim_id": "c1",
+    "claim_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "label": "SUPPORTED"
+  }]
+}
+```
+
+Use the SHA-256 of the exact frozen dataset file bytes for `dataset_id` and of the exact UTF-8 claim text for `claim_sha256`; both reviewers must use the same inputs and unique reviewer IDs. The tool checks matching supplied hashes and IDs, reports unmatched claims and disagreements, and computes nominal Cohen's κ over paired claims. κ is undefined when there are no pairs or chance agreement is 1. It does not verify the hashes against source data, reviewer identity, blinding, independent work, or adjudicated correctness. Hashes and identifiers can still be sensitive; protect label files and use non-identifying IDs.
+
 For an opt-in model smoke benchmark, install `pip install -e ".[benchmark]"` and obtain the [MIT-licensed FactCG checkpoint](https://huggingface.co/yaxili96/FactCG-DeBERTa-v3-Large) at revision `0430e3509dbd28d2dff7a117c0eae25359ff3e80` in a local directory. For example, use `huggingface-cli download yaxili96/FactCG-DeBERTa-v3-Large --revision 0430e3509dbd28d2dff7a117c0eae25359ff3e80 --include config.json tokenizer.json tokenizer_config.json special_tokens_map.json added_tokens.json spm.model model.safetensors --local-dir MODEL_DIR`. Then run `grounded benchmark-factcg eval/suites/factcg-synthetic.yaml --model-dir MODEL_DIR`. Inference is local-only, uses one CPU thread and the upstream prompt and support-class score, and validates SHA-256 hashes for the checkpoint and tokenizer files. Inputs beyond 512 tokens are rejected instead of silently truncated. The default 0.5 cutoff is an uncalibrated benchmark setting; this synthetic smoke suite is not release evidence and scores are not used to assign production verdicts. The model files are external to Git and require approximately 1.8 GB of storage.
 
 To inspect a single pair, use `grounded score-support --evidence evidence.txt --claim claim.txt --model-dir MODEL_DIR`. For the dashboard, install both extras with `pip install -e ".[server,benchmark]"`, set `GROUNDED_FACTCG_MODEL_DIR` to the local model directory before starting the API, then open **Inspect a support score**. For example, in PowerShell set `$env:GROUNDED_FACTCG_MODEL_DIR = "C:\path\to\MODEL_DIR"` in the API terminal. The API reads this setting at startup, loads the model on the first diagnostic request, and serializes inference within each process. The endpoint accepts evidence and claim text, not a client-supplied model path. A raw, uncalibrated support score is not a claim verdict, and this experiment does not change the `check` report.

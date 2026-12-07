@@ -19,6 +19,7 @@ from grounded.slot_validation import compare_durations
 from grounded.ensemble_diagnostic import LocalNliService, diagnose_ensemble
 from grounded.model_review import review_with_models
 from grounded.snapshot_review import review_snapshot
+from grounded.review_agreement import compare_reviews
 from pathlib import Path
 
 
@@ -82,6 +83,12 @@ class SnapshotReviewRequest(BaseModel):
 class EvaluationRequest(BaseModel):
     suite: str = Field(min_length=1, max_length=2_000_000)
     gates: str | None = Field(default=None, max_length=100_000)
+
+
+class ReviewAgreementRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    left: dict
+    right: dict
 
 
 class SearchRequest(BaseModel):
@@ -218,6 +225,14 @@ def evaluate(request: EvaluationRequest) -> dict:
             result["gates"] = evaluate_gates(result, yaml.safe_load(request.gates))
         return result
     except (ValueError, TypeError, yaml.YAMLError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/review-agreement")
+def review_agreement(request: ReviewAgreementRequest) -> dict:
+    try:
+        return compare_reviews(request.left, request.right)
+    except (ValueError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 

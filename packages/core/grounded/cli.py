@@ -487,6 +487,21 @@ def benchmark_factcg(
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 
+@app.command("compare-reviews")
+def compare_review_files(
+    left: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    right: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+) -> None:
+    """Compare two claim-label sets and identify items for adjudication."""
+    from grounded.review_agreement import compare_reviews
+    try:
+        result = compare_reviews(json.loads(left.read_text(encoding="utf-8")), json.loads(right.read_text(encoding="utf-8")))
+    except (OSError, UnicodeError, ValueError, TypeError) as error:
+        typer.echo(f"Unable to compare reviews: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
 @app.command("eval")
 def evaluate(
     suite: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
