@@ -23,7 +23,19 @@ The initial dashboard report uses fictional policy text and is fixed. To submit 
 .\.venv\Scripts\python -m uvicorn grounded.api:app --host 127.0.0.1 --port 8000
 ```
 
-The dashboard sends the form to this local service through Vite. The service is for local development and has no authentication. For the CLI, run `grounded check --policy policy.txt --answer answer.txt --question question.txt`. The question is optional, and `--format table` provides a concise display. The CLI also accepts `--context customer.json` and `--conversation conversation.json`. These values are included in the report identity but are not yet used to decide a verdict. The check exits with code 30 for review. A provisional rule-based sentence segmenter emits source-spanned claim candidates and falls back to the full answer for some possible cross-sentence dependencies. It does not resolve references, prove condition preservation, or perform atomic decomposition. Every candidate receives `ABSTAIN`, the answer receives `NEEDS_REVIEW`, risk is unscored, and reports are marked degraded.
+The dashboard sends the form to this local service through Vite. The service is for local development and has no authentication. For the CLI, run `grounded check --policy policy.txt --answer answer.txt --question question.txt`. The question is optional, and `--format table` provides a concise display. The CLI also accepts `--context customer.json` and `--conversation conversation.json`. These values are included in the report identity but are not yet used to decide a verdict. The check exits with code 30 for review by default. A provisional rule-based sentence segmenter emits source-spanned claim candidates and falls back to the full answer for some possible cross-sentence dependencies. It does not resolve references, prove condition preservation, or perform atomic decomposition. Every candidate receives `ABSTAIN`, the answer receives `NEEDS_REVIEW`, risk is unscored, and reports are marked degraded.
+
+For CI, `grounded check` supports `--format json` (the default), `table`, `junit`, and `sarif`. JUnit contains one test for the answer. SARIF includes findings and, where the claim span is verified, Unicode-code-point locations in the answer file; abstentions are marked for review. JUnit and SARIF messages do not embed the policy or answer text, but SARIF includes the answer file path.
+
+By default the exit codes for `GROUNDED`, `PARTIALLY_GROUNDED`, `POLICY_VIOLATION`, and `NEEDS_REVIEW` are respectively 0, 10, 20, and 30. Invalid input exits 2. `--fail-on` changes only the CI exit policy and JUnit test status, not the report verdict:
+
+| Option | Verdicts that produce a nonzero exit |
+| --- | --- |
+| `--fail-on violation` | `POLICY_VIOLATION` |
+| `--fail-on partial` | `PARTIALLY_GROUNDED`, `POLICY_VIOLATION` |
+| `--fail-on review` | `PARTIALLY_GROUNDED`, `POLICY_VIOLATION`, `NEEDS_REVIEW` |
+
+The `violation` and `partial` policies therefore allow a `NEEDS_REVIEW` result to pass; use the default or `--fail-on review` when review should fail the CI gate. For example, `grounded check --policy policy.txt --answer answer.txt --format junit --fail-on review` emits a JUnit report and exits 30 with the current pipeline.
 
 For review, checks expose every nonempty plain-text policy paragraph when there are at most 200. These unranked candidates include exact Unicode code-point offsets into the supplied policy, and are not verified evidence. If the limit is exceeded the report marks retrieval `limit_exceeded` and returns no partial candidate set. The separate snapshot index and rule-closure tools provide additional draft-policy exploration.
 

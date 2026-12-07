@@ -28,6 +28,7 @@ from grounded.ensemble_diagnostic import LocalNliService, diagnose_ensemble
 from grounded.grounding_diagnostic import LocalGroundingService
 from grounded.model_review import review_with_models
 from grounded.snapshot_review import review_snapshot
+from grounded.ci_output import check_exit_code, check_junit, check_sarif
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -51,11 +52,15 @@ def check(
     question: Path = typer.Option(None, exists=True, dir_okay=False, readable=True, help="Optional UTF-8 question text file."),
     context: Path = typer.Option(None, exists=True, dir_okay=False, readable=True, help="Optional customer context JSON file."),
     conversation: Path = typer.Option(None, exists=True, dir_okay=False, readable=True, help="Optional conversation JSON file."),
-    format: str = typer.Option("json", "--format", help="Output format: json or table."),
+    format: str = typer.Option("json", "--format", help="Output format: json, table, junit, or sarif."),
+    fail_on: str = typer.Option(None, "--fail-on", help="CI gate: violation, partial, or review."),
 ) -> None:
     """Check an answer and return a review report."""
-    if format not in {"json", "table"}:
-        typer.echo("Format must be json or table.", err=True)
+    if format not in {"json", "table", "junit", "sarif"}:
+        typer.echo("Format must be json, table, junit, or sarif.", err=True)
+        raise typer.Exit(2)
+    if fail_on is not None and fail_on not in {"violation", "partial", "review"}:
+        typer.echo("Fail policy must be violation, partial, or review.", err=True)
         raise typer.Exit(2)
     try:
         # Decode bytes directly so report offsets refer to the original text,
@@ -72,6 +77,10 @@ def check(
         raise typer.Exit(2) from error
     if format == "json":
         typer.echo(json.dumps(report, indent=2, ensure_ascii=False))
+    elif format == "junit":
+        typer.echo(check_junit(report, fail_on))
+    elif format == "sarif":
+        typer.echo(json.dumps(check_sarif(report, answer), indent=2, ensure_ascii=False))
     else:
         typer.echo(f"Verdict: {report['answer_verdict']}")
         for claim in report["claims"]:
@@ -80,8 +89,7 @@ def check(
                 typer.echo(claim["no_evidence_reason"])
             if retrieval := claim.get("candidate_retrieval"):
                 typer.echo(f"Policy candidates: {retrieval['total_clauses']} paragraphs ({retrieval['status']}).")
-    exit_codes = {"GROUNDED": 0, "PARTIALLY_GROUNDED": 10, "POLICY_VIOLATION": 20, "NEEDS_REVIEW": 30}
-    raise typer.Exit(exit_codes[report["answer_verdict"]])
+    raise typer.Exit(check_exit_code(report["answer_verdict"], fail_on))
 
 
 @app.command("review-snapshot")
