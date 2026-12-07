@@ -13,6 +13,9 @@ test('checks the source hash and renders the cited PDF pages locally', async ({ 
     evidence: [1, 2].map(number => ({ clause: `c${number}`, document: 'policy.pdf', page: number,
       chars: [0, 12], text: `Page ${number}`, roles: ['primary'], rules: [] })),
   } }));
+  await page.route('**/v1/action-analysis', route => route.fulfill({ json: {
+    status: 'ALWAYS_ALLOWED', sources: [{ rule_id: 'R1', clause: 'c2', document: 'policy.pdf', page: 2, text: 'Page 2' }],
+  } }));
   await page.goto('/');
   await page.locator('#snapshot-file').setInputFiles({ name: 'snapshot.json', mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify({ documents: [{ document_id: 'policy.pdf', source_sha256: hash }] })) });
@@ -34,6 +37,11 @@ test('checks the source hash and renders the cited PDF pages locally', async ({ 
   })).toBe(true);
   await page.getByRole('button', { name: 'View source page' }).first().click();
   await expect(page.getByLabel('Page 1 of policy.pdf')).toBeVisible();
+  await page.locator('#analysis-action').fill('refund');
+  await page.getByRole('button', { name: 'Analyze action', exact: true }).click();
+  await expect(page.getByText('R1 · c2 · page 2')).toBeVisible();
+  await page.getByRole('button', { name: 'View source page' }).last().click();
+  await expect(page.getByLabel('Page 2 of policy.pdf')).toBeVisible();
   await page.locator('#snapshot-file').setInputFiles({ name: 'snapshot.json', mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify({ documents: [{ document_id: 'policy.pdf' }] })) });
   await expect(page.locator('canvas.pdf-page')).toHaveCount(0);

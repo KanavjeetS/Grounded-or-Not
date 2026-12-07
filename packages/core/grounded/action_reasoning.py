@@ -54,6 +54,8 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
             sources.append({"rule_id": rule["rule_id"], "kind": rule["kind"], "clause": source["clause"],
                             "document": clause["document_id"], "chars": source["chars"],
                             "text": documents[clause["document_id"]][start:end]})
+            if "page" in clause:
+                sources[-1]["page"] = clause["page"]
     result = {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"], "snapshot_status": snapshot["status"],
               "analysis_scope": "supplied_rules", "coverage_verified": False,
               "subject": subject, "action": action, "object": object_name, "as_of": as_of, "assumptions": assumptions,

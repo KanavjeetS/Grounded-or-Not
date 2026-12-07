@@ -100,7 +100,7 @@ export default function EvidenceExplorer({ answer }: { answer: string }) {
       {result.evidence.map(item => <div className="evidence" key={item.clause}><span>{item.document}{item.page != null && ` · page ${item.page}`} · {item.roles.join(', ')}</span><blockquote>{item.text}</blockquote><p className="foot">{item.clause}<br/>Characters {item.chars[0]}–{item.chars[1]}{item.rules.length > 0 && <> · {item.rules.join(', ')}</>}</p>{item.page != null && <button type="button" onClick={() => setPdfTarget({ document: item.document, page: item.page! })}>View source page</button>}</div>)}
     </> : <p className="sub">Linked clauses will appear here after inspection.</p>}</div></div>
     <p className="disclaimer">This view follows links in the supplied draft rules. Human review and policy publication are still required.</p>
-    <ActionAnalyzer snapshot={snapshot} rules={rules} />
+    <ActionAnalyzer snapshot={snapshot} rules={rules} onViewPdf={setPdfTarget} />
     <SnapshotAnswerReview snapshot={snapshot} rules={rules} answer={answer} action={action} indexPath={searchMode ? indexPath : ''} onViewPdf={setPdfTarget} />
     {pdfTarget && <Suspense fallback={<p className="sub">Loading PDF viewer…</p>}><PdfSourceViewer snapshot={snapshot} target={pdfTarget} /></Suspense>}
   </section>;

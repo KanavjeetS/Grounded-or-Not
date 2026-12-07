@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 
-type Clause = { clause: string; document: string; chars: [number, number]; text: string };
+type Clause = { clause: string; document: string; page?: number; chars: [number, number]; text: string };
 type Diff = { documents: { document: string; status: string }[];
   clauses: { added: Clause[]; removed: Clause[]; retained: { before: Clause; after: Clause }[] };
   rules?: { rule_id: string; status: string; changed_fields: string[]; before: unknown; after: unknown }[];
@@ -53,7 +53,7 @@ export default function SnapshotDiff() {
   }
 
   return <section className="card explorer"><p className="eyebrow">POLICY STUDIO · DRAFT</p><h2>Compare snapshots</h2>
-    <p className="sub">Compare exact document and paragraph text in two plain-text draft snapshots.</p>
+    <p className="sub">Compare document identity and extracted paragraph text in two draft snapshots.</p>
     <div className="explorer-grid"><form onSubmit={compare}>
       <label htmlFor="diff-before">BEFORE SNAPSHOT JSON</label><input id="diff-before" type="file" accept=".json,application/json" onChange={event => read(event.target.files?.[0], setBefore, beforeRead)} required />
       <label htmlFor="diff-after">AFTER SNAPSHOT JSON</label><input id="diff-after" type="file" accept=".json,application/json" onChange={event => read(event.target.files?.[0], setAfter, afterRead)} required />
@@ -65,7 +65,7 @@ export default function SnapshotDiff() {
     </form><div aria-live="polite">{result ? <><p className="label">DOCUMENTS</p>
       {result.documents.map(item => <p key={item.document}>{item.document} · {item.status}</p>)}
       <p className="label">{result.clauses.added.length} ADDED · {result.clauses.removed.length} REMOVED · {result.clauses.retained.length} RETAINED</p>
-      {(['added', 'removed'] as const).flatMap(kind => result.clauses[kind].map(clause => <div className="evidence" key={`${kind}-${clause.clause}`}><span>{kind} · {clause.document} · characters {clause.chars[0]}–{clause.chars[1]}</span><blockquote>{clause.text}</blockquote></div>))}
+      {(['added', 'removed'] as const).flatMap(kind => result.clauses[kind].map(clause => <div className="evidence" key={`${kind}-${clause.clause}`}><span>{kind} · {clause.document}{clause.page != null && ` · page ${clause.page}`} · characters {clause.chars[0]}–{clause.chars[1]}</span><blockquote>{clause.text}</blockquote></div>))}
       {result.rules && <><p className="label">RULE CHANGES</p>{result.rules.map(rule => <details key={rule.rule_id}><summary>{rule.rule_id} · {rule.status}{rule.changed_fields.length > 0 && ` · ${rule.changed_fields.join(', ')}`}</summary><pre>{JSON.stringify({ before: rule.before, after: rule.after }, null, 2)}</pre></details>)}</>}
       {result.ontology && <><p className="label">ONTOLOGY CHANGES</p>{result.ontology.map(item => <details key={item.variable}><summary>{item.variable} · {item.status}{item.changed_fields.length > 0 && ` · ${item.changed_fields.join(', ')}`}</summary><pre>{JSON.stringify({ before: item.before, after: item.after }, null, 2)}</pre></details>)}</>}
     </> : <p className="sub">Document and clause changes will appear here.</p>}</div></div>

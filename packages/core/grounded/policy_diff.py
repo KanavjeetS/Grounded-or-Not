@@ -1,4 +1,4 @@
-"""Compare exact content of two validated plain-text draft snapshots."""
+"""Compare text and original PDF identity of two validated draft snapshots."""
 
 from collections import defaultdict
 import json
@@ -27,10 +27,15 @@ def compare_snapshots(before: dict, after: dict, before_rules: dict | None = Non
     for identifier in sorted(old_documents.keys() | new_documents.keys()):
         old, new = old_documents.get(identifier), new_documents.get(identifier)
         status = ("added" if old is None else "removed" if new is None else
-                  "unchanged" if old["sha256"] == new["sha256"] else "modified")
-        documents.append({"document": identifier, "status": status,
+                  "unchanged" if old["sha256"] == new["sha256"] and
+                  old.get("source_sha256") == new.get("source_sha256") else "modified")
+        document_diff = {"document": identifier, "status": status,
                           "before_sha256": old["sha256"] if old else None,
-                          "after_sha256": new["sha256"] if new else None})
+                          "after_sha256": new["sha256"] if new else None}
+        if (old and "source_sha256" in old) or (new and "source_sha256" in new):
+            document_diff["before_source_sha256"] = old.get("source_sha256") if old else None
+            document_diff["after_source_sha256"] = new.get("source_sha256") if new else None
+        documents.append(document_diff)
 
     def groups(snapshot):
         grouped = defaultdict(list)
@@ -41,8 +46,11 @@ def compare_snapshots(before: dict, after: dict, before_rules: dict | None = Non
         return grouped
 
     def reference(clause):
-        return {"clause": clause["clause_id"], "document": clause["document_id"],
-                "chars": clause["chars"], "text": clause["text"]}
+        result = {"clause": clause["clause_id"], "document": clause["document_id"],
+                  "chars": clause["chars"], "text": clause["text"]}
+        if "page" in clause:
+            result["page"] = clause["page"]
+        return result
 
     old_groups, new_groups = groups(before), groups(after)
     added, removed, retained = [], [], []

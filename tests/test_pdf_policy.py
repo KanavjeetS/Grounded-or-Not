@@ -6,14 +6,18 @@ from reportlab.pdfgen import canvas
 from typer.testing import CliRunner
 
 from grounded.cli import app
+from grounded.action_reasoning import analyze_action
 from grounded.evidence import close_evidence
 from grounded.policy import compile_text_policies, validate_draft_snapshot
+from grounded.policy_diff import compare_snapshots
 from grounded.retrieval import build_index, search_index
 from grounded.snapshot_review import review_snapshot
 
 
-def make_pdf(path, pages):
+def make_pdf(path, pages, title=None):
     pdf = canvas.Canvas(str(path), invariant=1)
+    if title is not None:
+        pdf.setTitle(title)
     for text in pages:
         if text is not None:
             pdf.drawString(72, 700, text)
@@ -49,6 +53,34 @@ def test_pdf_page_number_survives_index_search(tmp_path):
     build_index(snapshot, index)
     results = search_index(snapshot, index, "clearance")
     assert results["candidates"][0]["page"] == 2
+
+
+def test_pdf_rule_source_preserves_page_and_exact_source_span(tmp_path):
+    make_pdf(tmp_path / "policy.pdf", ["Refunds within 14 days.", "Clearance is final sale."])
+    snapshot = compile_text_policies(tmp_path, include_pdf=True)
+    clause = snapshot["clauses"][1]
+    rule = {"rule_id": "R1", "kind": "PERMISSION", "subject": "customer", "action": "refund",
+            "object": "item", "conditions": [], "exceptions": [], "overridden_by": [],
+            "materiality": "informational", "source": [{"clause": clause["clause_id"], "chars": clause["chars"]}],
+            "review": {"status": "proposed", "by": []}}
+    result = analyze_action(snapshot, {"schema_version": "0.1", "ontology": {}, "rules": [rule]}, "customer", "refund", "item")
+    assert result["sources"][0]["page"] == 2
+    assert result["sources"][0]["text"] == clause["text"]
+
+
+def test_diff_detects_pdf_binary_changes_with_identical_extracted_text(tmp_path):
+    path = tmp_path / "policy.pdf"
+    make_pdf(path, ["Same policy text."], title="Version one")
+    before = compile_text_policies(tmp_path, include_pdf=True)
+    make_pdf(path, ["Same policy text."], title="Version two")
+    after = compile_text_policies(tmp_path, include_pdf=True)
+    assert before["documents"][0]["sha256"] == after["documents"][0]["sha256"]
+    result = compare_snapshots(before, after)
+    document = result["documents"][0]
+    assert document["status"] == "modified"
+    assert document["before_source_sha256"] != document["after_source_sha256"]
+    assert result["clauses"]["retained"][0]["before"]["page"] == 1
+    assert result["clauses"]["retained"][0]["after"]["page"] == 1
 
 
 def test_pdf_empty_page_is_rejected_instead_of_silently_omitted(tmp_path):
