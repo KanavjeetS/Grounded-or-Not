@@ -16,6 +16,7 @@ from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
 from grounded.grounding_diagnostic import LocalGroundingService, ModelUnavailable
 from grounded.slot_validation import compare_durations
+from grounded.ensemble_diagnostic import LocalNliService, diagnose_ensemble
 from pathlib import Path
 
 
@@ -101,6 +102,7 @@ class ClaimDiagnosticRequest(BaseModel):
 
 app = FastAPI(title="Grounded local development API", version="0.1.0")
 grounding_service = LocalGroundingService(os.environ.get("GROUNDED_FACTCG_MODEL_DIR"))
+nli_service = LocalNliService(os.environ.get("GROUNDED_NLI_MODEL_DIR"))
 
 
 @app.post("/v1/verify")
@@ -118,6 +120,18 @@ def duration_comparison(request: DurationComparisonRequest) -> dict:
         return compare_durations(request.claim, request.policy)
     except (ValueError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/ensemble-diagnostic")
+def ensemble_diagnostic(request: GroundingDiagnosticRequest) -> dict:
+    try:
+        return diagnose_ensemble(grounding_service, nli_service, request.evidence, request.claim, chunked=request.chunked)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except ModelUnavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail="Local model inference failed.") from error
 
 
 @app.post("/v1/grounding-diagnostic")

@@ -24,6 +24,8 @@ from grounded.factcg import FactCGScorer, benchmark_cases
 from grounded.grounding_diagnostic import score_support
 from grounded.slot_validation import compare_durations
 from grounded.modernbert import ModernBertScorer, benchmark_nli
+from grounded.ensemble_diagnostic import LocalNliService, diagnose_ensemble
+from grounded.grounding_diagnostic import LocalGroundingService
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -304,6 +306,28 @@ def diagnose_policy_claim(
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to diagnose claim: {error}", err=True)
         raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("score-ensemble")
+def score_model_ensemble(
+    evidence: Path = typer.Option(..., "--evidence", exists=True, dir_okay=False, readable=True),
+    claim: Path = typer.Option(..., "--claim", exists=True, dir_okay=False, readable=True),
+    support_model: Path = typer.Option(..., "--support-model", exists=True, file_okay=False, readable=True),
+    nli_model: Path = typer.Option(..., "--nli-model", exists=True, file_okay=False, readable=True),
+    chunked: bool = typer.Option(False, "--chunked", help="Score support on bounded evidence chunks."),
+) -> None:
+    """Show independent, uncalibrated support and NLI signals for a selected pair."""
+    try:
+        evidence_text, claim_text = evidence.read_bytes().decode("utf-8"), claim.read_bytes().decode("utf-8")
+        result = diagnose_ensemble(LocalGroundingService(str(support_model)), LocalNliService(str(nli_model)),
+                                   evidence_text, claim_text, chunked=chunked)
+    except (OSError, UnicodeError, ValueError) as error:
+        typer.echo(f"Unable to score ensemble: {error}", err=True)
+        raise typer.Exit(2) from error
+    except RuntimeError as error:
+        typer.echo(f"Unable to score ensemble: {error}", err=True)
+        raise typer.Exit(3) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 
