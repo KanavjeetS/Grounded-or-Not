@@ -5,7 +5,7 @@ import SnapshotAnswerReview from './SnapshotAnswerReview';
 type Closure = {
   snapshot_status: string;
   truncated: boolean;
-  evidence: { clause: string; document: string; chars: [number, number]; text: string; roles: string[]; rules: string[] }[];
+  evidence: { clause: string; document: string; page?: number; chars: [number, number]; text: string; roles: string[]; rules: string[] }[];
 };
 
 type SearchSummary = {
@@ -92,7 +92,7 @@ export default function EvidenceExplorer({ answer }: { answer: string }) {
       {error && <p className="error" role="alert">{error}</p>}
     </form><div aria-live="polite">{result ? <>{searchSummary && <><p className="sub">{searchSummary.match_count} lexical matches{searchSummary.candidate_truncated ? ' · candidate limit reached' : ''}. Results are candidates for review.</p><ol className="candidate-list">{searchSummary.candidates.map(item => <li key={item.clause}>{item.clause} · score {item.score.toFixed(6)}</li>)}</ol></>}<p className="label">{result.evidence.length} LINKED CLAUSES · {result.snapshot_status.toUpperCase()}</p>
       {result.truncated && <p className="error">Some rule links extend beyond the traversal limit.</p>}
-      {result.evidence.map(item => <div className="evidence" key={item.clause}><span>{item.document} · {item.roles.join(', ')}</span><blockquote>{item.text}</blockquote><p className="foot">{item.clause}<br/>Characters {item.chars[0]}–{item.chars[1]}{item.rules.length > 0 && <> · {item.rules.join(', ')}</>}</p></div>)}
+      {result.evidence.map(item => <div className="evidence" key={item.clause}><span>{item.document}{item.page != null && ` · page ${item.page}`} · {item.roles.join(', ')}</span><blockquote>{item.text}</blockquote><p className="foot">{item.clause}<br/>Characters {item.chars[0]}–{item.chars[1]}{item.rules.length > 0 && <> · {item.rules.join(', ')}</>}</p></div>)}
     </> : <p className="sub">Linked clauses will appear here after inspection.</p>}</div></div>
     <p className="disclaimer">This view follows links in the supplied draft rules. Human review and policy publication are still required.</p>
     <ActionAnalyzer snapshot={snapshot} rules={rules} />

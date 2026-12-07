@@ -6,10 +6,10 @@ build-backend = "setuptools.build_meta"
 name = "grounded-or-not"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["typer>=0.15,<1", "jsonschema>=4.23,<5", "z3-solver==4.15.4.0", "PyYAML>=6,<7", "qdrant-edge-py==0.9.0", "filelock>=3.13,<4", "rfc8785==0.1.4"]
+dependencies = ["typer>=0.15,<1", "jsonschema>=4.23,<5", "z3-solver==4.15.4.0", "PyYAML>=6,<7", "qdrant-edge-py==0.9.0", "filelock>=3.13,<4", "rfc8785==0.1.4", "pypdf==7.3.0"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<10", "httpx>=0.27,<1"]
+dev = ["pytest>=8,<10", "httpx>=0.27,<1", "reportlab>=4,<5"]
 server = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1"]
 benchmark = ["torch==2.2.1", "transformers==4.46.3", "sentencepiece==0.2.0", "numpy>=1.24,<2"]
 benchmark-nli = ["torch==2.5.1", "transformers==4.48.3", "numpy>=1.24,<2"]

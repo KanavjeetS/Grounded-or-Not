@@ -180,12 +180,12 @@ def compile_policy(
     out: Path = typer.Option(..., "--out", help="New snapshot JSON file."),
     no_rules: bool = typer.Option(False, "--no-rules", help="Create an unapproved draft without extracted rules."),
 ) -> None:
-    """Compile UTF-8 text policies into an unapproved draft snapshot."""
+    """Compile UTF-8 text and text-based PDF policies into an unapproved draft snapshot."""
     if not no_rules:
         typer.echo("Rule extraction is not available. Use --no-rules to create a draft.", err=True)
         raise typer.Exit(2)
     try:
-        snapshot = compile_text_policies(directory)
+        snapshot = compile_text_policies(directory, include_pdf=True)
         output = (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         # Exclusive creation preserves any existing snapshot and prevents concurrent
         # compilers from replacing one another's output.

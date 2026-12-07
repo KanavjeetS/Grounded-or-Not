@@ -89,14 +89,17 @@ def close_evidence(snapshot: dict, rule_set: dict, clause_ids: list[str], action
     evidence = []
     for clause_id in sorted(roles):
         clause = clauses[clause_id]
-        evidence.append({
+        item = {
             "clause": clause_id,
             "document": clause["document_id"],
             "chars": clause["chars"],
             "text": clause["text"],
             "roles": sorted(roles[clause_id]),
             "rules": sorted(clause_rules[clause_id] & distance.keys()),
-        })
+        }
+        if "page" in clause:
+            item["page"] = clause["page"]
+        evidence.append(item)
     return {
         "schema_version": "0.1",
         "snapshot_id": snapshot["snapshot_id"],

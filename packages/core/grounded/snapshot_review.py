@@ -96,6 +96,8 @@ def review_snapshot(snapshot: dict, rules: dict, answer: str, *, action: str | N
                     context_parts.append(item["text"])
                     context_map.append({"clause": item["clause"], "context_chars": [offset, offset + len(item["text"])],
                                         "document": item["document"], "document_chars": item["chars"]})
+                    if "page" in item:
+                        context_map[-1]["page"] = item["page"]
                     offset += len(item["text"])
                 try:
                     signals = diagnose_ensemble(grounding_service, nli_service, "\n\n".join(context_parts), claim["text"], chunked=True)

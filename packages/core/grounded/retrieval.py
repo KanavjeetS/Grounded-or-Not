@@ -106,6 +106,8 @@ def search_index(snapshot: dict, directory: Path, query: str, limit: int = 50,
                     candidates.append({"clause": clause["clause_id"], "document": clause["document_id"],
                                        "chars": clause["chars"], "text": clause["text"],
                                        "score": round(float(match.score), 6)})
+                    if "page" in clause:
+                        candidates[-1]["page"] = clause["page"]
             except ValueError:
                 raise
             except Exception as error:

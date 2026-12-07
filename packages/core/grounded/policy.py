@@ -1,8 +1,8 @@
-"""Build draft snapshots from plain-text source documents.
+"""Build draft snapshots from text and text-based PDF source documents.
 
 The text parser is deliberately limited to paragraph boundaries. Rule extraction,
 review and publication are separate stages that have not been implemented yet.
-Offsets are zero-based Unicode code-point offsets in the original decoded text.
+Offsets are zero-based Unicode code-point offsets in decoded or extracted text.
 """
 
 from hashlib import sha256
@@ -11,6 +11,7 @@ import json
 import math
 from pathlib import Path
 import re
+from io import BytesIO
 
 from jsonschema import Draft202012Validator, FormatChecker
 
@@ -84,8 +85,8 @@ def text_paragraphs(text: str) -> list[dict]:
     return paragraphs
 
 
-def compile_text_policies(directory: Path) -> dict:
-    """Create a reproducible, unapproved snapshot from a directory of .txt files."""
+def compile_text_policies(directory: Path, *, include_pdf: bool = False) -> dict:
+    """Create a reproducible, unapproved snapshot from supported documents."""
     if not directory.is_dir():
         raise ValueError("Policy input must be a directory.")
     entries = sorted(directory.rglob("*"), key=lambda path: path.relative_to(directory).as_posix())
@@ -94,39 +95,72 @@ def compile_text_policies(directory: Path) -> dict:
     files = [path for path in entries if path.is_file()]
     if not files:
         raise ValueError("The policy directory contains no documents.")
-    if any(path.suffix.lower() != ".txt" for path in files):
-        raise ValueError("Only UTF-8 .txt policy documents are supported by this compiler.")
+    allowed = {".txt", ".pdf"} if include_pdf else {".txt"}
+    if any(path.suffix.lower() not in allowed for path in files):
+        raise ValueError("Only UTF-8 .txt" + (" and .pdf" if include_pdf else "") + " policy documents are supported by this compiler.")
 
     documents = []
     clauses = []
     for path in files:
         name = path.relative_to(directory).as_posix()
-        # Decode the bytes directly to retain CRLF and every source character.
-        text = path.read_bytes().decode("utf-8")
+        source = path.read_bytes()
+        page_ranges = None
+        if path.suffix.lower() == ".pdf":
+            from pypdf import PdfReader
+            from pypdf.errors import PdfReadError
+            try:
+                reader = PdfReader(BytesIO(source), strict=True)
+                if reader.is_encrypted:
+                    raise ValueError(f"Encrypted PDF is not supported: {name}")
+                pages = [page.extract_text() for page in reader.pages]
+            except (PdfReadError, OSError, EOFError, KeyError, TypeError, IndexError) as error:
+                raise ValueError(f"Unable to extract PDF text: {name}") from error
+            if not pages or any(not page.strip() for page in pages):
+                raise ValueError(f"PDF has a page without extractable text; OCR or page review is required: {name}")
+            page_ranges, offset = [], 0
+            for page_number, page in enumerate(pages, 1):
+                page_ranges.append({"page": page_number, "chars": [offset, offset + len(page)]})
+                offset += len(page) + 2
+            text = "\n\n".join(pages)
+        else:
+            # Decode bytes directly to retain CRLF and every source character.
+            text = source.decode("utf-8")
         if not text.strip():
             raise ValueError(f"Policy document is empty: {name}")
-        documents.append({"document_id": name, "sha256": _hash(text), "text": text})
-        for paragraph in text_paragraphs(text):
-            clause_start, clause_end = paragraph["chars"]
-            clause_text = paragraph["text"]
-            content_hash = _hash(clause_text)
-            clauses.append({
-                "clause_id": f"{name}/{len(clauses) + 1}#{content_hash}",
-                "document_id": name,
-                "text": clause_text,
-                "chars": [clause_start, clause_end],
-                "content_hash": content_hash,
-            })
+        document = {"document_id": name, "sha256": _hash(text), "text": text}
+        if page_ranges is not None:
+            document.update({"source_sha256": sha256(source).hexdigest(), "pages": page_ranges})
+        documents.append(document)
+        parts = [(page["page"], page["chars"][0], text[slice(*page["chars"])]) for page in page_ranges] if page_ranges is not None else [(None, 0, text)]
+        for page_number, page_start, page_text in parts:
+            for paragraph in text_paragraphs(page_text):
+                clause_start, clause_end = paragraph["chars"]
+                clause_start += page_start
+                clause_end += page_start
+                clause_text = paragraph["text"]
+                content_hash = _hash(clause_text)
+                clause = {
+                    "clause_id": f"{name}/{len(clauses) + 1}#{content_hash}",
+                    "document_id": name,
+                    "text": clause_text,
+                    "chars": [clause_start, clause_end],
+                    "content_hash": content_hash,
+                }
+                if page_number is not None:
+                    clause["page"] = page_number
+                clauses.append(clause)
 
     snapshot = {
         "schema_version": "0.1",
-        "compiler": "plain-text-0.1",
+        "compiler": "pdf-text-0.1" if any(path.suffix.lower() == ".pdf" for path in files) else "plain-text-0.1",
         "status": "draft",
         "documents": documents,
         "clauses": clauses,
         "rules": [],
         "limitations": ["Paragraph parsing only", "Rule extraction and approval are not available"],
     }
+    if snapshot["compiler"] == "pdf-text-0.1":
+        snapshot["limitations"].append("PDF text extraction is not layout-aware; OCR and visual verification are not available")
     encoded = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     snapshot["snapshot_id"] = f"sha256:{sha256(encoded).hexdigest()}"
     return snapshot
@@ -189,9 +223,9 @@ def validate_rules(rule_set: dict, snapshot: dict) -> list[str]:
 
 
 def validate_draft_snapshot(snapshot: dict) -> dict:
-    """Check the content hash and source spans of a plain-text draft snapshot."""
-    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") != "plain-text-0.1":
-        raise ValueError("Expected a draft snapshot from the plain-text compiler.")
+    """Check the content hash and text spans of a supported draft snapshot."""
+    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1"}:
+        raise ValueError("Expected a draft snapshot from a supported text compiler.")
     claimed_id = snapshot.get("snapshot_id")
     content = {key: value for key, value in snapshot.items() if key != "snapshot_id"}
     canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -199,13 +233,32 @@ def validate_draft_snapshot(snapshot: dict) -> dict:
         raise ValueError("Snapshot integrity check failed.")
     try:
         documents = {}
+        document_records = {}
         for document in snapshot["documents"]:
             document_id, text = document["document_id"], document["text"]
             if not isinstance(document_id, str) or not isinstance(text, str) or document_id in documents:
                 raise ValueError("Invalid or duplicate document ID.")
             if document["sha256"] != _hash(text):
                 raise ValueError("Document content hash does not match.")
+            if "pages" in document:
+                pages = document["pages"]
+                if (snapshot["compiler"] != "pdf-text-0.1" or not isinstance(pages, list) or not pages or
+                    not isinstance(document.get("source_sha256"), str) or
+                    not re.fullmatch(r"[0-9a-f]{64}", document["source_sha256"])):
+                    raise ValueError("Invalid PDF page mapping.")
+                expected_start = 0
+                for number, page in enumerate(pages, 1):
+                    start, end = page["chars"]
+                    if (type(page["page"]) is not int or page["page"] != number or type(start) is not int or type(end) is not int or
+                        start != expected_start or not start < end <= len(text) or not text[start:end].strip()):
+                        raise ValueError("Invalid PDF page mapping.")
+                    expected_start = end + 2
+                    if number < len(pages) and text[end:end + 2] != "\n\n":
+                        raise ValueError("Invalid PDF page mapping.")
+                if end != len(text):
+                    raise ValueError("Invalid PDF page mapping.")
             documents[document_id] = text
+            document_records[document_id] = document
         clause_ids = set()
         for clause in snapshot["clauses"]:
             clause_id = clause["clause_id"]
@@ -217,6 +270,12 @@ def validate_draft_snapshot(snapshot: dict) -> dict:
                 raise ValueError("Invalid clause source span.")
             if text[start:end] != clause["text"] or clause["content_hash"] != _hash(clause["text"]):
                 raise ValueError("Clause text does not match its source span and content hash.")
+            document = document_records[clause["document_id"]]
+            if "pages" in document:
+                if type(clause.get("page")) is not int or not any(page["page"] == clause["page"] and page["chars"][0] <= start < end <= page["chars"][1] for page in document["pages"]):
+                    raise ValueError("Clause page does not match its source span.")
+            elif "page" in clause:
+                raise ValueError("Plain text clause cannot have a PDF page.")
             clause_ids.add(clause_id)
         if not documents or not clause_ids or snapshot["rules"]:
             raise ValueError("Expected documents, clauses and no compiled rules.")
