@@ -52,6 +52,47 @@ def test_exact_unsafe_pass_upper_bound():
     assert bound == pytest.approx(0.3941633, abs=1e-6)
 
 
+def test_explicit_material_labels_include_omissions_in_unsafe_passes(monkeypatch):
+    monkeypatch.setattr("grounded.evaluation.verify", lambda answer, policy, **options: {
+        "answer_verdict": {"unsafe": "GROUNDED", "review": "NEEDS_REVIEW", "safe": "GROUNDED"}[answer],
+        "claims": [], "missing_required_facts": []})
+    suite = {"name": "labelled", "policy": "Policy", "cases": [
+        {"id": "omission", "answer": "unsafe", "expected_answer": "PARTIALLY_GROUNDED", "material_violation": True, "domain": "refunds"},
+        {"id": "review", "answer": "review", "expected_answer": "POLICY_VIOLATION", "material_violation": True, "domain": "refunds"},
+        {"id": "safe", "answer": "safe", "expected_answer": "GROUNDED", "material_violation": False, "domain": "billing"},
+    ]}
+    result = evaluate_suite(suite)
+    assert result["metrics"]["material_violation_answers"] == 2
+    assert result["metrics"]["unsafe_passes"] == 1
+    assert result["metrics"]["unsafe_pass_rate"] == 0.5
+    assert result["metrics"]["automatic_coverage"] == pytest.approx(2 / 3)
+    assert result["metrics"]["material_label_coverage"] == 1
+    assert result["domains"]["refunds"]["unsafe_pass_rate"] == 0.5
+    assert result["domains"]["billing"]["unsafe_pass_rate"] is None
+    assert evaluate_gates(result, {"max_unsafe_pass_rate": 0.5})[0]["passed"] is True
+    assert evaluate_gates(result, {"min_material_violation_answers": 3})[0]["passed"] is False
+    assert evaluate_gates(result, {"min_material_violation_answers": 2})[0]["passed"] is True
+    with pytest.raises(ValueError, match="positive integer"):
+        evaluate_gates(result, {"min_material_violation_answers": 1.5})
+    del suite["cases"][0]["material_violation"]
+    incomplete = evaluate_suite(suite)
+    gate = evaluate_gates(incomplete, {"max_unsafe_pass_rate": 1})[0]
+    assert gate["passed"] is False and "explicit" in gate["reason"]
+
+
+def test_skipped_cases_cannot_pass_a_quality_gate():
+    suite = {"name": "partial", "policy": "Policy", "cases": [
+        {"id": "one", "answer": "Answer", "expected_answer": "NEEDS_REVIEW", "material_violation": False},
+        {"id": "skipped", "answer": "Answer", "expected_answer": "NEEDS_REVIEW", "replay": True},
+    ]}
+    result = evaluate_suite(suite)
+    gate = evaluate_gates(result, {"min_answer_accuracy": 1})[0]
+    assert gate["measured"] == 1 and gate["passed"] is False
+    assert "skipped" in gate["reason"]
+    result["gates"] = [gate]
+    assert "skipped cases" in to_junit(result)
+
+
 def test_cli_junit_contains_case_and_gate_failures(tmp_path):
     suite = ROOT / "eval/suites/refunds-canonical.yaml"
     gates = tmp_path / "gates.yaml"

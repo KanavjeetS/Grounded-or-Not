@@ -514,6 +514,8 @@ def evaluate(
             typer.echo(f"{case['status'].upper():7} {case['id']}")
         for gate in result.get("gates", []):
             typer.echo(f"{'PASS' if gate['passed'] else 'FAIL':7} {gate['gate']}: {gate['measured']}")
+            if gate.get("reason"):
+                typer.echo(f"        {gate['reason']}")
         typer.echo(f"Metrics: {json.dumps(result['metrics'])}")
     if any(case["status"] != "passed" for case in result["cases"]) or any(not gate["passed"] for gate in result.get("gates", [])):
         raise typer.Exit(10)

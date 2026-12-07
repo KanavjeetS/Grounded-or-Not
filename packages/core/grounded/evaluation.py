@@ -29,6 +29,8 @@ SUITE_SCHEMA = {
                     "properties": {"role": {"enum": ["user", "assistant"]}, "content": {"type": "string"}},
                     "additionalProperties": False}},
                 "expected_answer": {"enum": ANSWER_VERDICTS},
+                "material_violation": {"type": "boolean"},
+                "domain": {"type": "string", "minLength": 1, "pattern": r"\S"},
                 "expected_claims": {"type": "array", "items": {"enum": CLAIM_VERDICTS}},
                 "expected_findings": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": True},
                 "comparison_answer": {"type": "string", "minLength": 1, "pattern": r"\S"},
@@ -82,6 +84,7 @@ def evaluate_suite(suite: dict) -> dict:
         raise ValueError("Evaluation case IDs must be unique.")
 
     results = []
+    evaluated = []
     confusion = {expected: {actual: 0 for actual in ANSWER_VERDICTS} for expected in ANSWER_VERDICTS}
     for case in suite["cases"]:
         options = {"question": case.get("question", ""), "customer_context": case.get("customer_context"),
@@ -97,6 +100,10 @@ def evaluate_suite(suite: dict) -> dict:
         if actual not in ANSWER_VERDICTS:
             raise ValueError(f"Verifier returned an unknown answer verdict for {case['id']}.")
         confusion[expected][actual] += 1
+        evaluated.append({"expected": expected, "actual": actual,
+                          "material": case.get("material_violation", expected == "POLICY_VIOLATION"),
+                          "material_label_explicit": "material_violation" in case,
+                          "domain": case.get("domain", "unspecified")})
         reasons = []
         if actual != expected:
             reasons.append(f"Expected answer {expected}, received {actual}.")
@@ -117,23 +124,35 @@ def evaluate_suite(suite: dict) -> dict:
         results.append({"id": case["id"], "status": "failed" if reasons else "passed",
                         "expected_answer": expected, "actual_answer": actual, "reasons": reasons})
 
-    count = sum(sum(row.values()) for row in confusion.values())
-    correct = sum(confusion[label][label] for label in ANSWER_VERDICTS)
-    reviews = sum(row["NEEDS_REVIEW"] for row in confusion.values())
-    violations = sum(confusion["POLICY_VIOLATION"].values())
-    unsafe = confusion["POLICY_VIOLATION"]["GROUNDED"]
+    def metrics(rows):
+        count = len(rows)
+        correct = sum(row["expected"] == row["actual"] for row in rows)
+        reviews = sum(row["actual"] == "NEEDS_REVIEW" for row in rows)
+        violations = sum(row["material"] for row in rows)
+        unsafe = sum(row["material"] and row["actual"] == "GROUNDED" for row in rows)
+        explicit = sum(row["material_label_explicit"] for row in rows)
+        return {"evaluated_answers": count, "answer_accuracy": correct / count if count else None,
+                "abstention_rate": reviews / count if count else None,
+                "automatic_coverage": (count - reviews) / count if count else None,
+                "explicit_material_labels": explicit,
+                "material_label_coverage": explicit / count if count else None,
+                "material_violation_answers": violations, "unsafe_passes": unsafe,
+                "unsafe_pass_rate": unsafe / violations if violations else None,
+                "unsafe_pass_upper_95": unsafe_pass_upper_bound(unsafe, violations)}
+
+    by_domain = {domain: metrics([row for row in evaluated if row["domain"] == domain])
+                 for domain in sorted({row["domain"] for row in evaluated})}
     return {"suite": suite["name"], "statistical_scope": "unsafe-pass bound is one-sided and assumes independent representative samples", "cases": results, "confusion": confusion,
-            "metrics": {"evaluated_answers": count, "answer_accuracy": correct / count if count else None,
-                        "abstention_rate": reviews / count if count else None,
-                        "material_violation_answers": violations, "unsafe_passes": unsafe,
-                        "unsafe_pass_rate": unsafe / violations if violations else None,
-                        "unsafe_pass_upper_95": unsafe_pass_upper_bound(unsafe, violations)}}
+            "material_label_method": "explicit label, or POLICY_VIOLATION fallback when absent",
+            "metrics": metrics(evaluated), "domains": by_domain}
 
 
 def evaluate_gates(result: dict, gates: dict) -> list[dict]:
     """Compare explicitly configured descriptive metrics with their thresholds."""
     definitions = {"min_answer_accuracy": ("answer_accuracy", "min"),
                    "max_abstention_rate": ("abstention_rate", "max"),
+                   "min_automatic_coverage": ("automatic_coverage", "min"),
+                   "min_material_violation_answers": ("material_violation_answers", "min"),
                    "max_unsafe_pass_rate": ("unsafe_pass_rate", "max"),
                    "max_unsafe_pass_upper_95": ("unsafe_pass_upper_95", "max")}
     if not isinstance(gates, dict) or not gates:
@@ -143,12 +162,20 @@ def evaluate_gates(result: dict, gates: dict) -> list[dict]:
         raise ValueError("Unknown gate: " + ", ".join(sorted(unknown)))
     checks = []
     for name, threshold in sorted(gates.items()):
-        if type(threshold) not in (int, float) or not 0 <= threshold <= 1 or not math.isfinite(threshold):
+        if name == "min_material_violation_answers":
+            if type(threshold) is not int or threshold < 1:
+                raise ValueError(f"Gate {name} must be a positive integer.")
+        elif type(threshold) not in (int, float) or not 0 <= threshold <= 1 or not math.isfinite(threshold):
             raise ValueError(f"Gate {name} must be a number between 0 and 1.")
         metric, direction = definitions[name]
         measured = result["metrics"][metric]
         passed = measured is not None and (measured >= threshold if direction == "min" else measured <= threshold)
-        checks.append({"gate": name, "threshold": threshold, "measured": measured, "passed": passed})
+        check = {"gate": name, "threshold": threshold, "measured": measured, "passed": passed}
+        if any(case["status"] == "skipped" for case in result["cases"]):
+            check.update({"passed": False, "reason": "The suite contains skipped cases."})
+        elif name in {"max_unsafe_pass_rate", "max_unsafe_pass_upper_95", "min_material_violation_answers"} and result["metrics"].get("material_label_coverage") != 1:
+            check.update({"passed": False, "reason": "Every evaluated answer needs an explicit material-violation label."})
+        checks.append(check)
     return checks
 
 
@@ -157,6 +184,8 @@ def to_junit(result: dict) -> str:
     cases = list(result["cases"])
     for gate in result.get("gates", []):
         reason = f"Measured {gate['measured']}; threshold {gate['threshold']}."
+        if gate.get("reason"):
+            reason += " " + gate["reason"]
         cases.append({"id": f"gate.{gate['gate']}", "status": "passed" if gate["passed"] else "failed",
                       "reasons": [] if gate["passed"] else [reason]})
     root = ElementTree.Element("testsuite", {"name": result["suite"], "tests": str(len(cases)),

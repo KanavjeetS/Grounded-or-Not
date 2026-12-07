@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 
+type Metrics = { evaluated_answers: number; answer_accuracy: number | null; abstention_rate: number | null; automatic_coverage: number | null; explicit_material_labels: number; material_label_coverage: number | null; material_violation_answers: number; unsafe_passes: number; unsafe_pass_rate: number | null; unsafe_pass_upper_95: number | null };
 type Evaluation = {
   suite: string;
   statistical_scope: string;
-  metrics: { evaluated_answers: number; answer_accuracy: number | null; abstention_rate: number | null; material_violation_answers: number; unsafe_passes: number; unsafe_pass_rate: number | null; unsafe_pass_upper_95: number | null };
+  metrics: Metrics;
+  domains: Record<string, Metrics>;
   cases: { id: string; status: string; expected_answer?: string; actual_answer?: string; reasons: string[] }[];
-  gates?: { gate: string; threshold: number; measured: number | null; passed: boolean }[];
+  gates?: { gate: string; threshold: number; measured: number | null; passed: boolean; reason?: string }[];
 };
 
 function percent(value: number | null) {
@@ -61,7 +63,9 @@ export default function EvaluationPanel() {
     </form><div aria-live="polite">{result ? <><p className="label">{result.suite.toUpperCase()} · {result.metrics.evaluated_answers} ANSWERS</p>
       <div className="metrics"><div><strong>{percent(result.metrics.answer_accuracy)}</strong><span>Answer accuracy</span></div><div><strong>{percent(result.metrics.abstention_rate)}</strong><span>Abstention</span></div><div><strong>{result.metrics.unsafe_passes} / {result.metrics.material_violation_answers}</strong><span>Unsafe passes</span></div></div>
       <p className="sub">Unsafe-pass 95% upper bound {percent(result.metrics.unsafe_pass_upper_95)}. The bound assumes independent, representative samples.</p>
-      {result.gates?.map(gate => <p key={gate.gate} className={gate.passed ? 'gate-pass' : 'error'}>{gate.passed ? 'Passed' : 'Failed'} · {gate.gate.replaceAll('_', ' ')} · {percent(gate.measured)} / {percent(gate.threshold)}</p>)}
+      <p className="sub">Explicit material-violation labels: {result.metrics.explicit_material_labels} / {result.metrics.evaluated_answers}. Missing labels use the expected policy-violation verdict as a provisional fallback; unsafe-pass gates require every evaluated answer to be labelled.</p>
+      {result.gates?.map(gate => <p key={gate.gate} className={gate.passed ? 'gate-pass' : 'error'}>{gate.passed ? 'Passed' : 'Failed'} · {gate.gate.replaceAll('_', ' ')} · {gate.gate === 'min_material_violation_answers' ? `${gate.measured ?? '—'} / ${gate.threshold}` : `${percent(gate.measured)} / ${percent(gate.threshold)}`}{gate.reason && ` · ${gate.reason}`}</p>)}
+      <details><summary>Results by domain</summary>{Object.entries(result.domains).map(([domain, metrics]) => <p className="sub" key={domain}>{domain}: {metrics.evaluated_answers} answers · {metrics.unsafe_passes} / {metrics.material_violation_answers} unsafe passes · {percent(metrics.material_label_coverage)} explicitly labelled · {percent(metrics.automatic_coverage)} automatic coverage</p>)}</details>
     </> : <p className="sub">Case results and metrics will appear here after the evaluation runs.</p>}</div></div>
     {result && <div className="case-table"><table><thead><tr><th>Case</th><th>Result</th><th>Expected</th><th>Actual</th><th>Details</th></tr></thead><tbody>{result.cases.map(item => <tr key={item.id}><td>{item.id}</td><td>{item.status}</td><td>{item.expected_answer ?? '—'}</td><td>{item.actual_answer ?? '—'}</td><td>{item.reasons.join(' ') || '—'}</td></tr>)}</tbody></table></div>}
   </section>;
