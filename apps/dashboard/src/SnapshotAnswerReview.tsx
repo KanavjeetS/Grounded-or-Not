@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { PdfTarget } from './PdfSourceViewer';
 
 type Evidence = { clause: string; document: string; page?: number; chars: [number, number]; text: string; roles: string[] };
 type Claim = { claim_id: string; text: string; verdict: string; retrieval_status: string; reason?: string;
@@ -7,8 +8,9 @@ type Claim = { claim_id: string; text: string; verdict: string; retrieval_status
   structured_analysis?: { diagnostic: { diagnostic_verdict: string; reason?: string; conditioned_analysis?: { denied_example?: { facts: Record<string, unknown> } | null } } } };
 type Result = { snapshot_id: string; answer_verdict: string; claims: Claim[] };
 
-export default function SnapshotAnswerReview({ snapshot, rules, answer, action, indexPath }: {
+export default function SnapshotAnswerReview({ snapshot, rules, answer, action, indexPath, onViewPdf }: {
   snapshot: object | null; rules: object | null; answer: string; action: string; indexPath: string;
+  onViewPdf: (target: PdfTarget) => void;
 }) {
   const [includeModels, setIncludeModels] = useState(false);
   const [bindings, setBindings] = useState('[]');
@@ -59,7 +61,7 @@ export default function SnapshotAnswerReview({ snapshot, rules, answer, action, 
         <p className="sub">Retrieval: {claim.retrieval_status}{claim.retrieval && ` · ${claim.retrieval.method} · ${claim.retrieval.candidate_count} candidates`}</p>
         {claim.reason && <p className="sub">{claim.reason}</p>}{(claim.retrieval?.candidate_truncated || claim.closure_truncated) && <p className="error">Candidate retrieval or rule closure was truncated.</p>}
         {claim.structured_analysis && <div className="evidence"><span>STRUCTURED DIAGNOSTIC · UNREVIEWED BINDING</span><p>Candidate: {claim.structured_analysis.diagnostic.diagnostic_verdict.replaceAll('_', ' ')}</p>{claim.structured_analysis.diagnostic.reason && <p className="sub">{claim.structured_analysis.diagnostic.reason}</p>}{claim.structured_analysis.diagnostic.conditioned_analysis?.denied_example && <><p className="sub">Example denied scenario:</p><pre>{JSON.stringify(claim.structured_analysis.diagnostic.conditioned_analysis.denied_example.facts, null, 2)}</pre></>}</div>}
-        {claim.evidence.map(item => <div className="evidence" key={item.clause}><span>{item.document}{item.page != null && ` · page ${item.page}`} · {item.roles.join(', ')} · characters {item.chars[0]}–{item.chars[1]}</span><blockquote>{item.text}</blockquote></div>)}
+        {claim.evidence.map(item => <div className="evidence" key={item.clause}><span>{item.document}{item.page != null && ` · page ${item.page}`} · {item.roles.join(', ')} · characters {item.chars[0]}–{item.chars[1]}</span><blockquote>{item.text}</blockquote>{item.page != null && <button type="button" onClick={() => onViewPdf({ document: item.document, page: item.page! })}>View source page</button>}</div>)}
         {claim.model_analysis && <p className="sub">Model analysis: {claim.model_analysis.status}{claim.model_analysis.reason && ` · ${claim.model_analysis.reason}`}{claim.model_analysis.signals && ` · support ${claim.model_analysis.signals.support.score.toFixed(4)} · contradiction ${claim.model_analysis.signals.nli.scores.contradiction.toFixed(4)}`}</p>}
       </div>)}</>}</div>
     <p className="disclaimer">Evidence and model scores are review candidates, not approved policy or a claim verdict.</p>

@@ -1,0 +1,91 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
+import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+
+GlobalWorkerOptions.workerSrc = workerUrl;
+
+export type PdfTarget = { document: string; page: number };
+
+export default function PdfSourceViewer({ snapshot, target }: { snapshot: object | null; target: PdfTarget | null }) {
+  const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
+  const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const readId = useRef(0);
+  const currentTask = useRef<ReturnType<typeof getDocument> | null>(null);
+  const records = (snapshot as { documents?: unknown } | null)?.documents;
+  const matching = Array.isArray(records) ? records.filter(item => item && typeof item === 'object' && item.document_id === target?.document) : [];
+  const expected = matching.length === 1 && typeof matching[0].source_sha256 === 'string' && /^[0-9a-f]{64}$/.test(matching[0].source_sha256)
+    ? matching[0].source_sha256 as string : null;
+
+  useEffect(() => {
+    readId.current += 1;
+    setPdf(null); setError(''); setStatus('');
+    return () => {
+      readId.current += 1;
+      const previous = currentTask.current;
+      currentTask.current = null;
+      if (previous) void previous.destroy();
+    };
+  }, [snapshot, target?.document]);
+
+  useEffect(() => {
+    if (!pdf || !target || !canvasRef.current) return;
+    let cancelled = false;
+    let render: ReturnType<Awaited<ReturnType<PDFDocumentProxy['getPage']>>['render']> | null = null;
+    const canvas = canvasRef.current;
+    async function draw() {
+      try {
+        if (!Number.isInteger(target!.page) || target!.page < 1 || target!.page > pdf!.numPages) throw new Error('The cited page is not present in this PDF.');
+        const page = await pdf!.getPage(target!.page);
+        if (cancelled) return;
+        const viewport = page.getViewport({ scale: 1.25 });
+        canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('The browser could not create the page canvas.');
+        render = page.render({ canvas, canvasContext: context, viewport });
+        await render.promise;
+      } catch (cause) {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : 'Unable to render the PDF page.');
+      }
+    }
+    setError('');
+    void draw();
+    return () => { cancelled = true; render?.cancel(); };
+  }, [pdf, target?.page]);
+
+  async function openFile(file: File | undefined) {
+    const id = ++readId.current;
+    setPdf(null); setError(''); setStatus('');
+    const previous = currentTask.current;
+    currentTask.current = null;
+    if (previous) await previous.destroy();
+    if (id !== readId.current) return;
+    if (!file || !expected) return;
+    try {
+      setStatus('Checking file hash…');
+      const bytes = await file.arrayBuffer();
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      const actual = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+      if (id !== readId.current) return;
+      if (actual !== expected) throw new Error('This PDF does not match the source hash in the snapshot.');
+      const task = getDocument({ data: new Uint8Array(bytes) });
+      currentTask.current = task;
+      const loaded = await task.promise;
+      if (id !== readId.current) { await task.destroy(); return; }
+      setPdf(loaded); setStatus('Source file hash matches the snapshot.');
+    } catch (cause) {
+      if (id === readId.current) { setStatus(''); setError(cause instanceof Error ? cause.message : 'Unable to open the PDF.'); }
+    }
+  }
+
+  if (!target) return null;
+  return <section className="pdf-viewer" aria-label="PDF source page">
+    <h3>Source PDF · page {target.page}</h3><p className="sub">{target.document}</p>
+    <p className="sub">Select the original PDF. It stays in this browser; the hash checks that it matches this draft snapshot. Compare the extracted text with the page visually.</p>
+    {expected ? <><label htmlFor="source-pdf">ORIGINAL SOURCE PDF</label><input id="source-pdf" type="file" accept=".pdf,application/pdf" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void openFile(file); }} />
+      <p className="sub" aria-live="polite">{status}</p>{pdf && <canvas key={target.page} ref={canvasRef} className="pdf-page" aria-label={`Page ${target.page} of ${target.document}`} />}</>
+      : <p className="error">The snapshot does not contain an unambiguous PDF source hash for this document.</p>}
+    {error && <p className="error" role="alert">{error}</p>}
+  </section>;
+}
