@@ -1,6 +1,7 @@
 """Deterministic closure over clause-to-rule and rule-to-rule links."""
 
-from collections import defaultdict, deque
+from collections import defaultdict
+from heapq import heappop, heappush
 
 from grounded.policy import validate_rules
 
@@ -9,8 +10,9 @@ def close_evidence(snapshot: dict, rule_set: dict, clause_ids: list[str], action
                    max_depth: int = 2) -> dict:
     """Return source clauses linked to seed clauses and an optional ontology action.
 
-    Connections include all rules for the requested action and linked exceptions
-    and overrides. The result only reflects links present in the proposed rule set.
+    Connections include all rules for each reached action and linked exceptions
+    and overrides. Same-action expansion does not consume a link depth. The result
+    only reflects links present in the proposed rule set.
     """
     if type(max_depth) is not int or max_depth < 0 or max_depth > 10:
         raise ValueError("Closure depth must be an integer between 0 and 10.")
@@ -39,14 +41,9 @@ def close_evidence(snapshot: dict, rule_set: dict, clause_ids: list[str], action
             if source["clause"] in clause_ids:
                 seed_rules.add(rule_id)
 
-    actions = {rules[rule_id]["action"] for rule_id in seed_rules}
-    if action:
-        actions.add(action)
-    action_rules = {rule_id for rule_id, rule in rules.items() if rule["action"] in actions}
-    for rule_id in sorted(action_rules):
-        for source in rules[rule_id]["source"]:
-            if source["clause"] not in clause_ids:
-                roles[source["clause"]].add("sibling")
+    by_action = defaultdict(set)
+    for rule_id, rule in rules.items():
+        by_action[rule["action"]].add(rule_id)
 
     adjacency = defaultdict(list)
     for rule_id, rule in sorted(rules.items()):
@@ -57,19 +54,32 @@ def close_evidence(snapshot: dict, rule_set: dict, clause_ids: list[str], action
     for edges in adjacency.values():
         edges.sort()
 
-    starting_rules = seed_rules | action_rules
+    starting_rules = seed_rules | (by_action[action] if action else set())
     distance = {rule_id: 0 for rule_id in starting_rules}
-    queue = deque(sorted(starting_rules))
+    for rule_id in sorted(starting_rules - seed_rules):
+        for source in rules[rule_id]["source"]:
+            if source["clause"] not in clause_ids:
+                roles[source["clause"]].add("sibling")
+    queue = [(0, rule_id) for rule_id in sorted(starting_rules)]
+    expanded_actions = set()
     while queue:
-        current = queue.popleft()
-        if distance[current] == max_depth:
+        depth, current = heappop(queue)
+        if depth != distance[current]:
             continue
-        for target, role in adjacency[current]:
+        current_action = rules[current]["action"]
+        edges = []
+        if current_action not in expanded_actions:
+            expanded_actions.add(current_action)
+            edges = [(target, "sibling", 0) for target in sorted(by_action[current_action]) if target != current]
+        edges.extend((target, role, 1) for target, role in adjacency[current] if depth < max_depth)
+        for target, role, cost in edges:
             for source in rules[target]["source"]:
-                roles[source["clause"]].add(role)
-            if target not in distance:
-                distance[target] = distance[current] + 1
-                queue.append(target)
+                if role != "sibling" or source["clause"] not in clause_ids or cost:
+                    roles[source["clause"]].add(role)
+            next_depth = depth + cost
+            if next_depth < distance.get(target, max_depth + 1):
+                distance[target] = next_depth
+                heappush(queue, (next_depth, target))
 
     truncated = any(
         target not in distance
