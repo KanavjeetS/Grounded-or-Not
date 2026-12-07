@@ -55,6 +55,23 @@ def test_pdf_page_number_survives_index_search(tmp_path):
     assert results["candidates"][0]["page"] == 2
 
 
+def test_pdf_single_newline_sections_keep_page_and_source_spans(tmp_path):
+    source = tmp_path / "policy.pdf"
+    pdf = canvas.Canvas(str(source), invariant=1)
+    pdf.drawString(72, 700, "4.2 Refunds are subject to Section 4.3.")
+    pdf.drawString(72, 680, "4.3 Clearance is final sale.")
+    pdf.save()
+    snapshot = compile_text_policies(tmp_path, include_pdf=True)
+    assert snapshot["compiler"] == "pdf-clauses-0.2"
+    assert len(snapshot["clauses"]) == 2
+    assert all(clause["page"] == 1 for clause in snapshot["clauses"])
+    doc = snapshot["documents"][0]["text"]
+    assert all(doc[slice(*clause["chars"])] == clause["text"] for clause in snapshot["clauses"])
+    rules = {"schema_version": "0.1", "ontology": {}, "rules": []}
+    result = close_evidence(snapshot, rules, [snapshot["clauses"][0]["clause_id"]])
+    assert len(result["evidence"]) == 2 and not result["reference_analysis"]["issues"]
+
+
 def test_pdf_rule_source_preserves_page_and_exact_source_span(tmp_path):
     make_pdf(tmp_path / "policy.pdf", ["Refunds within 14 days.", "Clearance is final sale."])
     snapshot = compile_text_policies(tmp_path, include_pdf=True)

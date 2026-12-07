@@ -1,6 +1,6 @@
 """Build draft snapshots from text and text-based PDF source documents.
 
-The text parser is deliberately limited to paragraph boundaries. Rule extraction,
+The text parser uses provisional paragraph and numbered-heading boundaries. Rule extraction,
 review and publication are separate stages that have not been implemented yet.
 Offsets are zero-based Unicode code-point offsets in decoded or extracted text.
 """
@@ -85,6 +85,28 @@ def text_paragraphs(text: str) -> list[dict]:
     return paragraphs
 
 
+_NUMBERED_HEADING = re.compile(
+    r"^[ \t]*(?:(?:section|clause)[ \t]+\d+(?:\.\d+)*|§[ \t]*\d+(?:\.\d+)*|\d+\.\d+(?:\.\d+)*)(?=[.): \t]|$)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def policy_clauses(text: str) -> list[dict]:
+    """Propose source-spanned clauses at paragraph and numbered-heading boundaries."""
+    clauses = []
+    for paragraph in text_paragraphs(text):
+        raw = paragraph["text"]
+        starts = [0] + [match.start() for match in _NUMBERED_HEADING.finditer(raw) if match.start() > 0]
+        ends = starts[1:] + [len(raw)]
+        for start, end in zip(starts, ends):
+            fragment = raw[start:end]
+            begin = paragraph["chars"][0] + start + len(fragment) - len(fragment.lstrip())
+            finish = paragraph["chars"][0] + start + len(fragment.rstrip())
+            if begin < finish:
+                clauses.append({"text": text[begin:finish], "chars": [begin, finish]})
+    return clauses
+
+
 def compile_text_policies(directory: Path, *, include_pdf: bool = False) -> dict:
     """Create a reproducible, unapproved snapshot from supported documents."""
     if not directory.is_dir():
@@ -133,7 +155,7 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False) -> dict
         documents.append(document)
         parts = [(page["page"], page["chars"][0], text[slice(*page["chars"])]) for page in page_ranges] if page_ranges is not None else [(None, 0, text)]
         for page_number, page_start, page_text in parts:
-            for paragraph in text_paragraphs(page_text):
+            for paragraph in policy_clauses(page_text):
                 clause_start, clause_end = paragraph["chars"]
                 clause_start += page_start
                 clause_end += page_start
@@ -152,14 +174,14 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False) -> dict
 
     snapshot = {
         "schema_version": "0.1",
-        "compiler": "pdf-text-0.1" if any(path.suffix.lower() == ".pdf" for path in files) else "plain-text-0.1",
+        "compiler": "pdf-clauses-0.2" if any(path.suffix.lower() == ".pdf" for path in files) else "text-clauses-0.2",
         "status": "draft",
         "documents": documents,
         "clauses": clauses,
         "rules": [],
-        "limitations": ["Paragraph parsing only", "Rule extraction and approval are not available"],
+        "limitations": ["Paragraph and numbered-heading boundaries are heuristic", "Rule extraction and approval are not available"],
     }
-    if snapshot["compiler"] == "pdf-text-0.1":
+    if snapshot["compiler"] == "pdf-clauses-0.2":
         snapshot["limitations"].append("PDF text extraction is not layout-aware; OCR and visual verification are not available")
     encoded = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     snapshot["snapshot_id"] = f"sha256:{sha256(encoded).hexdigest()}"
@@ -224,7 +246,7 @@ def validate_rules(rule_set: dict, snapshot: dict) -> list[str]:
 
 def validate_draft_snapshot(snapshot: dict) -> dict:
     """Check the content hash and text spans of a supported draft snapshot."""
-    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1"}:
+    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2"}:
         raise ValueError("Expected a draft snapshot from a supported text compiler.")
     claimed_id = snapshot.get("snapshot_id")
     content = {key: value for key, value in snapshot.items() if key != "snapshot_id"}
@@ -242,7 +264,7 @@ def validate_draft_snapshot(snapshot: dict) -> dict:
                 raise ValueError("Document content hash does not match.")
             if "pages" in document:
                 pages = document["pages"]
-                if (snapshot["compiler"] != "pdf-text-0.1" or not isinstance(pages, list) or not pages or
+                if (snapshot["compiler"] not in {"pdf-text-0.1", "pdf-clauses-0.2"} or not isinstance(pages, list) or not pages or
                     not isinstance(document.get("source_sha256"), str) or
                     not re.fullmatch(r"[0-9a-f]{64}", document["source_sha256"])):
                     raise ValueError("Invalid PDF page mapping.")

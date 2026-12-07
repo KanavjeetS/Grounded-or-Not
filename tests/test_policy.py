@@ -6,7 +6,8 @@ import pytest
 from typer.testing import CliRunner
 
 from grounded.cli import app
-from grounded.policy import compile_text_policies, read_draft_snapshot, validate_rules
+from grounded.policy import compile_text_policies, policy_clauses, read_draft_snapshot, validate_rules
+from grounded.evidence import close_evidence
 
 
 def test_snapshot_preserves_source_spans_and_is_stable(tmp_path):
@@ -24,6 +25,39 @@ def test_snapshot_preserves_source_spans_and_is_stable(tmp_path):
     changed = compile_text_policies(tmp_path)
     assert snapshot["snapshot_id"] != changed["snapshot_id"]
     assert snapshot["clauses"][1]["content_hash"] == changed["clauses"][1]["content_hash"]
+
+
+def test_numbered_single_line_sections_retain_exact_spans_and_crossrefs(tmp_path):
+    text = "Intro 🧾\r\n4.2 Refunds are subject to Section 4.3.\r\nContinuation condition.\r\n4.3 Clearance is final sale.\r\n"
+    (tmp_path / "policy.txt").write_bytes(text.encode("utf-8"))
+    snapshot = compile_text_policies(tmp_path)
+    assert snapshot["compiler"] == "text-clauses-0.2"
+    assert [clause["text"] for clause in snapshot["clauses"]] == [
+        "Intro 🧾", "4.2 Refunds are subject to Section 4.3.\r\nContinuation condition.", "4.3 Clearance is final sale."]
+    for clause in snapshot["clauses"]:
+        assert text[slice(*clause["chars"])] == clause["text"]
+    closure = close_evidence(snapshot, {"schema_version": "0.1", "ontology": {}, "rules": []}, [snapshot["clauses"][1]["clause_id"]])
+    assert len(closure["evidence"]) == 2
+    assert closure["reference_analysis"]["issues"] == []
+    assert any("cross_reference" in item["roles"] and item["text"] == "4.3 Clearance is final sale." for item in closure["evidence"])
+
+
+def test_heading_parser_does_not_split_regular_wrapped_text():
+    text = "The limit is\n14 days after delivery.\n3. Ordinary numbered list item.\n4. Another item."
+    assert [item["text"] for item in policy_clauses(text)] == [text]
+
+
+def test_previous_draft_compiler_version_remains_readable(tmp_path):
+    (tmp_path / "policy.txt").write_text("Policy.", encoding="utf-8")
+    snapshot = compile_text_policies(tmp_path)
+    snapshot["compiler"] = "plain-text-0.1"
+    snapshot["limitations"] = ["Paragraph parsing only", "Rule extraction and approval are not available"]
+    content = {key: value for key, value in snapshot.items() if key != "snapshot_id"}
+    encoded = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    snapshot["snapshot_id"] = f"sha256:{sha256(encoded).hexdigest()}"
+    path = tmp_path / "old-snapshot.json"
+    path.write_text(json.dumps(snapshot), encoding="utf-8")
+    assert read_draft_snapshot(path) == snapshot
 
 
 def test_compile_cli_creates_draft_without_overwriting(tmp_path):
