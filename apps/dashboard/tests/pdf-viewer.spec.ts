@@ -1,0 +1,45 @@
+import { test, expect } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+
+test('checks the source hash and renders the cited PDF pages locally', async ({ page }) => {
+  const bytes = await readFile(fileURLToPath(new URL('./fixtures/policy.pdf', import.meta.url)));
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/v1/evidence', route => route.fulfill({ json: {
+    snapshot_status: 'draft', truncated: false,
+    evidence: [1, 2].map(number => ({ clause: `c${number}`, document: 'policy.pdf', page: number,
+      chars: [0, 12], text: `Page ${number}`, roles: ['primary'], rules: [] })),
+  } }));
+  await page.goto('/');
+  await page.locator('#snapshot-file').setInputFiles({ name: 'snapshot.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ documents: [{ document_id: 'policy.pdf', source_sha256: hash }] })) });
+  await page.locator('#rules-file').setInputFiles({ name: 'rules.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+  await page.locator('#action').fill('refund');
+  await page.getByRole('button', { name: 'Inspect evidence', exact: true }).click();
+  await page.getByRole('button', { name: 'View source page' }).nth(1).click();
+  const source = page.locator('#source-pdf');
+  await source.setInputFiles({ name: 'wrong.pdf', mimeType: 'application/pdf', buffer: Buffer.from('incorrect file') });
+  await expect(page.getByText('This PDF does not match the source hash in the snapshot.')).toBeVisible();
+  await expect(page.locator('canvas.pdf-page')).toHaveCount(0);
+  await source.setInputFiles({ name: 'policy.pdf', mimeType: 'application/pdf', buffer: bytes });
+  await expect(page.getByText('Source file hash matches the snapshot.')).toBeVisible();
+  await expect(page.getByLabel('Page 2 of policy.pdf')).toBeVisible();
+  await expect.poll(() => page.locator('canvas.pdf-page').evaluate(canvas => {
+    const element = canvas as HTMLCanvasElement;
+    const data = element.getContext('2d')!.getImageData(0, 0, element.width, element.height).data;
+    return data.some((value, index) => index % 4 === 3 && value > 0);
+  })).toBe(true);
+  await page.getByRole('button', { name: 'View source page' }).first().click();
+  await expect(page.getByLabel('Page 1 of policy.pdf')).toBeVisible();
+  await page.locator('#snapshot-file').setInputFiles({ name: 'snapshot.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ documents: [{ document_id: 'policy.pdf' }] })) });
+  await expect(page.locator('canvas.pdf-page')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Inspect evidence', exact: true }).click();
+  await page.getByRole('button', { name: 'View source page' }).first().click();
+  await expect(page.getByText('The snapshot does not contain an unambiguous PDF source hash for this document.')).toBeVisible();
+  await expect(page.locator('#source-pdf')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

@@ -16,6 +16,8 @@ npm install
 npm run dev
 ```
 
+To run the dashboard browser regression suite, use `npx playwright install chromium` once in `apps/dashboard`, then run `npm run test:e2e`. The suite starts a local Vite server and uses synthetic PDF and mocked evidence data.
+
 The initial dashboard report uses fictional policy text and is fixed. To submit your own text to the development pipeline, install the server extra and start the API in a separate terminal:
 
 ```powershell
