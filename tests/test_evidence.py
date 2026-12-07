@@ -86,3 +86,59 @@ def test_closure_rejects_unknown_inputs_and_cli_uses_snapshot(tmp_path):
     result = CliRunner().invoke(app, ["inspect-evidence", str(base / "rules.json"), "--snapshot", str(snapshot_file), "--action", "receive_refund"])
     assert result.exit_code == 0, result.output
     assert len(json.loads(result.stdout)["evidence"]) == 2
+
+
+def test_cross_references_follow_chains_and_enforce_shared_depth(tmp_path):
+    (tmp_path / "policy.txt").write_text("1.1 Refunds are subject to Section 1.2.\n\n1.2 Exceptions are in § 1.3.\n\n1.3 Clearance is final sale.", encoding="utf-8")
+    snapshot = compile_text_policies(tmp_path)
+    rules = {"schema_version": "0.1", "ontology": {}, "rules": []}
+    seed = snapshot["clauses"][0]["clause_id"]
+    shallow = close_evidence(snapshot, rules, [seed], max_depth=1)
+    assert [item["text"] for item in shallow["evidence"]] == [item["text"] for item in snapshot["clauses"][:2]]
+    assert shallow["truncated"] is True
+    assert "cross_reference" in shallow["evidence"][1]["roles"]
+    assert [link["followed"] for link in shallow["reference_analysis"]["links"]] == [True, False]
+    full = close_evidence(snapshot, rules, [seed], max_depth=2)
+    assert len(full["evidence"]) == 3 and full["truncated"] is False
+    assert full["reference_analysis"]["verified"] is False
+    assert full["reference_analysis"]["issues"] == []
+
+
+def test_missing_and_ambiguous_references_are_reported_not_guessed(tmp_path):
+    text = "1.1 See Section 2.1 and clause 9.1.\n\n2.1 First.\n\n2.1 Duplicate."
+    (tmp_path / "policy.txt").write_text(text, encoding="utf-8")
+    snapshot = compile_text_policies(tmp_path)
+    rules = {"schema_version": "0.1", "ontology": {}, "rules": []}
+    result = close_evidence(snapshot, rules, [snapshot["clauses"][0]["clause_id"]])
+    assert len(result["evidence"]) == 1
+    issues = result["reference_analysis"]["issues"]
+    assert [(item["section"], item["status"]) for item in issues] == [("2.1", "ambiguous"), ("9.1", "missing")]
+    assert len(issues[0]["candidates"]) == 2
+    assert text[slice(*issues[0]["chars"])] == "Section 2.1"
+    assert text[slice(*issues[1]["chars"])] == "clause 9.1"
+
+
+def test_cross_reference_does_not_resolve_to_another_document(tmp_path):
+    (tmp_path / "a.txt").write_text("1.1 Refer to Section 2.1.", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("2.1 Another document.", encoding="utf-8")
+    snapshot = compile_text_policies(tmp_path)
+    result = close_evidence(snapshot, {"schema_version": "0.1", "ontology": {}, "rules": []}, [snapshot["clauses"][0]["clause_id"]])
+    assert len(result["evidence"]) == 1
+    assert result["reference_analysis"]["issues"][0]["status"] == "missing"
+
+
+def test_cross_reference_expands_rules_on_the_referenced_clause(tmp_path):
+    (tmp_path / "policy.txt").write_text("1.1 See Section 1.2.\n\n1.2 General refund.\n\n1.3 Clearance exception.", encoding="utf-8")
+    snapshot = compile_text_policies(tmp_path)
+    clauses = snapshot["clauses"]
+    def rule(index, action, exceptions):
+        return {"rule_id": str(index), "kind": "PERMISSION", "subject": "customer", "action": action,
+                "object": "item", "conditions": [], "exceptions": exceptions, "overridden_by": [],
+                "materiality": "informational", "source": [{"clause": clauses[index]["clause_id"], "chars": clauses[index]["chars"]}],
+                "review": {"status": "proposed", "by": []}}
+    rules = {"schema_version": "0.1", "ontology": {}, "rules": [rule(1, "refund", ["2"]), rule(2, "clearance", [])]}
+    result = close_evidence(snapshot, rules, [clauses[0]["clause_id"]], max_depth=1)
+    assert len(result["evidence"]) == 2 and result["truncated"] is True
+    full = close_evidence(snapshot, rules, [clauses[0]["clause_id"]], max_depth=2)
+    assert len(full["evidence"]) == 3 and full["truncated"] is False
+    assert "exception" in full["evidence"][2]["roles"]

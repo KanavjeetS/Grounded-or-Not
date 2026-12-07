@@ -10,6 +10,7 @@ test('checks the source hash and renders the cited PDF pages locally', async ({ 
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/v1/evidence', route => route.fulfill({ json: {
     snapshot_status: 'draft', truncated: false,
+    reference_analysis: { issues: [{ clause: 'c1', section: '9.1', status: 'missing' }] },
     evidence: [1, 2].map(number => ({ clause: `c${number}`, document: 'policy.pdf', page: number,
       chars: [0, 12], text: `Page ${number}`, roles: ['primary'], rules: [] })),
   } }));
@@ -22,6 +23,7 @@ test('checks the source hash and renders the cited PDF pages locally', async ({ 
   await page.locator('#rules-file').setInputFiles({ name: 'rules.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
   await page.locator('#action').fill('refund');
   await page.getByRole('button', { name: 'Inspect evidence', exact: true }).click();
+  await expect(page.getByText('Reference to section 9.1 is missing in c1.')).toBeVisible();
   await page.getByRole('button', { name: 'View source page' }).nth(1).click();
   const source = page.locator('#source-pdf');
   await source.setInputFiles({ name: 'wrong.pdf', mimeType: 'application/pdf', buffer: Buffer.from('incorrect file') });

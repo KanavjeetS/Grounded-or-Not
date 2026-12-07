@@ -80,7 +80,8 @@ def review_snapshot(snapshot: dict, rules: dict, answer: str, *, action: str | N
             retrieval = {"method": found["retrieval"], "candidate_count": found["match_count"],
                          "candidate_truncated": found["candidate_truncated"]}
         claim.update({"retrieval_status": "complete", "retrieval": retrieval,
-                      "closure_truncated": closure["truncated"], "evidence": closure["evidence"]})
+                      "closure_truncated": closure["truncated"], "reference_analysis": closure["reference_analysis"],
+                      "evidence": closure["evidence"]})
         if include_models:
             if models_unavailable:
                 claim["model_analysis"] = {"status": "skipped", "reason": "A model was unavailable earlier in this request."}
@@ -88,6 +89,8 @@ def review_snapshot(snapshot: dict, rules: dict, answer: str, *, action: str | N
                 claim["model_analysis"] = {"status": "skipped", "reason": "No candidate evidence was found."}
             elif retrieval["candidate_truncated"] or closure["truncated"]:
                 claim["model_analysis"] = {"status": "skipped", "reason": "Candidate retrieval or rule closure was truncated."}
+            elif closure["reference_analysis"]["issues"]:
+                claim["model_analysis"] = {"status": "skipped", "reason": "Explicit policy references are missing or ambiguous."}
             else:
                 context_parts, context_map, offset = [], [], 0
                 for item in closure["evidence"]:

@@ -72,7 +72,7 @@ grounded index refund-snapshot.json --out refund-index
 grounded search --snapshot refund-snapshot.json --index refund-index --query "unused packaging" --rules examples/refunds/rules.json
 ```
 
-`inspect-evidence` returns verbatim source clauses associated with an action or with one or more `--clause` IDs. It adds rules for the same action and follows exception and override links in stable order. The default traversal depth is two. A `truncated` result means there are more linked rules beyond the requested depth. This draft operation only follows links present in the provided IR; document cross-references and definitions require the future policy parser.
+`inspect-evidence` returns source clauses associated with an action or with one or more `--clause` IDs. It adds rules for reached actions and follows exception and override links in stable order. It also proposes same-document links for explicit singular numbered references such as `Section 4.3` or `§ 4.3`, when exactly one paragraph starts with that number. Missing and ambiguous targets are reported; model scoring is skipped when those issues occur. These links are unreviewed suggestions from a limited pattern matcher: it does not resolve plural references, unnumbered headings, definitions, or cross-document references, and it cannot establish completeness. The default traversal depth is two across rule links and references; `truncated` means reachable links remain beyond that depth.
 
 With the local API and dashboard running, the **Inspect linked evidence** panel accepts the same snapshot and rule JSON files. Enter an action or seed clause to see the linked text and its source offsets.
 

@@ -59,6 +59,18 @@ def test_optional_model_context_maps_to_source(refunds, tmp_path):
         assert context[slice(*item["context_chars"])] == docs[item["document"]][slice(*item["document_chars"])]
 
 
+def test_model_scoring_skips_unresolved_numbered_reference(tmp_path):
+    (tmp_path / "policy.txt").write_text("1.1 Refunds are subject to Section 9.1.", encoding="utf-8")
+    snapshot = compile_text_policies(tmp_path)
+    rules = {"schema_version": "0.1", "ontology": {}, "rules": []}
+    result = review_snapshot(snapshot, rules, "Refunds are allowed.", include_models=True,
+                             grounding_service=object(), nli_service=object())
+    claim = result["claims"][0]
+    assert claim["reference_analysis"]["issues"][0]["status"] == "missing"
+    assert claim["model_analysis"]["status"] == "skipped"
+    assert claim["verdict"] == "ABSTAIN"
+
+
 def test_large_snapshot_requires_index_and_uses_lexical_candidates(tmp_path):
     source = tmp_path / "policies"
     source.mkdir()
