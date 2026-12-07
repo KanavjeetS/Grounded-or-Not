@@ -74,6 +74,9 @@ class SnapshotReviewRequest(BaseModel):
     action: str | None = Field(default=None, max_length=500)
     index_path: str | None = Field(default=None, max_length=4096)
     include_models: bool = Field(default=False, strict=True)
+    bindings: list[dict] | None = Field(default=None, max_length=8)
+    customer_context: dict | None = None
+    as_of: str | None = Field(default=None, max_length=10)
 
 
 class EvaluationRequest(BaseModel):
@@ -190,7 +193,8 @@ def snapshot_review(request: SnapshotReviewRequest) -> dict:
     try:
         return review_snapshot(request.snapshot, request.rules, request.answer, action=request.action,
                                index_path=Path(request.index_path) if request.index_path else None,
-                               include_models=request.include_models, grounding_service=grounding_service, nli_service=nli_service)
+                               include_models=request.include_models, grounding_service=grounding_service, nli_service=nli_service,
+                               bindings=request.bindings, customer_context=request.customer_context, as_of=request.as_of)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except RuntimeError as error:

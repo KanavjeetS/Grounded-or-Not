@@ -93,6 +93,9 @@ def review_snapshot_answer(
     index: Path = typer.Option(None, "--index", exists=True, file_okay=False, readable=True),
     support_model: Path = typer.Option(None, "--support-model", exists=True, file_okay=False, readable=True),
     nli_model: Path = typer.Option(None, "--nli-model", exists=True, file_okay=False, readable=True),
+    bindings: Path = typer.Option(None, "--bindings", exists=True, dir_okay=False, readable=True),
+    context: Path = typer.Option(None, "--context", exists=True, dir_okay=False, readable=True),
+    as_of: str = typer.Option(None, "--as-of", help="Policy date in YYYY-MM-DD format."),
 ) -> None:
     """Inspect draft snapshot evidence for provisional claims."""
     if (support_model is None) != (nli_model is None):
@@ -103,7 +106,10 @@ def review_snapshot_answer(
                                  answer.read_bytes().decode("utf-8"), action=action, index_path=index,
                                  include_models=support_model is not None,
                                  grounding_service=LocalGroundingService(str(support_model)) if support_model else None,
-                                 nli_service=LocalNliService(str(nli_model)) if nli_model else None)
+                                 nli_service=LocalNliService(str(nli_model)) if nli_model else None,
+                                 bindings=json.loads(bindings.read_text(encoding="utf-8")) if bindings else None,
+                                 customer_context=json.loads(context.read_text(encoding="utf-8")) if context else None,
+                                 as_of=as_of)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to review snapshot: {error}", err=True)
         raise typer.Exit(2) from error

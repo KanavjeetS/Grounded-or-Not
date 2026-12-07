@@ -3,28 +3,37 @@ import React, { useEffect, useRef, useState } from 'react';
 type Evidence = { clause: string; document: string; chars: [number, number]; text: string; roles: string[] };
 type Claim = { claim_id: string; text: string; verdict: string; retrieval_status: string; reason?: string;
   retrieval?: { method: string; candidate_count: number; candidate_truncated: boolean }; closure_truncated?: boolean;
-  evidence: Evidence[]; model_analysis?: { status: string; reason?: string; signals?: { support: { score: number }; nli: { scores: Record<string, number> } } } };
+  evidence: Evidence[]; model_analysis?: { status: string; reason?: string; signals?: { support: { score: number }; nli: { scores: Record<string, number> } } };
+  structured_analysis?: { diagnostic: { diagnostic_verdict: string; reason?: string; conditioned_analysis?: { denied_example?: { facts: Record<string, unknown> } | null } } } };
 type Result = { snapshot_id: string; answer_verdict: string; claims: Claim[] };
 
 export default function SnapshotAnswerReview({ snapshot, rules, answer, action, indexPath }: {
   snapshot: object | null; rules: object | null; answer: string; action: string; indexPath: string;
 }) {
   const [includeModels, setIncludeModels] = useState(false);
+  const [bindings, setBindings] = useState('[]');
+  const [context, setContext] = useState('{}');
+  const [asOf, setAsOf] = useState('');
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const requestId = useRef(0);
 
-  useEffect(() => { requestId.current += 1; setResult(null); setError(''); setBusy(false); }, [snapshot, rules, answer, action, indexPath, includeModels]);
+  useEffect(() => { requestId.current += 1; setResult(null); setError(''); setBusy(false); }, [snapshot, rules, answer, action, indexPath, includeModels, bindings, context, asOf]);
 
   async function review() {
     if (!snapshot || !rules || !answer.trim()) return;
     const current = ++requestId.current;
     setBusy(true); setError(''); setResult(null);
     try {
+      const parsedBindings: unknown = JSON.parse(bindings);
+      const parsedContext: unknown = JSON.parse(context);
+      if (!Array.isArray(parsedBindings)) throw new Error('Claim bindings must be a JSON array.');
+      if (typeof parsedContext !== 'object' || parsedContext === null || Array.isArray(parsedContext)) throw new Error('Customer context must be a JSON object.');
       const response = await fetch('/v1/snapshot-review', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ snapshot, rules, answer, action: action.trim() || null,
-          index_path: indexPath.trim() || null, include_models: includeModels }) });
+          index_path: indexPath.trim() || null, include_models: includeModels,
+          bindings: parsedBindings, customer_context: parsedContext, as_of: asOf || null }) });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Snapshot review failed.');
       if (current === requestId.current) setResult(body);
@@ -37,6 +46,11 @@ export default function SnapshotAnswerReview({ snapshot, rules, answer, action, 
 
   return <section className="action-analysis"><p className="eyebrow">DRAFT SNAPSHOT REVIEW</p><h3>Inspect evidence for the answer</h3>
     <p className="sub">Use the loaded snapshot, rules, optional action and index with the current Playground answer. Claims, action binding, and policy coverage remain unverified.</p>
+    <details><summary>Optional structured claim bindings</summary><p className="sub">Supply exact provisional claim text, a structured claim, and a required-facts registry. Bindings are caller-provided and require review.</p>
+      <label htmlFor="snapshot-bindings">CLAIM BINDINGS JSON</label><textarea id="snapshot-bindings" value={bindings} disabled={busy} onChange={event => setBindings(event.target.value)} rows={6} />
+      <label htmlFor="snapshot-context">CUSTOMER CONTEXT JSON</label><textarea id="snapshot-context" value={context} disabled={busy} onChange={event => setContext(event.target.value)} rows={3} />
+      <label htmlFor="snapshot-asof">POLICY AS-OF DATE</label><input id="snapshot-asof" type="date" value={asOf} disabled={busy} onChange={event => setAsOf(event.target.value)} />
+    </details>
     <label><input type="checkbox" checked={includeModels} disabled={busy} onChange={event => setIncludeModels(event.target.checked)} /> Include experimental model observations</label>
     <button type="button" onClick={review} disabled={!snapshot || !rules || !answer.trim() || busy}>{busy ? 'Inspecting…' : 'Review snapshot evidence'}</button>
     {error && <p className="error" role="alert">{error}</p>}
@@ -44,6 +58,7 @@ export default function SnapshotAnswerReview({ snapshot, rules, answer, action, 
       {result.claims.map(claim => <div key={claim.claim_id}><p><strong>{claim.claim_id} · {claim.verdict}</strong> — {claim.text}</p>
         <p className="sub">Retrieval: {claim.retrieval_status}{claim.retrieval && ` · ${claim.retrieval.method} · ${claim.retrieval.candidate_count} candidates`}</p>
         {claim.reason && <p className="sub">{claim.reason}</p>}{(claim.retrieval?.candidate_truncated || claim.closure_truncated) && <p className="error">Candidate retrieval or rule closure was truncated.</p>}
+        {claim.structured_analysis && <div className="evidence"><span>STRUCTURED DIAGNOSTIC · UNREVIEWED BINDING</span><p>Candidate: {claim.structured_analysis.diagnostic.diagnostic_verdict.replaceAll('_', ' ')}</p>{claim.structured_analysis.diagnostic.reason && <p className="sub">{claim.structured_analysis.diagnostic.reason}</p>}{claim.structured_analysis.diagnostic.conditioned_analysis?.denied_example && <><p className="sub">Example denied scenario:</p><pre>{JSON.stringify(claim.structured_analysis.diagnostic.conditioned_analysis.denied_example.facts, null, 2)}</pre></>}</div>}
         {claim.evidence.map(item => <div className="evidence" key={item.clause}><span>{item.document} · {item.roles.join(', ')} · characters {item.chars[0]}–{item.chars[1]}</span><blockquote>{item.text}</blockquote></div>)}
         {claim.model_analysis && <p className="sub">Model analysis: {claim.model_analysis.status}{claim.model_analysis.reason && ` · ${claim.model_analysis.reason}`}{claim.model_analysis.signals && ` · support ${claim.model_analysis.signals.support.score.toFixed(4)} · contradiction ${claim.model_analysis.signals.nli.scores.contradiction.toFixed(4)}`}</p>}
       </div>)}</>}</div>

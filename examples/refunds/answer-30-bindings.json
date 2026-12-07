@@ -1,0 +1,16 @@
+[
+  {
+    "claim_id": "c1",
+    "text": "You can receive a refund within 30 days of delivery.",
+    "claim": {
+      "subject": "customer",
+      "action": "receive_refund",
+      "object": "item",
+      "conditions": [{"var": "days_since_delivery", "op": "<=", "value": 30, "unit": "calendar_day", "anchor": "delivery"}]
+    },
+    "registry": {
+      "conditions": [{"rule_id": "refunds/R-4.2", "condition_index": 1}, {"rule_id": "refunds/R-4.2", "condition_index": 2}],
+      "exception_ids": []
+    }
+  }
+]

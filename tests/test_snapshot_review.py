@@ -95,3 +95,54 @@ def test_snapshot_review_api_and_cli_parity_and_integrity(refunds, tmp_path):
     assert result.exit_code == 30 and json.loads(result.stdout) == response.json()
     snapshot["documents"][0]["text"] = "tampered"
     assert TestClient(api).post("/v1/snapshot-review", json=payload).status_code == 422
+
+
+def test_structured_binding_connects_solver_to_evidence_without_assigning_verdict(refunds):
+    snapshot, rules = refunds
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    answer = (base / "answer-30-days.txt").read_bytes().decode("utf-8")
+    bindings = json.loads((base / "answer-30-bindings.json").read_text(encoding="utf-8"))
+    context = json.loads((base / "eligible-context.json").read_text(encoding="utf-8"))
+    result = review_snapshot(snapshot, rules, answer, bindings=bindings, customer_context=context)
+    claim, = result["claims"]
+    assert claim["verdict"] == "ABSTAIN" and result["answer_verdict"] == "NEEDS_REVIEW"
+    assert claim["structured_analysis"]["claim_binding_verified"] is False
+    diagnostic = claim["structured_analysis"]["diagnostic"]
+    assert diagnostic["diagnostic_verdict"] == "CONTRADICTED"
+    assert diagnostic["coverage_verified"] is False and diagnostic["registry_review_verified"] is False
+    assert 14 < diagnostic["conditioned_analysis"]["denied_example"]["facts"]["days_since_delivery"] <= 30
+    assert any("exception" in item["roles"] for item in claim["evidence"])
+
+
+def test_binding_must_match_exact_current_claim_and_selected_action(refunds):
+    snapshot, rules = refunds
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    answer = (base / "answer-30-days.txt").read_bytes().decode("utf-8")
+    bindings = json.loads((base / "answer-30-bindings.json").read_text(encoding="utf-8"))
+    with pytest.raises(ValueError, match="exact matching text"):
+        review_snapshot(snapshot, rules, answer.replace("30", "45"), bindings=bindings)
+    with pytest.raises(ValueError, match="uniquely"):
+        review_snapshot(snapshot, rules, answer, bindings=bindings * 2)
+    wrong = [{**bindings[0], "claim_id": "c2"}]
+    with pytest.raises(ValueError, match="uniquely"):
+        review_snapshot(snapshot, rules, answer, bindings=wrong)
+    modified_rules = json.loads(json.dumps(rules))
+    modified_rules["rules"][1]["action"] = "other_action"
+    with pytest.raises(ValueError, match="conflicts"):
+        review_snapshot(snapshot, modified_rules, answer, action="other_action", bindings=bindings)
+
+
+def test_structured_binding_api_cli_parity(refunds, tmp_path):
+    snapshot, rules = refunds
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    answer_file, bindings_file, context_file = (base / name for name in ("answer-30-days.txt", "answer-30-bindings.json", "eligible-context.json"))
+    payload = {"snapshot": snapshot, "rules": rules, "answer": answer_file.read_bytes().decode("utf-8"),
+               "bindings": json.loads(bindings_file.read_text(encoding="utf-8")),
+               "customer_context": json.loads(context_file.read_text(encoding="utf-8"))}
+    response = TestClient(api).post("/v1/snapshot-review", json=payload)
+    assert response.status_code == 200
+    snapshot_file = tmp_path / "snapshot.json"
+    snapshot_file.write_text(json.dumps(snapshot), encoding="utf-8")
+    result = CliRunner().invoke(cli, ["review-snapshot", "--snapshot", str(snapshot_file), "--rules", str(base / "rules.json"),
+                                      "--answer", str(answer_file), "--bindings", str(bindings_file), "--context", str(context_file)])
+    assert result.exit_code == 30 and json.loads(result.stdout) == response.json()
