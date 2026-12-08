@@ -7,6 +7,7 @@ text. Search checks each indexed point against the supplied draft snapshot.
 from importlib.metadata import version
 import json
 from pathlib import Path
+from typing import Any, cast
 
 from filelock import FileLock, Timeout
 from qdrant_edge import (
@@ -22,11 +23,11 @@ INDEX_VERSION = "0.1"
 EDGE_VERSION = "0.9.0"
 
 
-def _clauses(snapshot: dict) -> list[dict]:
+def _clauses(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     return sorted(snapshot["clauses"], key=lambda clause: clause["clause_id"])
 
 
-def build_index(snapshot: dict, directory: Path) -> dict:
+def build_index(snapshot: dict[str, Any], directory: Path) -> dict[str, Any]:
     """Create a new local index; an existing destination is never replaced."""
     validate_draft_snapshot(snapshot)
     if version("qdrant-edge-py") != EDGE_VERSION:
@@ -49,7 +50,7 @@ def build_index(snapshot: dict, directory: Path) -> dict:
             raise RuntimeError("Unable to populate the Qdrant index.") from error
     finally:
         shard.close()
-    manifest = {"index_version": INDEX_VERSION, "engine": "qdrant-edge-bm25", "engine_version": EDGE_VERSION,
+    manifest: dict[str, Any] = {"index_version": INDEX_VERSION, "engine": "qdrant-edge-bm25", "engine_version": EDGE_VERSION,
                 "snapshot_id": snapshot["snapshot_id"], "clause_count": len(clauses)}
     with (directory / "manifest.json").open("x", encoding="utf-8", newline="\n") as file:
         json.dump(manifest, file, indent=2, sort_keys=True)
@@ -57,8 +58,10 @@ def build_index(snapshot: dict, directory: Path) -> dict:
     return manifest
 
 
-def search_index(snapshot: dict, directory: Path, query: str, limit: int = 50,
-                 rule_set: dict | None = None, action: str | None = None) -> dict:
+def search_index(
+    snapshot: dict[str, Any], directory: Path, query: str, limit: int = 50,
+    rule_set: dict[str, Any] | None = None, action: str | None = None,
+) -> dict[str, Any]:
     """Find lexical candidates and optionally close over proposed rule links."""
     validate_draft_snapshot(snapshot)
     if not query.strip():
@@ -83,7 +86,8 @@ def search_index(snapshot: dict, directory: Path, query: str, limit: int = 50,
                     raise ValueError("Index point count does not match the snapshot.")
                 text_index = info.payload_schema.get("text")
                 params = text_index.params if text_index else None
-                if (not text_index or text_index.data_type != PayloadSchemaType.Text or not params or
+                if (not text_index or text_index.data_type != PayloadSchemaType.Text or
+                    not isinstance(params, TextIndexParams) or
                     params.tokenizer != TokenizerType.Word or params.lowercase is not True or
                     params.scoring is None or params.scoring.type != TextScoringType.Bm25 or
                     any(getattr(params, field) is not None for field in
@@ -98,10 +102,20 @@ def search_index(snapshot: dict, directory: Path, query: str, limit: int = 50,
                 # Fetch every lexical match before truncating so ties are resolved
                 # by clause ID instead of the index's internal ordering.
                 matches = shard.query(QueryRequest(query=TextQuery("text", query), limit=len(clauses), with_payload=True))
-                ranked = sorted(matches, key=lambda point: (-round(float(point.score), 6), point.payload["clause"]))
+                for point in matches:
+                    if not isinstance(point.payload, dict) or not isinstance(point.payload.get("clause"), str):
+                        raise ValueError("Index search returned an invalid clause payload.")
+                ranked = sorted(
+                    matches,
+                    key=lambda point: (
+                        -round(float(point.score), 6), cast(dict[str, Any], point.payload)["clause"]
+                    ),
+                )
                 by_id = {clause["clause_id"]: clause for clause in clauses}
-                candidates = []
+                candidates: list[dict[str, Any]] = []
                 for match in ranked[:limit]:
+                    if not isinstance(match.payload, dict):
+                        raise ValueError("Index search returned an invalid clause payload.")
                     clause = by_id[match.payload["clause"]]
                     candidates.append({"clause": clause["clause_id"], "document": clause["document_id"],
                                        "chars": clause["chars"], "text": clause["text"],
@@ -118,7 +132,7 @@ def search_index(snapshot: dict, directory: Path, query: str, limit: int = 50,
                 shard.close()
     except Timeout as error:
         raise RuntimeError("Timed out waiting for the local index lock.") from error
-    result = {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"],
+    result: dict[str, Any] = {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"],
               "snapshot_status": snapshot["status"], "retrieval": "qdrant-edge-bm25",
               "match_count": len(ranked), "candidate_truncated": len(ranked) > limit,
               "candidates": candidates}
