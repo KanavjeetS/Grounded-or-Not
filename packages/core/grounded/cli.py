@@ -255,8 +255,8 @@ def validate_policy_rules(
         typer.echo(f"Unable to validate rules: {error}", err=True)
         raise typer.Exit(2) from error
     if errors:
-        for error in errors:
-            typer.echo(error, err=True)
+        for issue in errors:
+            typer.echo(issue, err=True)
         raise typer.Exit(2)
     typer.echo("Rule structure and source references are valid. Review and publication are still required.")
 
@@ -552,9 +552,9 @@ def validate(path: Path = typer.Argument(exists=True, dir_okay=False, readable=T
     schema = json.loads(files("grounded").joinpath("report.schema.json").read_text(encoding="utf-8"))
     errors = sorted(Draft202012Validator(schema).iter_errors(report), key=lambda item: list(map(str, item.absolute_path)))
     if errors:
-        for error in errors:
-            location = ".".join(map(str, error.absolute_path)) or "report"
-            typer.echo(f"{location}: {error.message}", err=True)
+        for issue in errors:
+            location = ".".join(map(str, issue.absolute_path)) or "report"
+            typer.echo(f"{location}: {issue.message}", err=True)
         raise typer.Exit(2)
     typer.echo("Report is valid against schema 2.0.")
 
