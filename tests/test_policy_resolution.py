@@ -9,6 +9,7 @@ from grounded.api import app as api
 from grounded.cli import app as cli
 from grounded.policy import compile_text_policies
 from grounded.rule_analysis import analyze_rules
+from grounded.symbolic import is_effective
 
 
 def policy_pair(tmp_path, permission_rank=10, prohibition_rank=10,
@@ -45,6 +46,11 @@ def test_source_effective_dates_are_half_open_and_require_as_of(tmp_path):
     with pytest.raises(ValueError, match="as-of"):
         analyze_action(snapshot, rules, "customer", "return", "item")
     assert analyze_action(snapshot, rules, "customer", "return", "item", as_of="2027-01-01")["status"] == "UNGOVERNED"
+
+
+def test_effective_rule_fails_closed_without_as_of():
+    with pytest.raises(ValueError, match="as-of date is required"):
+        is_effective({"effective": {"from": "2026-01-01", "to": None}}, None)
 
 
 def test_rule_analysis_rejects_modified_source_metadata(tmp_path):

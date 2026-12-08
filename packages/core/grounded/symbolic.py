@@ -49,6 +49,8 @@ def is_effective(rule: dict, when: date | None) -> bool:
     effective = rule.get("effective")
     if not effective:
         return True
+    if when is None:
+        raise ValueError("An as-of date is required for rules with effective dates.")
     return when >= date.fromisoformat(effective["from"]) and (
         effective["to"] is None or when < date.fromisoformat(effective["to"]))
 
