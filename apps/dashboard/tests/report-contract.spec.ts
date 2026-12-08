@@ -1,4 +1,8 @@
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+
+const sampleReportPath = new URL('../../../packages/core/grounded/sample_report.json', import.meta.url);
+const answerVerdicts = ['GROUNDED', 'PARTIALLY_GROUNDED', 'POLICY_VIOLATION', 'NEEDS_REVIEW'] as const;
 
 test('renders the shared, schema-validated sample report', async ({ page }) => {
   await page.goto('/');
@@ -24,3 +28,16 @@ test('rejects an API response that does not match the shared report schema', asy
   await expect(page.getByRole('alert')).toContainText('invalid report');
   await expect(page.getByText('refunds@v7/4.3', { exact: false })).toBeVisible();
 });
+
+for (const verdict of answerVerdicts) {
+  test(`accepts ${verdict} from the verification API`, async ({ page }) => {
+    await page.route('**/v1/verify', async route => {
+      const report = JSON.parse(readFileSync(sampleReportPath, 'utf8')) as Record<string, unknown>;
+      report.answer_verdict = verdict;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(report) });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Check answer' }).click();
+    await expect(page.getByText(verdict.replaceAll('_', ' ').toLowerCase(), { exact: true })).toBeVisible();
+  });
+}

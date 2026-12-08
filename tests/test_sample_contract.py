@@ -10,6 +10,7 @@ from grounded.contracts import GroundedVerificationReport, validate_report
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ANSWER_VERDICTS = ["GROUNDED", "PARTIALLY_GROUNDED", "POLICY_VIOLATION", "NEEDS_REVIEW"]
 
 
 def test_cli_sample_matches_shared_report_and_schema():
@@ -68,3 +69,13 @@ def test_python_report_model_uses_the_shared_schema():
     fixture["claims"][0]["evidence"] = []
     with pytest.raises(ValueError, match="Invalid verification report"):
         validate_report(fixture)
+
+
+@pytest.mark.parametrize("verdict", ANSWER_VERDICTS)
+def test_python_report_contract_accepts_all_answer_verdicts(verdict):
+    fixture = json.loads((ROOT / "packages/core/grounded/sample_report.json").read_text(encoding="utf-8"))
+    fixture["answer_verdict"] = verdict
+
+    report = validate_report(fixture)
+
+    assert report.answer_verdict == verdict
