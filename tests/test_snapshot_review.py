@@ -158,3 +158,41 @@ def test_structured_binding_api_cli_parity(refunds, tmp_path):
     result = CliRunner().invoke(cli, ["review-snapshot", "--snapshot", str(snapshot_file), "--rules", str(base / "rules.json"),
                                       "--answer", str(answer_file), "--bindings", str(bindings_file), "--context", str(context_file)])
     assert result.exit_code == 30 and json.loads(result.stdout) == response.json()
+
+
+def test_clearance_counterexample_demo_matches_api_and_cli(refunds, tmp_path):
+    snapshot, rules = refunds
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    answer_file = base / "answer-30-days.txt"
+    bindings_file = base / "answer-30-bindings.json"
+    context_file = base / "clearance-context.json"
+    payload = {
+        "snapshot": snapshot,
+        "rules": rules,
+        "answer": answer_file.read_bytes().decode("utf-8"),
+        "action": "receive_refund",
+        "bindings": json.loads(bindings_file.read_text(encoding="utf-8")),
+        "customer_context": json.loads(context_file.read_text(encoding="utf-8")),
+    }
+
+    response = TestClient(api).post("/v1/snapshot-review", json=payload)
+    assert response.status_code == 200
+    snapshot_file = tmp_path / "snapshot.json"
+    rules_file = tmp_path / "rules.json"
+    snapshot_file.write_text(json.dumps(snapshot), encoding="utf-8")
+    rules_file.write_text(json.dumps(rules), encoding="utf-8")
+    result = CliRunner().invoke(cli, [
+        "review-snapshot", "--snapshot", str(snapshot_file), "--rules", str(rules_file),
+        "--answer", str(answer_file), "--action", "receive_refund", "--bindings", str(bindings_file),
+        "--context", str(context_file),
+    ])
+
+    assert result.exit_code == 30 and json.loads(result.stdout) == response.json()
+    report = response.json()
+    claim, = report["claims"]
+    assert report["answer_verdict"] == "NEEDS_REVIEW"
+    assert claim["structured_analysis"]["diagnostic"]["diagnostic_verdict"] == "CONTRADICTED"
+    denied = claim["structured_analysis"]["diagnostic"]["conditioned_analysis"]["denied_example"]
+    assert denied["facts"]["item.category"] == "clearance"
+    assert "refunds/R-4.3" in denied["blocking_exceptions"]
+    assert any("not refundable" in evidence["text"] for evidence in claim["evidence"])
