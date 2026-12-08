@@ -4,6 +4,7 @@ import math
 import platform
 import time
 from pathlib import Path
+from typing import Any
 
 from grounded.factcg import validate_artifacts
 
@@ -27,8 +28,8 @@ class ModernBertScorer:
     def __init__(self, directory: Path):
         validate_artifacts(directory, ARTIFACT_HASHES)
         try:
-            import torch
-            import transformers
+            import torch  # type: ignore[import-not-found]
+            import transformers  # type: ignore[import-not-found]
             from transformers import AutoConfig, AutoModelForSequenceClassification, AutoTokenizer
         except ImportError as error:
             raise RuntimeError("Install the separate benchmark-nli dependencies to run ModernBERT.") from error
@@ -50,7 +51,7 @@ class ModernBertScorer:
             raise ValueError("The pinned checkpoint did not load all required NLI model weights.")
         self.model = model.to("cpu").eval()
 
-    def score(self, evidence: str, claim: str) -> dict:
+    def score(self, evidence: str, claim: str) -> dict[str, float]:
         encoded = self.tokenizer(evidence, claim, truncation=False, return_tensors="pt")
         if encoded["input_ids"].shape[1] > MAX_TOKENS:
             raise ValueError("Evidence and claim exceed the NLI token limit; no truncation was performed.")
@@ -62,12 +63,15 @@ class ModernBertScorer:
         return dict(zip(LABELS, values))
 
 
-def benchmark_nli(cases: list[dict], scorer) -> dict:
+def benchmark_nli(cases: list[dict[str, Any]], scorer: Any) -> dict[str, Any]:
     """Measure three-way predictions on caller-labelled pairs; retain no input text."""
     if not isinstance(cases, list) or not cases:
         raise ValueError("The NLI benchmark requires a nonempty case list.")
-    seen, rows = set(), []
-    confusion = {expected: {predicted: 0 for predicted in LABELS} for expected in LABELS}
+    seen: set[str] = set()
+    rows: list[dict[str, Any]] = []
+    confusion: dict[str, dict[str, int]] = {
+        expected: {predicted: 0 for predicted in LABELS} for expected in LABELS
+    }
     for case in cases:
         if (not isinstance(case, dict) or set(case) != {"id", "evidence", "claim", "expected"} or
             not isinstance(case["id"], str) or not case["id"].strip() or case["id"] in seen or
@@ -86,7 +90,7 @@ def benchmark_nli(cases: list[dict], scorer) -> dict:
         confusion[case["expected"]][predicted] += 1
         rows.append({"id": case["id"], "expected": case["expected"], "scores": scores,
                      "predicted": predicted, "latency_ms": round(elapsed, 2)})
-    result = {"schema_version": "0.1", "model": MODEL_ID, "revision": REVISION, "device": "cpu", "threads": 1,
+    result: dict[str, Any] = {"schema_version": "0.1", "model": MODEL_ID, "revision": REVISION, "device": "cpu", "threads": 1,
               "decision_status": "uncalibrated_benchmark_only", "cases": rows, "confusion": confusion,
               "accuracy": sum(confusion[label][label] for label in LABELS) / len(rows), "evaluated": len(rows)}
     if hasattr(scorer, "runtime"):

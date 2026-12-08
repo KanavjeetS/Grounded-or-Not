@@ -8,6 +8,7 @@ import math
 import platform
 from pathlib import Path
 import time
+from typing import Any
 
 
 MODEL_ID = "yaxili96/FactCG-DeBERTa-v3-Large"
@@ -24,7 +25,7 @@ ARTIFACT_HASHES = {
 MAX_TOKENS = 512
 
 
-def validate_artifacts(directory: Path, hashes: dict | None = None) -> None:
+def validate_artifacts(directory: Path, hashes: dict[str, str] | None = None) -> None:
     """Verify the exact required local files before loading executable model code."""
     for name, expected in (ARTIFACT_HASHES if hashes is None else hashes).items():
         path = directory / name
@@ -44,8 +45,8 @@ class FactCGScorer:
     def __init__(self, directory: Path):
         validate_artifacts(directory)
         try:
-            import torch
-            import transformers
+            import torch  # type: ignore[import-not-found]
+            import transformers  # type: ignore[import-not-found]
             from transformers import AutoModelForSequenceClassification, AutoTokenizer
         except ImportError as error:
             raise RuntimeError("Install the optional benchmark dependencies to run FactCG.") from error
@@ -61,13 +62,13 @@ class FactCGScorer:
         if self.model.config.num_labels != 2:
             raise ValueError("FactCG must have exactly two output labels.")
 
-    def _encode(self, evidence: str, claim: str):
+    def _encode(self, evidence: str, claim: str) -> Any:
         prompt = (f'{evidence}\n\nChoose your answer: based on the paragraph above can we conclude that "{claim}"?'
                   '\n\nOPTIONS:\n- Yes\n- No\nI think the answer is ')
         return self.tokenizer(prompt, truncation=False, return_tensors="pt")
 
     def fits(self, evidence: str, claim: str) -> bool:
-        return self._encode(evidence, claim)["input_ids"].shape[1] <= MAX_TOKENS
+        return bool(self._encode(evidence, claim)["input_ids"].shape[1] <= MAX_TOKENS)
 
     def score(self, evidence: str, claim: str) -> float:
         encoded = self._encode(evidence, claim)
@@ -81,12 +82,13 @@ class FactCGScorer:
         return score
 
 
-def benchmark_cases(cases: list[dict], scorer, threshold: float = 0.5) -> dict:
+def benchmark_cases(cases: list[dict[str, Any]], scorer: Any, threshold: float = 0.5) -> dict[str, Any]:
     """Score labelled evidence/claim pairs without storing their text in output."""
     if (not isinstance(cases, list) or not cases or type(threshold) not in (int, float) or
         not math.isfinite(threshold) or not 0 <= threshold <= 1):
         raise ValueError("Cases must be nonempty and the threshold must be finite and between zero and one.")
-    seen, rows = set(), []
+    seen: set[str] = set()
+    rows: list[dict[str, Any]] = []
     for case in cases:
         if (not isinstance(case, dict) or set(case) != {"id", "evidence", "claim", "supported"} or
             not isinstance(case["id"], str) or not case["id"].strip() or case["id"] in seen or
@@ -102,7 +104,7 @@ def benchmark_cases(cases: list[dict], scorer, threshold: float = 0.5) -> dict:
         rows.append({"id": case["id"], "supported": case["supported"], "score": score,
                      "predicted_supported": score >= threshold, "latency_ms": round(elapsed, 2)})
     correct = sum(row["supported"] == row["predicted_supported"] for row in rows)
-    result = {"schema_version": "0.1", "model": MODEL_ID, "revision": REVISION, "device": "cpu", "threads": 1,
+    result: dict[str, Any] = {"schema_version": "0.1", "model": MODEL_ID, "revision": REVISION, "device": "cpu", "threads": 1,
             "threshold": threshold, "threshold_status": "uncalibrated_benchmark_only", "cases": rows,
             "accuracy": correct / len(rows), "evaluated": len(rows)}
     if hasattr(scorer, "runtime"):
