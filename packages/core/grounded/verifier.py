@@ -6,6 +6,7 @@ candidates are routed to review and never used to assert an automatic verdict.
 
 from hashlib import sha256
 import json
+from typing import Any
 
 from grounded.normalization import extract_durations
 from grounded.policy import text_paragraphs
@@ -19,7 +20,8 @@ EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
 def verify(answer: str, policy: str, question: str = "", *,
-           customer_context: dict | None = None, conversation: list | None = None) -> dict:
+           customer_context: dict[str, Any] | None = None,
+           conversation: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Create a review report for an answer against the supplied policy text."""
     if not answer.strip():
         raise ValueError("The answer must not be empty.")
@@ -43,11 +45,13 @@ def verify(answer: str, policy: str, question: str = "", *,
     policy_hash = sha256(policy.encode("utf-8")).hexdigest()
     paragraphs = text_paragraphs(policy)
     exhaustive = len(paragraphs) <= EXHAUSTIVE_CLAUSE_LIMIT
-    candidates = [{"clause": f"inline-policy/{index}#{sha256(item['text'].encode('utf-8')).hexdigest()}",
-                   "text": item["text"], "chars": item["chars"]}
-                  for index, item in enumerate(paragraphs, start=1)] if exhaustive else []
+    candidates: list[dict[str, Any]] = [
+        {"clause": f"inline-policy/{index}#{sha256(item['text'].encode('utf-8')).hexdigest()}",
+         "text": item["text"], "chars": item["chars"]}
+        for index, item in enumerate(paragraphs, start=1)
+    ] if exhaustive else []
     segmentation = segment_answer(answer)
-    claims = []
+    claims: list[dict[str, Any]] = []
     for index, (start, end) in enumerate(segmentation["spans"], start=1):
         text = answer[start:end]
         durations = extract_durations(text)
@@ -55,14 +59,16 @@ def verify(answer: str, policy: str, question: str = "", *,
             duration["span"] = [offset + start for offset in duration["span"]]
             if duration["anchor_span"] is not None:
                 duration["anchor_span"] = [offset + start for offset in duration["anchor_span"]]
-        claim = {"claim_id": f"c{index}", "text": text, "answer_span": [start, end], "verdict": "ABSTAIN",
-                 "materiality": None, "slots": {"durations": durations}, "evidence": [],
-                 "no_evidence_reason": "Policy compilation and evidence verification are not available yet."}
+        claim: dict[str, Any] = {
+            "claim_id": f"c{index}", "text": text, "answer_span": [start, end], "verdict": "ABSTAIN",
+            "materiality": None, "slots": {"durations": durations}, "evidence": [],
+            "no_evidence_reason": "Policy compilation and evidence verification are not available yet.",
+        }
         if index == 1:
             claim["candidate_retrieval"] = {"method": "exhaustive_paragraphs", "status": "complete" if exhaustive else "limit_exceeded",
                                             "total_clauses": len(paragraphs), "candidates": candidates}
         claims.append(claim)
-    report = {
+    report: dict[str, Any] = {
         "schema_version": "2.0",
         "report_id": f"r_{sha256(input_bytes).hexdigest()}",
         "answer": answer,
