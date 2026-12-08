@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 from datetime import date
 from io import BytesIO
+from typing import Any, cast
 
 from jsonschema import Draft202012Validator, FormatChecker
 
@@ -22,11 +23,14 @@ def _hash(text: str) -> str:
     return sha256(text.encode("utf-8")).hexdigest()
 
 
-def _policy_metadata_schema() -> dict:
-    return json.loads(files("grounded").joinpath("policy-metadata.schema.json").read_text(encoding="utf-8"))
+def _policy_metadata_schema() -> dict[str, Any]:
+    return cast(
+        dict[str, Any],
+        json.loads(files("grounded").joinpath("policy-metadata.schema.json").read_text(encoding="utf-8")),
+    )
 
 
-def validate_policy_metadata(manifest: dict, document_ids: list[str]) -> dict[str, dict]:
+def validate_policy_metadata(manifest: dict[str, Any], document_ids: list[str]) -> dict[str, dict[str, Any]]:
     """Validate a complete metadata manifest keyed by source-relative document path."""
     schema = _policy_metadata_schema()
     errors = list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(manifest))
@@ -54,7 +58,7 @@ def validate_policy_metadata(manifest: dict, document_ids: list[str]) -> dict[st
     return deepcopy(records)
 
 
-def _validate_document_metadata(metadata: dict) -> None:
+def _validate_document_metadata(metadata: dict[str, Any]) -> None:
     schema = _policy_metadata_schema()["$defs"]["document"]
     errors = list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(metadata))
     if errors:
@@ -67,7 +71,7 @@ def _validate_document_metadata(metadata: dict) -> None:
         raise ValueError("Policy document effective end must be later than start.")
 
 
-def _value_errors(ontology: dict, variable: str, value: object, location: str) -> list[str]:
+def _value_errors(ontology: dict[str, Any], variable: str, value: object, location: str) -> list[str]:
     definition = ontology.get(variable)
     if definition is None:
         return [f"{location}: unknown ontology variable {variable!r}."]
@@ -82,8 +86,8 @@ def _value_errors(ontology: dict, variable: str, value: object, location: str) -
     return [] if valid else [f"{location}: value {value!r} does not match {variable!r} ({kind})."]
 
 
-def _condition_errors(conditions: list[dict], ontology: dict, location: str) -> list[str]:
-    errors = []
+def _condition_errors(conditions: list[dict[str, Any]], ontology: dict[str, Any], location: str) -> list[str]:
+    errors: list[str] = []
     for condition in conditions:
         variable, op, value = condition["var"], condition["op"], condition["value"]
         definition = ontology.get(variable)
@@ -105,7 +109,7 @@ def _condition_errors(conditions: list[dict], ontology: dict, location: str) -> 
     return errors
 
 
-def validate_assumptions(conditions: list[dict], ontology: dict) -> list[str]:
+def validate_assumptions(conditions: list[dict[str, Any]], ontology: dict[str, Any]) -> list[str]:
     """Validate diagnostic constraints using the same schema and types as rule conditions."""
     schema = json.loads(files("grounded").joinpath("policy-ir.schema.json").read_text(encoding="utf-8"))
     array_schema = {"$schema": schema["$schema"], "$defs": schema["$defs"],
@@ -117,12 +121,12 @@ def validate_assumptions(conditions: list[dict], ontology: dict) -> list[str]:
     return _condition_errors(conditions, ontology, "assumptions")
 
 
-def text_paragraphs(text: str) -> list[dict]:
+def text_paragraphs(text: str) -> list[dict[str, Any]]:
     """Split plain text into exact, half-open Unicode source spans."""
     boundaries = list(re.finditer(r"(?:\r?\n[ \t]*){2,}", text))
     starts = [0] + [match.end() for match in boundaries]
     ends = [match.start() for match in boundaries] + [len(text)]
-    paragraphs = []
+    paragraphs: list[dict[str, Any]] = []
     for start, end in zip(starts, ends):
         raw = text[start:end]
         left, right = len(raw) - len(raw.lstrip()), len(raw.rstrip())
@@ -138,9 +142,9 @@ _NUMBERED_HEADING = re.compile(
 )
 
 
-def policy_clauses(text: str) -> list[dict]:
+def policy_clauses(text: str) -> list[dict[str, Any]]:
     """Propose source-spanned clauses at paragraph and numbered-heading boundaries."""
-    clauses = []
+    clauses: list[dict[str, Any]] = []
     for paragraph in text_paragraphs(text):
         raw = paragraph["text"]
         starts = [0] + [match.start() for match in _NUMBERED_HEADING.finditer(raw) if match.start() > 0]
@@ -154,7 +158,9 @@ def policy_clauses(text: str) -> list[dict]:
     return clauses
 
 
-def compile_text_policies(directory: Path, *, include_pdf: bool = False, metadata: dict | None = None) -> dict:
+def compile_text_policies(
+    directory: Path, *, include_pdf: bool = False, metadata: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Create a reproducible, unapproved snapshot from supported documents."""
     if not directory.is_dir():
         raise ValueError("Policy input must be a directory.")
@@ -170,13 +176,14 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False, metadat
     document_ids = [path.relative_to(directory).as_posix() for path in files]
     metadata_by_document = validate_policy_metadata(metadata, document_ids) if metadata is not None else {}
 
-    documents = []
-    clauses = []
+    documents: list[dict[str, Any]] = []
+    clauses: list[dict[str, Any]] = []
     for path in files:
         name = path.relative_to(directory).as_posix()
         source = path.read_bytes()
-        page_ranges = None
-        block_ranges = None
+        page_ranges: list[dict[str, Any]] | None = None
+        block_ranges: list[dict[str, Any]] | None = None
+        text: str
         if path.suffix.lower() == ".pdf":
             from pypdf import PdfReader
             from pypdf.errors import PdfReadError
@@ -205,7 +212,7 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False, metadat
             text = source.decode("utf-8")
         if not text.strip():
             raise ValueError(f"Policy document is empty: {name}")
-        document = {"document_id": name, "sha256": _hash(text), "text": text}
+        document: dict[str, Any] = {"document_id": name, "sha256": _hash(text), "text": text}
         if name in metadata_by_document:
             document["metadata"] = metadata_by_document[name]
         if page_ranges is not None:
@@ -215,32 +222,46 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False, metadat
                              "format": "docx" if path.suffix.lower() == ".docx" else "html"})
         documents.append(document)
         if page_ranges is not None:
-            parts = [(page["page"], None, page["chars"][0], text[slice(*page["chars"])]) for page in page_ranges]
+            parts: list[tuple[int | None, list[int] | None, int, str]] = [
+                (page["page"], None, page["chars"][0], text[slice(*page["chars"])])
+                for page in page_ranges
+            ]
         elif block_ranges is not None:
-            parts = [(None, block["path"], block["chars"][0], text[slice(*block["chars"])]) for block in block_ranges]
+            parts = [
+                (None, block["path"], block["chars"][0], text[slice(*block["chars"])])
+                for block in block_ranges
+            ]
         else:
             parts = [(None, None, 0, text)]
-        for page_number, source_path, part_start, part_text in parts:
+        clause_page_number: int | None
+        clause_source_path: list[int] | None
+        part_start: int
+        part_text: str
+        for clause_page_number, clause_source_path, part_start, part_text in parts:
             for paragraph in policy_clauses(part_text):
                 clause_start, clause_end = paragraph["chars"]
                 clause_start += part_start
                 clause_end += part_start
                 clause_text = paragraph["text"]
                 content_hash = _hash(clause_text)
-                clause = {
+                clause: dict[str, Any] = {
                     "clause_id": f"{name}/{len(clauses) + 1}#{content_hash}",
                     "document_id": name,
                     "text": clause_text,
                     "chars": [clause_start, clause_end],
                     "content_hash": content_hash,
                 }
-                if page_number is not None:
-                    clause["page"] = page_number
-                if source_path is not None:
-                    clause["source_path"] = source_path
+                if clause_page_number is not None:
+                    clause["page"] = clause_page_number
+                if clause_source_path is not None:
+                    clause["source_path"] = clause_source_path
                 clauses.append(clause)
 
-    snapshot = {
+    limitations = [
+        "Paragraph and numbered-heading boundaries are heuristic",
+        "Rule extraction and approval are not available",
+    ]
+    snapshot: dict[str, Any] = {
         "schema_version": "0.1",
         "compiler": ("html-clauses-0.1" if any(path.suffix.lower() in {".html", ".htm"} for path in files) else
                      "docx-clauses-0.1" if any(path.suffix.lower() == ".docx" for path in files) else
@@ -249,7 +270,7 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False, metadat
         "documents": documents,
         "clauses": clauses,
         "rules": [],
-        "limitations": ["Paragraph and numbered-heading boundaries are heuristic", "Rule extraction and approval are not available"],
+        "limitations": limitations,
     }
     if any(path.suffix.lower() == ".pdf" for path in files):
         snapshot["limitations"].append("PDF text extraction is not layout-aware; OCR and visual verification are not available")
@@ -265,7 +286,7 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False, metadat
     return snapshot
 
 
-def validate_rules(rule_set: dict, snapshot: dict) -> list[str]:
+def validate_rules(rule_set: dict[str, Any], snapshot: dict[str, Any]) -> list[str]:
     """Return schema and source-integrity errors for a proposed rule set.
 
     A valid result is still a proposal. This check does not review faithfulness,
@@ -277,7 +298,7 @@ def validate_rules(rule_set: dict, snapshot: dict) -> list[str]:
         return [f"{'.'.join(map(str, error.absolute_path)) or 'rule set'}: {error.message}"
                 for error in sorted(validation_errors, key=lambda item: list(map(str, item.absolute_path)))]
 
-    errors = []
+    errors: list[str] = []
     ontology = rule_set["ontology"]
     for name, definition in ontology.items():
         for bound in ("minimum", "maximum"):
@@ -321,7 +342,7 @@ def validate_rules(rule_set: dict, snapshot: dict) -> list[str]:
     return errors
 
 
-def validate_draft_snapshot(snapshot: dict) -> dict:
+def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     """Check the content hash and text spans of a supported draft snapshot."""
     if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2", "docx-clauses-0.1", "html-clauses-0.1"}:
         raise ValueError("Expected a draft snapshot from a supported policy compiler.")
@@ -331,8 +352,8 @@ def validate_draft_snapshot(snapshot: dict) -> dict:
     if claimed_id != f"sha256:{sha256(canonical).hexdigest()}":
         raise ValueError("Snapshot integrity check failed.")
     try:
-        documents = {}
-        document_records = {}
+        documents: dict[str, str] = {}
+        document_records: dict[str, dict[str, Any]] = {}
         for document in snapshot["documents"]:
             document_id, text = document["document_id"], document["text"]
             if not isinstance(document_id, str) or not isinstance(text, str) or document_id in documents:
@@ -390,12 +411,12 @@ def validate_draft_snapshot(snapshot: dict) -> dict:
         for clause in snapshot["clauses"]:
             clause_id = clause["clause_id"]
             start, end = clause["chars"]
-            text = documents[clause["document_id"]]
+            source_text = documents[clause["document_id"]]
             if not isinstance(clause_id, str) or clause_id in clause_ids:
                 raise ValueError("Invalid or duplicate clause ID.")
-            if type(start) is not int or type(end) is not int or not (0 <= start < end <= len(text)):
+            if type(start) is not int or type(end) is not int or not (0 <= start < end <= len(source_text)):
                 raise ValueError("Invalid clause source span.")
-            if text[start:end] != clause["text"] or clause["content_hash"] != _hash(clause["text"]):
+            if source_text[start:end] != clause["text"] or clause["content_hash"] != _hash(clause["text"]):
                 raise ValueError("Clause text does not match its source span and content hash.")
             document = document_records[clause["document_id"]]
             if "pages" in document:
@@ -418,6 +439,6 @@ def validate_draft_snapshot(snapshot: dict) -> dict:
     return snapshot
 
 
-def read_draft_snapshot(path: Path) -> dict:
+def read_draft_snapshot(path: Path) -> dict[str, Any]:
     """Read a local draft snapshot and check integrity."""
     return validate_draft_snapshot(json.loads(path.read_text(encoding="utf-8")))
