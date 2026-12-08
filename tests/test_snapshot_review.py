@@ -32,6 +32,12 @@ def test_exhaustive_review_contains_exceptions_and_exact_spans(refunds):
     assert all(docs[item["document"]][slice(*item["chars"])] == item["text"] for item in claim["evidence"])
 
 
+def test_committed_refund_snapshot_matches_compiler_output(refunds):
+    snapshot, _ = refunds
+    fixture = Path(__file__).resolve().parents[1] / "examples/refunds/refund-snapshot.json"
+    assert json.loads(fixture.read_text(encoding="utf-8")) == snapshot
+
+
 def test_optional_model_context_maps_to_source(refunds, tmp_path):
     snapshot, rules = refunds
 
