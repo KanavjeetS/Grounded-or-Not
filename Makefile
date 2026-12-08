@@ -6,6 +6,7 @@ test-python:
 	uv run --locked --extra dev --extra server pip-audit --progress-spinner off --skip-editable
 	uv run --locked --extra dev --extra server ruff check .
 	uv run --locked --extra dev --extra server mypy --strict packages/core/grounded
+	uv run --locked --extra dev --extra server python scripts/generate_cli_contract.py --check
 	uv run --locked --extra dev --extra server python -m pytest
 
 test-dashboard:

@@ -32,6 +32,7 @@ try {
     Invoke-CheckedStep 'Python dependency audit' { & $pythonCommand -m pip_audit --progress-spinner off --skip-editable }
     Invoke-CheckedStep 'Python lint' { & $pythonCommand -m ruff check . }
     Invoke-CheckedStep 'Python core types' { & $pythonCommand -m mypy --strict packages/core/grounded }
+    Invoke-CheckedStep 'CLI interface contract' { & $pythonCommand scripts/generate_cli_contract.py --check }
     Invoke-CheckedStep 'Python tests' { & $pythonCommand -m pytest }
 
     if (-not $PythonOnly) {

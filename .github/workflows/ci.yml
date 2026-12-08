@@ -25,6 +25,8 @@ jobs:
         run: uv run --locked --extra dev --extra server ruff check .
       - name: Type-check Python core
         run: uv run --locked --extra dev --extra server mypy --strict packages/core/grounded
+      - name: Check CLI interface contract
+        run: uv run --locked --extra dev --extra server python scripts/generate_cli_contract.py --check
       - name: Run Python tests with PowerShell
         if: runner.os == 'Windows'
         shell: pwsh
