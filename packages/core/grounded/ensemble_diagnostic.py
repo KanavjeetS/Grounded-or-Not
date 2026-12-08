@@ -3,6 +3,7 @@
 import math
 from pathlib import Path
 from threading import Lock
+from typing import Any
 
 from grounded.grounding_diagnostic import ModelUnavailable
 from grounded.modernbert import LABELS, MODEL_ID, REVISION, ModernBertScorer
@@ -11,13 +12,13 @@ from grounded.modernbert import LABELS, MODEL_ID, REVISION, ModernBertScorer
 class LocalNliService:
     """Load one configured NLI model on demand, serializing inference per process."""
 
-    def __init__(self, model_directory: str | None, factory=ModernBertScorer):
+    def __init__(self, model_directory: str | None, factory: Any = ModernBertScorer) -> None:
         self.model_directory = Path(model_directory) if model_directory and model_directory.strip() else None
         self.factory = factory
-        self.scorer = None
+        self.scorer: Any = None
         self.lock = Lock()
 
-    def score(self, evidence: str, claim: str) -> dict:
+    def score(self, evidence: str, claim: str) -> dict[str, Any]:
         if not isinstance(evidence, str) or not evidence.strip() or not isinstance(claim, str) or not claim.strip():
             raise ValueError("Evidence and claim must be nonempty strings.")
         if self.model_directory is None:
@@ -37,7 +38,9 @@ class LocalNliService:
                 "calibrated": False}
 
 
-def diagnose_ensemble(grounding_service, nli_service, evidence: str, claim: str, *, chunked: bool = False) -> dict:
+def diagnose_ensemble(
+    grounding_service: Any, nli_service: Any, evidence: str, claim: str, *, chunked: bool = False
+) -> dict[str, Any]:
     """Return two independent scores for one caller-selected pair, without a verdict."""
     if grounding_service.model_directory is None:
         raise ModelUnavailable("Local grounding is disabled; configure GROUNDED_FACTCG_MODEL_DIR on the API server.")

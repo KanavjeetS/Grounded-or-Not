@@ -3,6 +3,7 @@
 import math
 from pathlib import Path
 from threading import Lock
+from typing import Any
 
 from grounded.factcg import MODEL_ID, REVISION, FactCGScorer
 from grounded.policy import text_paragraphs
@@ -15,18 +16,18 @@ class ModelUnavailable(RuntimeError):
     """The optional local model is not configured or could not be loaded."""
 
 
-def evidence_chunks(scorer, evidence: str, claim: str) -> list[list[int]]:
+def evidence_chunks(scorer: Any, evidence: str, claim: str) -> list[list[int]]:
     """Build deterministic non-overlapping chunks without truncating non-whitespace text."""
     if not scorer.fits("", claim):
         raise ValueError("The claim exceeds the model token limit without evidence.")
-    def trim(start, end):
+    def trim(start: int, end: int) -> tuple[int, int]:
         while start < end and evidence[start].isspace():
             start += 1
         while end > start and evidence[end - 1].isspace():
             end -= 1
         return start, end
 
-    pieces = []
+    pieces: list[list[int]] = []
     for paragraph in text_paragraphs(evidence):
         pending = [tuple(paragraph["chars"])]
         while pending:
@@ -49,7 +50,7 @@ def evidence_chunks(scorer, evidence: str, claim: str) -> list[list[int]]:
             if len(pending) > MAX_CHUNKS:
                 raise ValueError(f"Evidence requires more than {MAX_CHUNKS} chunks.")
 
-    chunks = []
+    chunks: list[list[int]] = []
     for start, end in pieces:
         if chunks and scorer.fits(evidence[chunks[-1][0]:end], claim):
             chunks[-1][1] = end
@@ -60,19 +61,19 @@ def evidence_chunks(scorer, evidence: str, claim: str) -> list[list[int]]:
     return chunks
 
 
-def score_support(scorer, evidence: str, claim: str, *, chunked: bool = False) -> dict:
+def score_support(scorer: Any, evidence: str, claim: str, *, chunked: bool = False) -> dict[str, Any]:
     """Score a caller-selected evidence/claim pair without assigning a verdict."""
     if not isinstance(evidence, str) or not evidence.strip() or not isinstance(claim, str) or not claim.strip():
         raise ValueError("Evidence and claim must be nonempty strings.")
     spans = evidence_chunks(scorer, evidence, claim) if chunked else [[0, len(evidence)]]
-    scored = []
+    scored: list[dict[str, Any]] = []
     for start, end in spans:
         score = scorer.score(evidence[start:end], claim)
         if type(score) not in (int, float) or not math.isfinite(score) or not 0 <= score <= 1:
             raise RuntimeError("The grounding model returned an invalid score.")
         scored.append({"chars": [start, end], "score": score})
     best = max(range(len(scored)), key=lambda index: scored[index]["score"])
-    result = {"schema_version": "0.1", "model": MODEL_ID, "revision": REVISION, "device": "cpu",
+    result: dict[str, Any] = {"schema_version": "0.1", "model": MODEL_ID, "revision": REVISION, "device": "cpu",
               "score": scored[best]["score"], "score_type": "uncalibrated_support", "verdict": None,
               "evidence_scope": "caller_selected", "calibrated": False}
     if chunked:
@@ -83,13 +84,13 @@ def score_support(scorer, evidence: str, claim: str, *, chunked: bool = False) -
 class LocalGroundingService:
     """Load one configured model lazily and serialize requests in this process."""
 
-    def __init__(self, model_directory: str | None, factory=FactCGScorer):
+    def __init__(self, model_directory: str | None, factory: Any = FactCGScorer) -> None:
         self.model_directory = Path(model_directory) if model_directory and model_directory.strip() else None
         self.factory = factory
-        self.scorer = None
+        self.scorer: Any = None
         self.lock = Lock()
 
-    def score(self, evidence: str, claim: str, *, chunked: bool = False) -> dict:
+    def score(self, evidence: str, claim: str, *, chunked: bool = False) -> dict[str, Any]:
         if not isinstance(evidence, str) or not evidence.strip() or not isinstance(claim, str) or not claim.strip():
             raise ValueError("Evidence and claim must be nonempty strings.")
         if self.model_directory is None:
