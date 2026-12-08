@@ -29,6 +29,7 @@ function Invoke-CheckedStep {
 
 Push-Location $repoRoot
 try {
+    Invoke-CheckedStep 'Python lint' { & $pythonCommand -m ruff check . }
     Invoke-CheckedStep 'Python tests' { & $pythonCommand -m pytest }
 
     if (-not $PythonOnly) {

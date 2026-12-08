@@ -66,7 +66,8 @@ def compare_snapshots(before: dict, after: dict, before_rules: dict | None = Non
         retained.extend({"before": reference(old[index]), "after": reference(new[index])} for index in range(shared))
         removed.extend(reference(clause) for clause in old[shared:])
         added.extend(reference(clause) for clause in new[shared:])
-    sort_key = lambda item: (item["document"], item["chars"], item["clause"])
+    def sort_key(item):
+        return (item["document"], item["chars"], item["clause"])
     added.sort(key=sort_key)
     removed.sort(key=sort_key)
     retained.sort(key=lambda item: sort_key(item["before"]))
