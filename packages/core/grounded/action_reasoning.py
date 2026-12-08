@@ -1,19 +1,21 @@
 """Analyze a structured action against a draft permission rule set."""
 
-import z3
+from typing import Any
+
+import z3  # type: ignore[import-untyped]
 
 from grounded.policy import validate_assumptions, validate_draft_snapshot, validate_rules
 from grounded.symbolic import (SymbolicPolicy, is_effective, parse_as_of, requires_metadata_as_of,
                                source_metadata, validate_context)
 
 
-def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, object_name: str,
-                   context: dict | None = None, as_of: str | None = None,
-                   assumptions: list[dict] | None = None, *,
+def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: str, action: str, object_name: str,
+                   context: dict[str, Any] | None = None, as_of: str | None = None,
+                   assumptions: list[dict[str, Any]] | None = None, *,
                    favorable_open_exceptions: bool = False,
                    required_exception_ids: list[str] | None = None,
                    assume_exceptions_absent: list[str] | None = None,
-                   assumption_alternatives: list[list[dict]] | None = None) -> dict:
+                   assumption_alternatives: list[list[dict[str, Any]]] | None = None) -> dict[str, Any]:
     """Find allowed and denied scenarios under a supplied partial context.
 
     This is a diagnostic over draft rules, not a verdict on natural-language text.
@@ -161,8 +163,8 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
         relevant_variables.update(rule.get("applies_to", {}))
         relevant_variables.update(condition["var"] for condition in rule["conditions"])
 
-    def scenario(model) -> dict:
-        facts = {}
+    def scenario(model: Any) -> dict[str, Any]:
+        facts: dict[str, Any] = {}
         for name in sorted(relevant_variables):
             value = model.eval(symbolic.variables[name], model_completion=True)
             kind = rule_set["ontology"][name]["type"]
@@ -181,7 +183,7 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
         return {"facts": facts, "matching_rules": matching, "blocking_exceptions": blocked}
 
     conflict_resolutions = []
-    suppressed_by_resolution = {rule_id: [] for rule_id in active_ids}
+    suppressed_by_resolution: dict[str, list[Any]] = {rule_id: [] for rule_id in active_ids}
     for permission in permissions:
         for prohibition in prohibitions:
             if prohibition["rule_id"] in permission["exceptions"]:
@@ -225,12 +227,14 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
     if conflict_resolutions:
         result["rule_conflict_resolutions"] = sorted(conflict_resolutions,
             key=lambda item: (item["higher_precedence_rule"], item["lower_precedence_rule"]))
-        priority_graph = {rule_id: set() for rule_id in active_ids}
+        priority_graph: dict[str, set[str]] = {rule_id: set() for rule_id in active_ids}
         for item in conflict_resolutions:
             priority_graph[item["higher_precedence_rule"]].add(item["lower_precedence_rule"])
-        visiting, visited, cycle = set(), set(), set()
+        visiting: set[str] = set()
+        visited: set[str] = set()
+        cycle: set[str] = set()
 
-        def visit(rule_id, path):
+        def visit(rule_id: str, path: list[str]) -> None:
             if rule_id in visiting:
                 cycle.update(path[path.index(rule_id):])
                 return
