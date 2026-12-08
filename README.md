@@ -114,6 +114,15 @@ An optional `--assumptions` JSON array constrains the scenario with typed Policy
 
 For a structured solver candidate in the same review, add `--bindings examples/refunds/answer-30-bindings.json --context examples/refunds/eligible-context.json` with `--answer examples/refunds/answer-30-days.txt` and the refund snapshot and rules. Each binding identifies a provisional `claim_id`, its exact current `text`, a structured permission `claim`, and a caller-supplied required-facts `registry`; stale or duplicate bindings are rejected. Dated rules also require `--as-of YYYY-MM-DD`. The dashboard accepts the same binding array, context and date in the snapshot review panel. The structured candidate and any model observations are shown independently: neither the text-to-structure binding nor registry coverage has been approved, and the signals are not reconciled into a production verdict.
 
+To see the clearance counterexample for the 30-day answer, compile the refund fixture and review it against the clearance customer facts:
+
+```powershell
+grounded compile examples/refunds/policies --out refund-snapshot.json --no-rules
+grounded review-snapshot --snapshot refund-snapshot.json --rules examples/refunds/rules.json --answer examples/refunds/answer-30-days.txt --action receive_refund --bindings examples/refunds/answer-30-bindings.json --context examples/refunds/clearance-context.json
+```
+
+The review includes clauses 4.2 and 4.3 and a denied scenario blocked by rule `refunds/R-4.3`. Its structured subdiagnostic is `CONTRADICTED`; the outer answer verdict remains `NEEDS_REVIEW` because the policy is still a draft and the natural-language claim binding is caller-supplied and unverified. Load the same snapshot, rules, answer, binding and clearance context in the dashboard's **Inspect evidence for the answer** panel to inspect the same diagnostic and source clauses. This demonstrates the current rule-analysis path, not an automatically approved `POLICY_VIOLATION` decision.
+
 `grounded diff BEFORE AFTER` and the dashboard's **Compare snapshots** view compare validated draft snapshots. Documents are classified by extracted-text hash and, for binary or markup sources, original file hash, so a source byte change is reported even when its extracted text is identical. Clauses are matched by exact text and occurrence within the same document, with page references or structural paths retained where available. Edited text is shown as an addition and a removal, and duplicate occurrences are paired in source order. This is a text and file-identity comparison, not semantic change detection or downstream impact analysis.
 
 Optionally supply `--before-rules BEFORE_RULES.json --after-rules AFTER_RULES.json`, or load both files in the dashboard, to compare proposed rule sets as well. Each set is validated against its respective snapshot. Rules are matched by ID and ontology entries by variable name; changed fields and full before/after values are reported. Structural changes include review metadata, source references, and array ordering, and do not establish a semantic change or policy approval.
