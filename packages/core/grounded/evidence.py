@@ -2,13 +2,19 @@
 
 from collections import defaultdict
 from heapq import heappop, heappush
+from typing import Any
 
 from grounded.policy import validate_rules
 from grounded.crossrefs import propose_crossrefs
 
 
-def close_evidence(snapshot: dict, rule_set: dict, clause_ids: list[str], action: str | None = None,
-                   max_depth: int = 2) -> dict:
+def close_evidence(
+    snapshot: dict[str, Any],
+    rule_set: dict[str, Any],
+    clause_ids: list[str],
+    action: str | None = None,
+    max_depth: int = 2,
+) -> dict[str, Any]:
     """Return source clauses linked to seed clauses and an optional ontology action.
 
     Connections include all rules for each reached action and linked exceptions
@@ -31,19 +37,19 @@ def close_evidence(snapshot: dict, rule_set: dict, clause_ids: list[str], action
     if not clause_ids and not action:
         raise ValueError("At least one seed clause or action is required.")
 
-    roles = defaultdict(set)
-    clause_rules = defaultdict(set)
+    roles: defaultdict[str, set[str]] = defaultdict(set)
+    clause_rules: defaultdict[str, set[str]] = defaultdict(set)
     for clause_id in clause_ids:
         roles[clause_id].add("primary")
     for rule_id, rule in rules.items():
         for source in rule["source"]:
             clause_rules[source["clause"]].add(rule_id)
 
-    by_action = defaultdict(set)
+    by_action: defaultdict[str, set[str]] = defaultdict(set)
     for rule_id, rule in rules.items():
         by_action[rule["action"]].add(rule_id)
 
-    adjacency = defaultdict(list)
+    adjacency: defaultdict[str, list[tuple[str, str]]] = defaultdict(list)
     for rule_id, rule in sorted(rules.items()):
         for relation, role in (("exceptions", "exception"), ("overridden_by", "override")):
             for target in sorted(rule[relation]):
@@ -53,16 +59,16 @@ def close_evidence(snapshot: dict, rule_set: dict, clause_ids: list[str], action
         edges.sort()
 
     reference_edges, reference_issues = propose_crossrefs(snapshot)
-    rule_distance = {}
+    rule_distance: dict[str, int] = {}
     clause_distance = {clause_id: 0 for clause_id in clause_ids}
-    queue = [(0, "clause", clause_id) for clause_id in sorted(clause_distance)]
+    queue: list[tuple[int, str, str]] = [(0, "clause", clause_id) for clause_id in sorted(clause_distance)]
     for rule_id in sorted(by_action[action] if action else set()):
         rule_distance[rule_id] = 0
         heappush(queue, (0, "rule", rule_id))
         for source in rules[rule_id]["source"]:
             if source["clause"] not in clause_ids:
                 roles[source["clause"]].add("sibling")
-    expanded_actions = set()
+    expanded_actions: set[str] = set()
     while queue:
         depth, kind, current = heappop(queue)
         distance = clause_distance if kind == "clause" else rule_distance
@@ -89,12 +95,12 @@ def close_evidence(snapshot: dict, rule_set: dict, clause_ids: list[str], action
                 clause_distance[target] = depth
                 heappush(queue, (depth, "clause", target))
         current_action = rules[current]["action"]
-        edges = []
+        traversal_edges: list[tuple[str, str, int]] = []
         if current_action not in expanded_actions:
             expanded_actions.add(current_action)
-            edges = [(target, "sibling", 0) for target in sorted(by_action[current_action]) if target != current]
-        edges.extend((target, role, 1) for target, role in adjacency[current] if depth < max_depth)
-        for target, role, cost in edges:
+            traversal_edges = [(target, "sibling", 0) for target in sorted(by_action[current_action]) if target != current]
+        traversal_edges.extend((target, role, 1) for target, role in adjacency[current] if depth < max_depth)
+        for target, role, cost in traversal_edges:
             for source in rules[target]["source"]:
                 if role != "sibling" or source["clause"] not in clause_ids or cost:
                     roles[source["clause"]].add(role)
@@ -110,10 +116,10 @@ def close_evidence(snapshot: dict, rule_set: dict, clause_ids: list[str], action
     ) or any(edge["target"] not in clause_distance
              for clause_id, depth in clause_distance.items() if depth == max_depth
              for edge in reference_edges[clause_id])
-    evidence = []
+    evidence: list[dict[str, Any]] = []
     for clause_id in sorted(roles):
         clause = clauses[clause_id]
-        item = {
+        item: dict[str, Any] = {
             "clause": clause_id,
             "document": clause["document_id"],
             "chars": clause["chars"],

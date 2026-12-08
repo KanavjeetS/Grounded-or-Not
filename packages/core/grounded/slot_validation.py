@@ -1,11 +1,13 @@
 """Compare caller-bound duration predicates over nonnegative whole days."""
 
+from typing import Any
+
 _OPERATORS = {"<", "<=", ">", ">=", "=="}
 _UNITS = {"calendar_day", "business_day"}
 _MAX_VALUE = 1_000_000_000_000
 
 
-def _validate(slot: dict, name: str) -> None:
+def _validate(slot: dict[str, Any], name: str) -> None:
     if not isinstance(slot, dict) or set(slot) != {"variable", "value", "unit", "comparator", "anchor"}:
         raise ValueError(f"{name} must contain variable, value, unit, comparator and anchor.")
     if not isinstance(slot["variable"], str) or not slot["variable"].strip():
@@ -20,7 +22,7 @@ def _validate(slot: dict, name: str) -> None:
         raise ValueError(f"{name} anchor must be a nonempty string or null.")
 
 
-def _interval(slot: dict) -> tuple[int, int | None]:
+def _interval(slot: dict[str, Any]) -> tuple[int, int | None]:
     value, operator = slot["value"], slot["comparator"]
     if operator == "<":
         return 0, value - 1
@@ -33,7 +35,7 @@ def _interval(slot: dict) -> tuple[int, int | None]:
     return value, value
 
 
-def compare_durations(claim: dict, policy: dict) -> dict:
+def compare_durations(claim: dict[str, Any], policy: dict[str, Any]) -> dict[str, Any]:
     """Determine whether one caller-bound day predicate is contained in another.
 
     This checks sets of whole-day values, not the meaning or binding of text.
