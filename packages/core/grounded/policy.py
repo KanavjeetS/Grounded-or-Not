@@ -7,10 +7,12 @@ Offsets are zero-based Unicode code-point offsets in decoded or extracted text.
 
 from hashlib import sha256
 from importlib.resources import files
+from copy import deepcopy
 import json
 import math
 from pathlib import Path
 import re
+from datetime import date
 from io import BytesIO
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -18,6 +20,51 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 def _hash(text: str) -> str:
     return sha256(text.encode("utf-8")).hexdigest()
+
+
+def _policy_metadata_schema() -> dict:
+    return json.loads(files("grounded").joinpath("policy-metadata.schema.json").read_text(encoding="utf-8"))
+
+
+def validate_policy_metadata(manifest: dict, document_ids: list[str]) -> dict[str, dict]:
+    """Validate a complete metadata manifest keyed by source-relative document path."""
+    schema = _policy_metadata_schema()
+    errors = list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(manifest))
+    if errors:
+        raise ValueError("Invalid policy metadata manifest: " + "; ".join(
+            f"{'.'.join(map(str, error.absolute_path)) or 'manifest'}: {error.message}"
+            for error in sorted(errors, key=lambda item: list(map(str, item.absolute_path)))))
+    records = manifest["documents"]
+    unknown = sorted(set(records) - set(document_ids))
+    missing = sorted(set(document_ids) - set(records))
+    if unknown or missing:
+        details = []
+        if unknown:
+            details.append("unknown document paths: " + ", ".join(unknown))
+        if missing:
+            details.append("metadata missing for: " + ", ".join(missing))
+        raise ValueError("Invalid policy metadata manifest; " + "; ".join(details) + ".")
+    for document_id, record in records.items():
+        if not record["owner"].strip():
+            raise ValueError(f"Policy metadata owner is empty for {document_id!r}.")
+        start = date.fromisoformat(record["effective"]["from"])
+        end = record["effective"]["to"]
+        if end is not None and start >= date.fromisoformat(end):
+            raise ValueError(f"Policy metadata effective end must be later than start for {document_id!r}.")
+    return deepcopy(records)
+
+
+def _validate_document_metadata(metadata: dict) -> None:
+    schema = _policy_metadata_schema()["$defs"]["document"]
+    errors = list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(metadata))
+    if errors:
+        raise ValueError("Invalid policy document metadata.")
+    if not metadata["owner"].strip():
+        raise ValueError("Policy document metadata owner cannot be empty.")
+    start = date.fromisoformat(metadata["effective"]["from"])
+    end = metadata["effective"]["to"]
+    if end is not None and start >= date.fromisoformat(end):
+        raise ValueError("Policy document effective end must be later than start.")
 
 
 def _value_errors(ontology: dict, variable: str, value: object, location: str) -> list[str]:
@@ -107,7 +154,7 @@ def policy_clauses(text: str) -> list[dict]:
     return clauses
 
 
-def compile_text_policies(directory: Path, *, include_pdf: bool = False) -> dict:
+def compile_text_policies(directory: Path, *, include_pdf: bool = False, metadata: dict | None = None) -> dict:
     """Create a reproducible, unapproved snapshot from supported documents."""
     if not directory.is_dir():
         raise ValueError("Policy input must be a directory.")
@@ -120,6 +167,8 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False) -> dict
     allowed = {".txt", ".pdf", ".docx", ".html", ".htm"} if include_pdf else {".txt"}
     if any(path.suffix.lower() not in allowed for path in files):
         raise ValueError("Only UTF-8 .txt" + (", .pdf, .docx, .html, and .htm" if include_pdf else "") + " policy documents are supported by this compiler.")
+    document_ids = [path.relative_to(directory).as_posix() for path in files]
+    metadata_by_document = validate_policy_metadata(metadata, document_ids) if metadata is not None else {}
 
     documents = []
     clauses = []
@@ -157,6 +206,8 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False) -> dict
         if not text.strip():
             raise ValueError(f"Policy document is empty: {name}")
         document = {"document_id": name, "sha256": _hash(text), "text": text}
+        if name in metadata_by_document:
+            document["metadata"] = metadata_by_document[name]
         if page_ranges is not None:
             document.update({"source_sha256": sha256(source).hexdigest(), "pages": page_ranges})
         if block_ranges is not None:
@@ -206,6 +257,9 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False) -> dict
         snapshot["limitations"].append("DOCX extraction excludes headers, footers, footnotes, comments, tracked revisions, text boxes and drawings")
     if any(path.suffix.lower() in {".html", ".htm"} for path in files):
         snapshot["limitations"].append("HTML extraction uses semantic text blocks; CSS layout, external resources, script-generated content and visual rendering are not evaluated")
+    if metadata is None:
+        snapshot["limitations"].append("Document owner, effective dates and precedence were not supplied")
+    snapshot["limitations"].append("Document metadata is descriptive; precedence conflicts and effective-rule selection still require reviewed resolution")
     encoded = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     snapshot["snapshot_id"] = f"sha256:{sha256(encoded).hexdigest()}"
     return snapshot
@@ -285,6 +339,8 @@ def validate_draft_snapshot(snapshot: dict) -> dict:
                 raise ValueError("Invalid or duplicate document ID.")
             if document["sha256"] != _hash(text):
                 raise ValueError("Document content hash does not match.")
+            if "metadata" in document:
+                _validate_document_metadata(document["metadata"])
             if "pages" in document:
                 pages = document["pages"]
                 if (snapshot["compiler"] not in {"pdf-text-0.1", "pdf-clauses-0.2", "docx-clauses-0.1", "html-clauses-0.1"} or

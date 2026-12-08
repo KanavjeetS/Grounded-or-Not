@@ -1,4 +1,4 @@
-"""Compare text and original PDF identity of two validated draft snapshots."""
+"""Compare source identity and document metadata in validated draft snapshots."""
 
 from collections import defaultdict
 import json
@@ -28,13 +28,17 @@ def compare_snapshots(before: dict, after: dict, before_rules: dict | None = Non
         old, new = old_documents.get(identifier), new_documents.get(identifier)
         status = ("added" if old is None else "removed" if new is None else
                   "unchanged" if old["sha256"] == new["sha256"] and
-                  old.get("source_sha256") == new.get("source_sha256") else "modified")
+                  old.get("source_sha256") == new.get("source_sha256") and
+                  old.get("metadata") == new.get("metadata") else "modified")
         document_diff = {"document": identifier, "status": status,
                           "before_sha256": old["sha256"] if old else None,
                           "after_sha256": new["sha256"] if new else None}
         if (old and "source_sha256" in old) or (new and "source_sha256" in new):
             document_diff["before_source_sha256"] = old.get("source_sha256") if old else None
             document_diff["after_source_sha256"] = new.get("source_sha256") if new else None
+        if (old and "metadata" in old) or (new and "metadata" in new):
+            document_diff["before_metadata"] = old.get("metadata") if old else None
+            document_diff["after_metadata"] = new.get("metadata") if new else None
         documents.append(document_diff)
 
     def groups(snapshot):

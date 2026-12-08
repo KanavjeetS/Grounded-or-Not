@@ -57,6 +57,23 @@ DOCX extraction retains body paragraphs and nested table-cell paragraphs in docu
 
 HTML extraction retains semantic headings, paragraphs, list items, table cells, and other text blocks in DOM order. Each block has a structural path of zero-based element-child indexes and half-open offsets into the normalized extracted text; the snapshot records the original file hash. Script, style, template, SVG, MathML, canvas, and explicitly hidden subtrees are omitted. CSS layout, external resources, script-generated text, and browser rendering are not evaluated, so inspect the original page before relying on a draft. The dashboard shows the structural path but does not render or highlight the source HTML.
 
+Provide ownership, effective dates, and precedence with `grounded compile ./policies --metadata policy-metadata.json --out snapshot.json --no-rules`. The manifest must list every source using its relative POSIX path and supplies `owner`, an effective interval `[from, to)` (`to` may be `null`), and a nonnegative integer `precedence` (higher ranks are intended to take priority). For example:
+
+```json
+{
+  "schema_version": "0.1",
+  "documents": {
+    "refunds.html": {
+      "owner": "Returns policy team",
+      "effective": {"from": "2026-01-01", "to": null},
+      "precedence": 10
+    }
+  }
+}
+```
+
+See [the metadata schema](schemas/policy-metadata.schema.json) for the exact contract. A manifest with unknown or missing paths, invalid dates, or an empty interval is rejected. Without a manifest, compilation succeeds as a draft and records that ownership, dates, and precedence are unknown. Metadata is retained and integrity-checked in the snapshot, and metadata-only changes appear in `grounded diff`; the current compiler does not select effective rules or resolve conflicts between precedence ranks.
+
 The draft compiler proposes boundaries at blank paragraphs and at line-start numbered headings such as `4.2` or `Section 4.2`, including headings separated by a single newline. This is a heuristic, not a verified clause tree: inspect boundaries and attached conditions before using the draft. Snapshots identify the compiler used; older snapshots remain readable and are not rewritten.
 
 The draft Policy IR schema is in `schemas/policy-ir.schema.json`. Run `grounded validate-rules rules.json --snapshot snapshot.json` to check proposed rule types, ontology values, links, and source spans against a snapshot. This structural check does not establish that a rule faithfully represents its source. Human review, policy conflict checks, and publication are under development.

@@ -178,6 +178,8 @@ def replay(
 def compile_policy(
     directory: Path = typer.Argument(exists=True, file_okay=False, readable=True),
     out: Path = typer.Option(..., "--out", help="New snapshot JSON file."),
+    metadata: Path = typer.Option(None, "--metadata", exists=True, dir_okay=False, readable=True,
+                                  help="JSON manifest with ownership, effective dates, and precedence for every source."),
     no_rules: bool = typer.Option(False, "--no-rules", help="Create an unapproved draft without extracted rules."),
 ) -> None:
     """Compile text, text-based PDF, DOCX, and HTML policies into an unapproved draft snapshot."""
@@ -185,7 +187,10 @@ def compile_policy(
         typer.echo("Rule extraction is not available. Use --no-rules to create a draft.", err=True)
         raise typer.Exit(2)
     try:
-        snapshot = compile_text_policies(directory, include_pdf=True)
+        metadata_manifest = json.loads(metadata.read_text(encoding="utf-8")) if metadata else None
+        if metadata is not None and not isinstance(metadata_manifest, dict):
+            raise ValueError("Policy metadata manifest root must be a JSON object.")
+        snapshot = compile_text_policies(directory, include_pdf=True, metadata=metadata_manifest)
         output = (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         # Exclusive creation preserves any existing snapshot and prevents concurrent
         # compilers from replacing one another's output.

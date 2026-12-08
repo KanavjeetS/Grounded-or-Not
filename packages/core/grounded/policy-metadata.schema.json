@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://grounded-or-not.dev/schemas/policy-metadata-0.1.json",
+  "title": "Policy document metadata manifest",
+  "type": "object",
+  "required": ["schema_version", "documents"],
+  "properties": {
+    "schema_version": {"const": "0.1"},
+    "documents": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {"$ref": "#/$defs/document"}
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "document": {
+      "type": "object",
+      "required": ["owner", "effective", "precedence"],
+      "properties": {
+        "owner": {"type": "string", "minLength": 1},
+        "effective": {
+          "type": "object",
+          "required": ["from", "to"],
+          "properties": {
+            "from": {"type": "string", "format": "date"},
+            "to": {"type": ["string", "null"], "format": "date"}
+          },
+          "additionalProperties": false
+        },
+        "precedence": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    }
+  }
+}
