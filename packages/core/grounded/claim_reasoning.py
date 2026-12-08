@@ -1,6 +1,8 @@
 """Run a two-query diagnostic for caller-structured permission claims."""
 
-import z3
+from typing import Any
+
+import z3  # type: ignore[import-untyped]
 from jsonschema import Draft202012Validator
 
 from grounded.action_reasoning import analyze_action
@@ -40,8 +42,14 @@ _REGISTRY_SCHEMA = {
 }
 
 
-def diagnose_claim(snapshot: dict, rule_set: dict, claim: dict, registry: dict,
-                   context: dict | None = None, as_of: str | None = None) -> dict:
+def diagnose_claim(
+    snapshot: dict[str, Any],
+    rule_set: dict[str, Any],
+    claim: dict[str, Any],
+    registry: dict[str, Any],
+    context: dict[str, Any] | None = None,
+    as_of: str | None = None,
+) -> dict[str, Any]:
     """Classify a structured permission claim against caller-supplied draft rules.
 
     Results are diagnostic candidates until rule coverage, required facts and
@@ -66,7 +74,8 @@ def diagnose_claim(snapshot: dict, rule_set: dict, claim: dict, registry: dict,
     if as_of is None and requires_metadata_as_of(relevant, snapshot):
         raise ValueError("An as-of date is required when source documents have effective dates.")
     when = parse_as_of(relevant, as_of)
-    active, unresolved_metadata = {}, []
+    active: dict[str, dict[str, Any]] = {}
+    unresolved_metadata: list[str] = []
     for rule in relevant:
         if not is_effective(rule, when):
             continue
@@ -84,8 +93,13 @@ def diagnose_claim(snapshot: dict, rule_set: dict, claim: dict, registry: dict,
                 "reason": "Source-document metadata is incomplete or conflicting for active rules.",
                 "unresolved_metadata_rules": unresolved_metadata}
 
-    def resolve_references(group):
-        conditions, segments, seen, seen_segments = [], [], set(), set()
+    def resolve_references(
+        group: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        conditions: list[dict[str, Any]] = []
+        segments: list[dict[str, Any]] = []
+        seen: set[tuple[str, int]] = set()
+        seen_segments: set[tuple[str, str]] = set()
         for reference in group["conditions"]:
             key = (reference["rule_id"], reference["condition_index"])
             rule = active.get(reference["rule_id"])
@@ -109,7 +123,7 @@ def diagnose_claim(snapshot: dict, rule_set: dict, claim: dict, registry: dict,
         return conditions, segments
 
     required_conditions, required_segments = resolve_references(registry)
-    alternatives = []
+    alternatives: list[list[dict[str, Any]]] = []
     for group in registry.get("alternatives", []):
         conditions, segments = resolve_references(group)
         if not conditions and not segments:
@@ -120,8 +134,15 @@ def diagnose_claim(snapshot: dict, rule_set: dict, claim: dict, registry: dict,
         raise ValueError("Required exceptions must reference active linked exceptions in scope.")
 
     symbolic = SymbolicPolicy(ontology)
-    required_terms = [symbolic.predicate({"conditions": [condition]}) for condition in required_conditions + required_segments]
-    alternative_term = z3.Or([symbolic.predicate({"conditions": group}) for group in alternatives]) if alternatives else None
+    required_terms: list[Any] = [
+        symbolic.predicate({"conditions": [condition]})
+        for condition in required_conditions + required_segments
+    ]
+    alternative_term: Any | None = (
+        z3.Or([symbolic.predicate({"conditions": group}) for group in alternatives])
+        if alternatives
+        else None
+    )
     if alternative_term is not None:
         required_terms.append(alternative_term)
     required_terms.extend(z3.Not(symbolic.predicate(active[identifier])) for identifier in sorted(registry["exception_ids"]))
@@ -139,21 +160,21 @@ def diagnose_claim(snapshot: dict, rule_set: dict, claim: dict, registry: dict,
 
     base = symbolic.context_terms(context) + [symbolic.predicate({"conditions": claim["conditions"]})]
     base.extend(z3.Not(symbolic.predicate(active[identifier])) for identifier in first["defaulted_exceptions"])
-    open_conditions = []
+    open_conditions: list[dict[str, Any]] = []
     for reference, expression in zip(registry["conditions"], required_terms):
         status, _ = symbolic.check(*base, z3.Not(expression))
         if status == z3.unknown:
             return {**result, "diagnostic_verdict": "ABSTAIN", "reason": "The solver could not check a required condition within its resource limit."}
         if status == z3.sat:
             open_conditions.append(reference)
-    open_segments = []
+    open_segments: list[dict[str, Any]] = []
     for reference, expression in zip(registry.get("segments", []), required_terms[len(required_conditions):]):
         status, _ = symbolic.check(*base, z3.Not(expression))
         if status == z3.unknown:
             return {**result, "diagnostic_verdict": "ABSTAIN", "reason": "The solver could not check a required segment within its resource limit."}
         if status == z3.sat:
             open_segments.append(reference)
-    open_exceptions = []
+    open_exceptions: list[dict[str, str]] = []
     for identifier in registry["exception_ids"]:
         expression = symbolic.predicate(active[identifier])
         triggered, _ = symbolic.check(*base, expression)
