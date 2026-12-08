@@ -74,3 +74,23 @@ def test_model_review_cli_api_share_core(tmp_path, monkeypatch):
     result = CliRunner().invoke(cli, ["review-models", "--answer", str(paths[0]), "--policy", str(paths[1]),
                                       "--support-model", str(tmp_path), "--nli-model", str(tmp_path)])
     assert result.exit_code == 30 and json.loads(result.stdout) == response.json()
+
+
+def test_model_review_cli_reports_unavailable_models_and_review_exit(tmp_path):
+    paths = []
+    for name, content in (("answer", "Refunds are available."), ("policy", "Refunds are not allowed.")):
+        path = tmp_path / f"{name}.txt"
+        path.write_text(content, encoding="utf-8")
+        paths.append(path)
+    support_model = tmp_path / "support-model"
+    nli_model = tmp_path / "nli-model"
+    support_model.mkdir()
+    nli_model.mkdir()
+
+    result = CliRunner().invoke(cli, ["review-models", "--answer", str(paths[0]), "--policy", str(paths[1]),
+                                      "--support-model", str(support_model), "--nli-model", str(nli_model)])
+
+    payload = json.loads(result.stdout)
+    assert result.exit_code == 30
+    assert payload["model_analysis"]["status"] == "partial"
+    assert payload["model_analysis"]["observations"][0]["status"] == "unavailable"
