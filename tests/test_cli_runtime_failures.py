@@ -1,0 +1,114 @@
+import json
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from grounded import cli
+from grounded.cli import app
+
+
+def write_file(path: Path, content: str = "{}") -> Path:
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def fail_runtime(*_args, **_kwargs):
+    raise RuntimeError("simulated runtime failure")
+
+
+def assert_runtime_exit(result, prefix: str) -> None:
+    assert result.exit_code == 3
+    assert prefix in result.stderr
+    assert "simulated runtime failure" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_review_snapshot_runtime_failure_exits_three(tmp_path, monkeypatch):
+    snapshot = write_file(tmp_path / "snapshot.json")
+    rules = write_file(tmp_path / "rules.json")
+    answer = write_file(tmp_path / "answer.txt", "Refunds are available.")
+    monkeypatch.setattr(cli, "read_draft_snapshot", lambda _path: {})
+    monkeypatch.setattr(cli, "review_snapshot", fail_runtime)
+
+    result = CliRunner().invoke(app, ["review-snapshot", "--snapshot", str(snapshot), "--rules", str(rules),
+                                      "--answer", str(answer)])
+
+    assert_runtime_exit(result, "Unable to review snapshot:")
+
+
+def test_replay_runtime_failure_exits_three(tmp_path, monkeypatch):
+    report = write_file(tmp_path / "report.json")
+    request = write_file(tmp_path / "request.json")
+    monkeypatch.setattr(cli, "replay_report", fail_runtime)
+
+    result = CliRunner().invoke(app, ["replay", str(report), "--request", str(request)])
+
+    assert_runtime_exit(result, "Unable to replay:")
+
+
+def test_index_runtime_failure_exits_three(tmp_path, monkeypatch):
+    snapshot = write_file(tmp_path / "snapshot.json")
+    monkeypatch.setattr(cli, "read_draft_snapshot", lambda _path: {})
+    monkeypatch.setattr(cli, "build_index", fail_runtime)
+
+    result = CliRunner().invoke(app, ["index", str(snapshot), "--out", str(tmp_path / "index")])
+
+    assert_runtime_exit(result, "Index runtime failed:")
+
+
+def test_search_runtime_failure_exits_three(tmp_path, monkeypatch):
+    snapshot = write_file(tmp_path / "snapshot.json")
+    index = tmp_path / "index"
+    index.mkdir()
+    monkeypatch.setattr(cli, "read_draft_snapshot", lambda _path: {})
+    monkeypatch.setattr(cli, "search_index", fail_runtime)
+
+    result = CliRunner().invoke(app, ["search", "--snapshot", str(snapshot), "--index", str(index), "--query", "refund"])
+
+    assert_runtime_exit(result, "Search runtime failed:")
+
+
+def test_score_ensemble_runtime_failure_exits_three(tmp_path, monkeypatch):
+    evidence = write_file(tmp_path / "evidence.txt", "Policy evidence.")
+    claim = write_file(tmp_path / "claim.txt", "The claim.")
+    support = tmp_path / "support"
+    nli = tmp_path / "nli"
+    support.mkdir()
+    nli.mkdir()
+    monkeypatch.setattr(cli, "diagnose_ensemble", fail_runtime)
+
+    result = CliRunner().invoke(app, ["score-ensemble", "--evidence", str(evidence), "--claim", str(claim),
+                                      "--support-model", str(support), "--nli-model", str(nli)])
+
+    assert_runtime_exit(result, "Unable to score ensemble:")
+
+
+def test_score_support_runtime_failure_exits_three(tmp_path, monkeypatch):
+    evidence = write_file(tmp_path / "evidence.txt", "Policy evidence.")
+    claim = write_file(tmp_path / "claim.txt", "The claim.")
+    model = tmp_path / "model"
+    model.mkdir()
+    monkeypatch.setattr(cli, "FactCGScorer", fail_runtime)
+
+    result = CliRunner().invoke(app, ["score-support", "--evidence", str(evidence), "--claim", str(claim),
+                                      "--model-dir", str(model)])
+
+    assert_runtime_exit(result, "Unable to score support:")
+
+
+@pytest.mark.parametrize(
+    ("command", "prefix", "scorer_name"),
+    [("benchmark-nli", "Unable to run NLI benchmark:", "ModernBertScorer"),
+     ("benchmark-factcg", "Unable to run FactCG benchmark:", "FactCGScorer")],
+)
+def test_model_benchmark_runtime_failure_exits_three(tmp_path, monkeypatch, command, prefix, scorer_name):
+    suite = write_file(tmp_path / "suite.yaml", "name: smoke\ncases: []\n")
+    model = tmp_path / "model"
+    model.mkdir()
+    monkeypatch.setattr(cli, scorer_name, fail_runtime)
+    args = [command, str(suite), "--model-dir", str(model)]
+
+    result = CliRunner().invoke(app, args)
+
+    assert_runtime_exit(result, prefix)
