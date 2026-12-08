@@ -74,10 +74,10 @@ class Claim(ContractModel):
     evidence: list[Evidence]
     no_evidence_reason: str | None = Field(default=None, min_length=1)
     candidate_retrieval: CandidateRetrieval | None = None
-    rule_trace: dict | None = None
+    rule_trace: dict[str, object] | None = None
 
     @model_validator(mode="after")
-    def has_evidence_or_reason(self):
+    def has_evidence_or_reason(self) -> "Claim":
         if self.verdict != "NOT_CHECKWORTHY" and not self.evidence and not self.no_evidence_reason:
             raise ValueError("A scored claim needs evidence or a no-evidence reason.")
         return self
@@ -139,14 +139,16 @@ class GroundedVerificationRequest(BaseModel):
     policy_set: str | list[InlinePolicyDocument]
     question: str = Field(default="", max_length=100_000)
     conversation: list[ConversationTurn] | None = None
-    customer_context: dict | None = None
+    customer_context: dict[str, object] | None = None
     bot_context: list[str] | None = None
     as_of: AwareDatetime | None = None
     mode: Literal["audit", "inline", "ci"] | None = None
 
     @field_validator("policy_set")
     @classmethod
-    def policy_set_is_nonempty(cls, value):
+    def policy_set_is_nonempty(
+        cls, value: str | list[InlinePolicyDocument]
+    ) -> str | list[InlinePolicyDocument]:
         if isinstance(value, str):
             if not value:
                 raise ValueError("Policy text must not be empty.")
@@ -182,7 +184,7 @@ def _request_validator() -> Draft202012Validator:
     return Draft202012Validator(schema, format_checker=FormatChecker())
 
 
-def validate_request(value: dict) -> GroundedVerificationRequest:
+def validate_request(value: dict[str, object]) -> GroundedVerificationRequest:
     """Validate an API request against the shared JSON Schema and Python model."""
     errors = list(_request_validator().iter_errors(value))
     if errors:
