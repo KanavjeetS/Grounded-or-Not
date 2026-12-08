@@ -6,6 +6,13 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $npmCommand = if ($env:OS -eq 'Windows_NT') { 'npm.cmd' } else { 'npm' }
 $npxCommand = if ($env:OS -eq 'Windows_NT') { 'npx.cmd' } else { 'npx' }
+$pythonCommand = if ($env:OS -eq 'Windows_NT') {
+    $venvPython = Join-Path $repoRoot '.venv\Scripts\python.exe'
+    if (Test-Path $venvPython) { $venvPython } else { 'python' }
+} else {
+    $venvPython = Join-Path $repoRoot '.venv/bin/python'
+    if (Test-Path $venvPython) { $venvPython } else { 'python' }
+}
 
 function Invoke-CheckedStep {
     param(
@@ -22,7 +29,7 @@ function Invoke-CheckedStep {
 
 Push-Location $repoRoot
 try {
-    Invoke-CheckedStep 'Python tests' { python -m pytest }
+    Invoke-CheckedStep 'Python tests' { & $pythonCommand -m pytest }
 
     if (-not $PythonOnly) {
         Push-Location (Join-Path $repoRoot 'apps/dashboard')
