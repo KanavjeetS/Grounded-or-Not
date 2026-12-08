@@ -1,11 +1,15 @@
 """Deterministic answer verdicts from already-decided claims and findings."""
 
+from typing import Any
+
 CLAIM_VERDICTS = frozenset({"SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "UNSUPPORTED",
                             "OFF_TOPIC", "NOT_CHECKWORTHY", "ABSTAIN"})
 MATERIALITIES = frozenset({"money", "time_limit", "eligibility", "legal_right", "procedure", "informational"})
 
 
-def aggregate_answer(claims: list[dict], missing_required_facts: list[dict]) -> str:
+def aggregate_answer(
+    claims: list[dict[str, Any]], missing_required_facts: list[dict[str, Any]]
+) -> str:
     """Apply a conservative, provisional answer-level precedence table.
 
     Contradictions take precedence over abstentions. Until a tenant-reviewed

@@ -1,6 +1,7 @@
 """CI exit policy and privacy-conscious JUnit and SARIF report formats."""
 
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 from xml.etree import ElementTree
 
@@ -24,7 +25,7 @@ def check_exit_code(verdict: str, fail_on: str | None = None) -> int:
     return EXIT_CODES[verdict] if fail_on is None or verdict in FAIL_SETS[fail_on] else 0
 
 
-def check_junit(report: dict, fail_on: str | None = None) -> str:
+def check_junit(report: dict[str, Any], fail_on: str | None = None) -> str:
     """Emit one test for the answer, with no policy, answer, or customer text."""
     verdict = report["answer_verdict"]
     failed = check_exit_code(verdict, fail_on) != 0
@@ -59,7 +60,7 @@ def _position(text: str, offset: int) -> tuple[int, int]:
     return line, column
 
 
-def check_sarif(report: dict, answer_path: Path) -> dict:
+def check_sarif(report: dict[str, Any], answer_path: Path) -> dict[str, Any]:
     """Emit SARIF findings with source locations and no customer text in messages."""
     answer = report["answer"]
     rules = [{"id": verdict, "shortDescription": {"text": message}, "defaultConfiguration": {"level": level}}

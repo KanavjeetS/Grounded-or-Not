@@ -4,7 +4,7 @@ test: test-python test-dashboard
 
 test-python:
 	uv run --locked --extra dev --extra server ruff check .
-	uv run --locked --extra dev --extra server mypy --strict packages/core/grounded/contracts.py
+	uv run --locked --extra dev --extra server mypy --strict packages/core/grounded/contracts.py packages/core/grounded/ci_output.py packages/core/grounded/aggregation.py
 	uv run --locked --extra dev --extra server python -m pytest
 
 test-dashboard:
