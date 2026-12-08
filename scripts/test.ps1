@@ -30,7 +30,7 @@ function Invoke-CheckedStep {
 Push-Location $repoRoot
 try {
     Invoke-CheckedStep 'Python lint' { & $pythonCommand -m ruff check . }
-    Invoke-CheckedStep 'Python core types' { & $pythonCommand -m mypy --strict packages/core/grounded/contracts.py packages/core/grounded/ci_output.py packages/core/grounded/aggregation.py }
+    Invoke-CheckedStep 'Python core types' { & $pythonCommand -m mypy --strict packages/core/grounded/contracts.py packages/core/grounded/ci_output.py packages/core/grounded/aggregation.py packages/core/grounded/replay.py packages/core/grounded/normalization.py packages/core/grounded/segmentation.py }
     Invoke-CheckedStep 'Python tests' { & $pythonCommand -m pytest }
 
     if (-not $PythonOnly) {

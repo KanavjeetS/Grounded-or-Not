@@ -6,6 +6,7 @@ is attached to a particular action or supported by policy.
 """
 
 import re
+from typing import Any
 
 
 _SMALL_NUMBERS = {
@@ -43,7 +44,7 @@ def _number(text: str) -> int:
     return _SMALL_NUMBERS[words[0]]
 
 
-def extract_durations(text: str) -> list[dict]:
+def extract_durations(text: str) -> list[dict[str, Any]]:
     """Extract simple day and week durations without inferring missing facts."""
     durations = []
     for match in _DURATION.finditer(text):

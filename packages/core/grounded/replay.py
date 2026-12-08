@@ -4,12 +4,13 @@ from copy import deepcopy
 from hashlib import sha256
 from importlib.resources import files
 import json
+from typing import Any
 
 import rfc8785
 from jsonschema import Draft202012Validator
 
 
-def canonical_report_bytes(report: dict) -> bytes:
+def canonical_report_bytes(report: dict[str, Any]) -> bytes:
     """Canonicalize decision content, excluding only named transient fields."""
     content = deepcopy(report)
     if not isinstance(content, dict) or not isinstance(content.get("provenance"), dict):
@@ -24,11 +25,11 @@ def canonical_report_bytes(report: dict) -> bytes:
         raise ValueError("Report cannot be represented as canonical JSON.") from error
 
 
-def report_hash(report: dict) -> str:
+def report_hash(report: dict[str, Any]) -> str:
     return "sha256:" + sha256(canonical_report_bytes(report)).hexdigest()
 
 
-def replay_report(report: dict, request: dict) -> dict:
+def replay_report(report: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
     """Rerun explicit local inputs and compare hashes with an intact report."""
     from grounded.verifier import PIPELINE_VERSION, verify
 

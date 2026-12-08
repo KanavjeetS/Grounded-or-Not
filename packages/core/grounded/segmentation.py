@@ -5,6 +5,7 @@ decontextualizer and decomposition guards are still required for production.
 """
 
 import re
+from typing import Any
 
 
 _BOUNDARY = re.compile(r"[.!?](?=\s+[A-Z])")
@@ -16,7 +17,7 @@ _DEPENDENT_START = re.compile(
 _LIMIT = 32
 
 
-def segment_answer(answer: str) -> dict:
+def segment_answer(answer: str) -> dict[str, Any]:
     """Return provisional sentence spans or the complete answer on uncertainty."""
     spans = []
     start = 0
