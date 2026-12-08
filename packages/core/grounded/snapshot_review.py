@@ -1,6 +1,7 @@
 """Prepare snapshot-bound, provisional evidence for answer review."""
 
 from pathlib import Path
+from typing import Any
 
 from grounded.ensemble_diagnostic import diagnose_ensemble
 from grounded.claim_reasoning import diagnose_claim
@@ -15,10 +16,11 @@ EXHAUSTIVE_LIMIT = 200
 CLAIM_LIMIT = 8
 
 
-def review_snapshot(snapshot: dict, rules: dict, answer: str, *, action: str | None = None,
+def review_snapshot(snapshot: dict[str, Any], rules: dict[str, Any], answer: str, *, action: str | None = None,
                     index_path: Path | None = None, include_models: bool = False,
-                    grounding_service=None, nli_service=None, bindings: list[dict] | None = None,
-                    customer_context: dict | None = None, as_of: str | None = None) -> dict:
+                    grounding_service: Any = None, nli_service: Any = None,
+                    bindings: list[dict[str, Any]] | None = None,
+                    customer_context: dict[str, Any] | None = None, as_of: str | None = None) -> dict[str, Any]:
     """Retrieve proposed evidence and optionally score it without assigning verdicts."""
     validate_draft_snapshot(snapshot)
     errors = validate_rules(rules, snapshot)
@@ -39,8 +41,11 @@ def review_snapshot(snapshot: dict, rules: dict, answer: str, *, action: str | N
         bindings = []
     if not isinstance(bindings, list) or len(bindings) > CLAIM_LIMIT:
         raise ValueError("Bindings must be an array of at most eight claim bindings.")
-    spans = {f"c{index + 1}": answer[start:end] for index, (start, end) in enumerate(segmentation["spans"][:CLAIM_LIMIT])}
-    analyses = {}
+    spans: dict[str, str] = {
+        f"c{index + 1}": answer[start:end]
+        for index, (start, end) in enumerate(segmentation["spans"][:CLAIM_LIMIT])
+    }
+    analyses: dict[str, dict[str, Any]] = {}
     for binding in bindings:
         if (not isinstance(binding, dict) or set(binding) != {"claim_id", "text", "claim", "registry"} or
             not isinstance(binding["claim_id"], str) or binding["claim_id"] not in spans or
@@ -52,17 +57,17 @@ def review_snapshot(snapshot: dict, rules: dict, answer: str, *, action: str | N
         if action and action != bound_action:
             raise ValueError("The caller-selected action conflicts with a structured claim binding.")
         analyses[binding["claim_id"]] = {"claim_binding_verified": False, "diagnostic": diagnostic}
-    clauses = snapshot["clauses"]
+    clauses: list[dict[str, Any]] = snapshot["clauses"]
     exhaustive = len(clauses) <= EXHAUSTIVE_LIMIT
-    claims = []
+    claims: list[dict[str, Any]] = []
     models_unavailable = False
     for index, (start, end) in enumerate(segmentation["spans"]):
-        claim = {"claim_id": f"c{index + 1}", "text": answer[start:end], "answer_span": [start, end],
-                 "verdict": "ABSTAIN", "evidence": []}
+        claim: dict[str, Any] = {"claim_id": f"c{index + 1}", "text": answer[start:end], "answer_span": [start, end],
+                                 "verdict": "ABSTAIN", "evidence": []}
         structured = analyses.get(claim["claim_id"])
         if structured:
             claim["structured_analysis"] = structured
-        claim_action = structured["diagnostic"]["claim"]["action"] if structured else action
+        claim_action: str | None = structured["diagnostic"]["claim"]["action"] if structured else action
         if index >= CLAIM_LIMIT:
             claim.update({"retrieval_status": "skipped", "reason": "Claim review limit reached."})
             claims.append(claim)
@@ -92,7 +97,9 @@ def review_snapshot(snapshot: dict, rules: dict, answer: str, *, action: str | N
             elif closure["reference_analysis"]["issues"]:
                 claim["model_analysis"] = {"status": "skipped", "reason": "Explicit policy references are missing or ambiguous."}
             else:
-                context_parts, context_map, offset = [], [], 0
+                context_parts: list[str] = []
+                context_map: list[dict[str, Any]] = []
+                offset = 0
                 for item in closure["evidence"]:
                     if context_parts:
                         offset += 2
