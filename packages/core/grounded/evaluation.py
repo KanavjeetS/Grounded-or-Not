@@ -2,6 +2,7 @@
 
 from collections import Counter
 import math
+from typing import Any
 from xml.etree import ElementTree
 
 from jsonschema import Draft202012Validator
@@ -73,7 +74,7 @@ def unsafe_pass_upper_bound(unsafe: int, violations: int, alpha: float = 0.05) -
     return upper
 
 
-def evaluate_suite(suite: dict) -> dict:
+def evaluate_suite(suite: dict[str, Any]) -> dict[str, Any]:
     """Run labelled cases with the shared verifier and report measurable counts."""
     errors = list(Draft202012Validator(SUITE_SCHEMA).iter_errors(suite))
     if errors:
@@ -83,9 +84,11 @@ def evaluate_suite(suite: dict) -> dict:
     if len(ids) != len(set(ids)):
         raise ValueError("Evaluation case IDs must be unique.")
 
-    results = []
-    evaluated = []
-    confusion = {expected: {actual: 0 for actual in ANSWER_VERDICTS} for expected in ANSWER_VERDICTS}
+    results: list[dict[str, Any]] = []
+    evaluated: list[dict[str, Any]] = []
+    confusion: dict[str, dict[str, int]] = {
+        expected: {actual: 0 for actual in ANSWER_VERDICTS} for expected in ANSWER_VERDICTS
+    }
     for case in suite["cases"]:
         options = {"question": case.get("question", ""), "customer_context": case.get("customer_context"),
                    "conversation": case.get("conversation")}
@@ -124,7 +127,7 @@ def evaluate_suite(suite: dict) -> dict:
         results.append({"id": case["id"], "status": "failed" if reasons else "passed",
                         "expected_answer": expected, "actual_answer": actual, "reasons": reasons})
 
-    def metrics(rows):
+    def metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         count = len(rows)
         correct = sum(row["expected"] == row["actual"] for row in rows)
         reviews = sum(row["actual"] == "NEEDS_REVIEW" for row in rows)
@@ -147,7 +150,7 @@ def evaluate_suite(suite: dict) -> dict:
             "metrics": metrics(evaluated), "domains": by_domain}
 
 
-def evaluate_gates(result: dict, gates: dict) -> list[dict]:
+def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[str, Any]]:
     """Compare explicitly configured descriptive metrics with their thresholds."""
     definitions = {"min_answer_accuracy": ("answer_accuracy", "min"),
                    "max_abstention_rate": ("abstention_rate", "max"),
@@ -160,7 +163,7 @@ def evaluate_gates(result: dict, gates: dict) -> list[dict]:
     unknown = set(gates) - definitions.keys()
     if unknown:
         raise ValueError("Unknown gate: " + ", ".join(sorted(unknown)))
-    checks = []
+    checks: list[dict[str, Any]] = []
     for name, threshold in sorted(gates.items()):
         if name == "min_material_violation_answers":
             if type(threshold) is not int or threshold < 1:
@@ -179,7 +182,7 @@ def evaluate_gates(result: dict, gates: dict) -> list[dict]:
     return checks
 
 
-def to_junit(result: dict) -> str:
+def to_junit(result: dict[str, Any]) -> str:
     """Serialize case outcomes to JUnit XML without including customer text."""
     cases = list(result["cases"])
     for gate in result.get("gates", []):
