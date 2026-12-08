@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 import re
+from typing import Any
 
 
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
@@ -22,12 +23,12 @@ class _Node:
 
 
 class _TreeParser(HTMLParser):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.root = _Node("#document")
         self.stack = [self.root]
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = dict(attrs)
         style = (attributes.get("style") or "").lower().replace(" ", "")
         hidden = ("hidden" in attributes or (attributes.get("aria-hidden") or "").lower() == "true"
@@ -37,23 +38,23 @@ class _TreeParser(HTMLParser):
         if tag.lower() not in _VOID:
             self.stack.append(node)
 
-    def handle_startendtag(self, tag, attrs):
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.handle_starttag(tag, attrs)
         if tag.lower() not in _VOID:
             self.handle_endtag(tag)
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
         for index in range(len(self.stack) - 1, 0, -1):
             if self.stack[index].tag == tag:
                 del self.stack[index:]
                 return
 
-    def handle_data(self, data):
+    def handle_data(self, data: str) -> None:
         self.stack[-1].children.append(data)
 
 
-def extract_html(source: bytes, name: str) -> tuple[str, list[dict]]:
+def extract_html(source: bytes, name: str) -> tuple[str, list[dict[str, Any]]]:
     """Return normalized policy text and element-index paths to extracted blocks."""
     try:
         text = source.decode("utf-8-sig")
@@ -67,7 +68,7 @@ def extract_html(source: bytes, name: str) -> tuple[str, list[dict]]:
 
     def own_text(node: _Node) -> str:
         pieces: list[str] = []
-        def collect(child):
+        def collect(child: _Node | str) -> None:
             if isinstance(child, str):
                 pieces.append(child)
             elif not child.hidden and child.tag not in _BLOCKS:
@@ -77,7 +78,7 @@ def extract_html(source: bytes, name: str) -> tuple[str, list[dict]]:
             collect(child)
         return re.sub(r"\s+", " ", "".join(pieces)).strip()
 
-    def walk(node: _Node, path: list[int]):
+    def walk(node: _Node, path: list[int]) -> None:
         if node.hidden:
             return
         if node.tag in _BLOCKS:
@@ -93,7 +94,8 @@ def extract_html(source: bytes, name: str) -> tuple[str, list[dict]]:
     walk(parser.root, [])
     if not blocks:
         raise ValueError(f"HTML contains no extractable policy text: {name}")
-    ranges, offset = [], 0
+    ranges: list[dict[str, Any]] = []
+    offset = 0
     for path, value in blocks:
         ranges.append({"path": path, "chars": [offset, offset + len(value)]})
         offset += len(value) + 2
