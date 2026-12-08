@@ -53,6 +53,42 @@ def is_effective(rule: dict, when: date | None) -> bool:
         effective["to"] is None or when < date.fromisoformat(effective["to"]))
 
 
+def source_metadata(rule: dict, snapshot: dict, when: date | None) -> dict | None:
+    """Resolve source-document activity and a single precedence rank for a rule.
+
+    ``None`` means the cited documents have no metadata (legacy draft behavior).
+    Multiple cited documents with different ranks remain unresolved.
+    """
+    clauses = {clause["clause_id"]: clause for clause in snapshot["clauses"]}
+    documents = {document["document_id"]: document for document in snapshot["documents"]}
+    identifiers = sorted({clauses[source["clause"]]["document_id"] for source in rule["source"]})
+    records = [documents[identifier].get("metadata") for identifier in identifiers]
+    if not any(record is not None for record in records):
+        return None
+    if any(record is None for record in records):
+        return {"status": "UNKNOWN", "precedence": None, "documents": identifiers}
+    if when is None:
+        raise ValueError("An as-of date is required when source documents have effective dates.")
+    active = [when >= date.fromisoformat(record["effective"]["from"]) and
+              (record["effective"]["to"] is None or when < date.fromisoformat(record["effective"]["to"]))
+              for record in records]
+    if not any(active):
+        return {"status": "OUTSIDE_EFFECTIVE_PERIOD", "precedence": None, "documents": identifiers}
+    if not all(active):
+        return {"status": "UNKNOWN", "precedence": None, "documents": identifiers}
+    ranks = {record["precedence"] for record in records}
+    if len(ranks) != 1:
+        return {"status": "UNKNOWN", "precedence": None, "documents": identifiers}
+    return {"status": "ACTIVE", "precedence": ranks.pop(), "documents": identifiers}
+
+
+def requires_metadata_as_of(rules: list[dict], snapshot: dict) -> bool:
+    clauses = {clause["clause_id"]: clause for clause in snapshot["clauses"]}
+    documents = {document["document_id"]: document for document in snapshot["documents"]}
+    return any(documents[clauses[source["clause"]]["document_id"]].get("metadata") is not None
+               for rule in rules for source in rule["source"])
+
+
 class SymbolicPolicy:
     """Own the variables and solver context for a single request."""
 

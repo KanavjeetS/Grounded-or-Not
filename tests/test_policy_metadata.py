@@ -25,7 +25,7 @@ def test_metadata_manifest_is_complete_and_integrity_checked(tmp_path):
     assert validate_draft_snapshot(snapshot) == snapshot
     assert [doc["metadata"] for doc in snapshot["documents"]] == [values["documents"]["a.txt"], values["documents"]["b.txt"]]
     assert "Document owner, effective dates and precedence were not supplied" not in snapshot["limitations"]
-    assert any("descriptive" in item for item in snapshot["limitations"])
+    assert any("structured draft diagnostics" in item for item in snapshot["limitations"])
     path = tmp_path / "snapshot.json"
     path.write_text(json.dumps(snapshot), encoding="utf-8")
     assert read_draft_snapshot(path) == snapshot

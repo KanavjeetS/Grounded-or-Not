@@ -8,27 +8,45 @@ from itertools import combinations
 
 import z3
 
-from grounded.policy import validate_rules
-from grounded.symbolic import SymbolicPolicy, is_effective, parse_as_of, validate_context
+from grounded.policy import validate_draft_snapshot, validate_rules
+from grounded.symbolic import (SymbolicPolicy, is_effective, parse_as_of, requires_metadata_as_of,
+                               source_metadata, validate_context)
 
 
 def analyze_rules(rule_set: dict, snapshot: dict, context: dict | None = None, as_of: str | None = None) -> dict:
     """Analyze rule satisfiability, context applicability, and opposite-rule overlaps."""
+    validate_draft_snapshot(snapshot)
     errors = validate_rules(rule_set, snapshot)
     if errors:
         raise ValueError("Invalid rule set: " + " ".join(errors))
     ontology = rule_set["ontology"]
     context = validate_context(ontology, context)
+    if as_of is None and requires_metadata_as_of(rule_set["rules"], snapshot):
+        raise ValueError("An as-of date is required when source documents have effective dates.")
     when = parse_as_of(rule_set["rules"], as_of)
     symbolic = SymbolicPolicy(ontology)
     context_terms = symbolic.context_terms(context)
     ordered_rules = sorted(rule_set["rules"], key=lambda rule: rule["rule_id"])
     active = []
     analyses = []
+    metadata_by_rule = {}
     for rule in ordered_rules:
         if not is_effective(rule, when):
             analyses.append({"rule_id": rule["rule_id"], "status": "OUTSIDE_EFFECTIVE_PERIOD"})
             continue
+        metadata = source_metadata(rule, snapshot, when)
+        if metadata is not None:
+            metadata_by_rule[rule["rule_id"]] = metadata
+            if metadata["status"] == "OUTSIDE_EFFECTIVE_PERIOD":
+                analyses.append({"rule_id": rule["rule_id"], "status": "OUTSIDE_EFFECTIVE_PERIOD",
+                                 "document_metadata_status": metadata["status"],
+                                 "source_documents": metadata["documents"]})
+                continue
+            if metadata["status"] != "ACTIVE":
+                analyses.append({"rule_id": rule["rule_id"], "status": "UNKNOWN",
+                                 "document_metadata_status": metadata["status"],
+                                 "source_documents": metadata["documents"]})
+                continue
         expression = symbolic.predicate(rule)
         active.append((rule, expression))
         globally_possible, _ = symbolic.check(expression)
@@ -47,7 +65,12 @@ def analyze_rules(rule_set: dict, snapshot: dict, context: dict | None = None, a
                 status = "APPLICABLE"
             else:
                 status = "POSSIBLE"
-        analyses.append({"rule_id": rule["rule_id"], "status": status})
+        analysis = {"rule_id": rule["rule_id"], "status": status}
+        if metadata is not None:
+            analysis["document_metadata_status"] = metadata["status"]
+            analysis["source_documents"] = metadata["documents"]
+            analysis["document_precedence"] = metadata["precedence"]
+        analyses.append(analysis)
 
     overlaps = []
     for (left, left_expr), (right, right_expr) in combinations(active, 2):
@@ -63,7 +86,35 @@ def analyze_rules(rule_set: dict, snapshot: dict, context: dict | None = None, a
             for relation in ("exceptions", "overridden_by"):
                 if target["rule_id"] in source[relation]:
                     links.append({"source": source["rule_id"], "relation": relation, "target": target["rule_id"]})
-        overlaps.append({"rules": [left["rule_id"], right["rule_id"]],
-                         "status": "OVERLAP" if result == z3.sat else "UNKNOWN", "links": links})
+        overlap = {"rules": [left["rule_id"], right["rule_id"]],
+                   "status": "OVERLAP" if result == z3.sat else "UNKNOWN", "links": links}
+        left_metadata, right_metadata = metadata_by_rule.get(left["rule_id"]), metadata_by_rule.get(right["rule_id"])
+        if links:
+            overlap["resolution_status"] = "EXPLICIT_LINK_PRESENT"
+        elif result == z3.sat:
+            left_outside_right, _ = symbolic.check(left_expr, z3.Not(right_expr))
+            right_outside_left, _ = symbolic.check(right_expr, z3.Not(left_expr))
+            if left_outside_right == z3.unknown or right_outside_left == z3.unknown:
+                overlap["resolution_status"] = "UNKNOWN"
+            elif left_outside_right == z3.unsat and right_outside_left == z3.sat:
+                overlap.update({"resolution_status": "RESOLVED_BY_RULE_SCOPE_SPECIFICITY",
+                                "higher_precedence_rule": left["rule_id"], "lower_precedence_rule": right["rule_id"]})
+            elif right_outside_left == z3.unsat and left_outside_right == z3.sat:
+                overlap.update({"resolution_status": "RESOLVED_BY_RULE_SCOPE_SPECIFICITY",
+                                "higher_precedence_rule": right["rule_id"], "lower_precedence_rule": left["rule_id"]})
+            elif (left_metadata and right_metadata and left_metadata["precedence"] is not None and
+                  right_metadata["precedence"] is not None):
+                if left_metadata["precedence"] == right_metadata["precedence"]:
+                    overlap["resolution_status"] = "UNRESOLVED_PRECEDENCE_TIE"
+                else:
+                    higher, lower = ((left, right) if left_metadata["precedence"] > right_metadata["precedence"] else (right, left))
+                    overlap["resolution_status"] = "RESOLVED_BY_DOCUMENT_PRECEDENCE"
+                    overlap["higher_precedence_rule"] = higher["rule_id"]
+                    overlap["lower_precedence_rule"] = lower["rule_id"]
+            else:
+                overlap["resolution_status"] = "UNRESOLVED_PRECEDENCE"
+        else:
+            overlap["resolution_status"] = "UNKNOWN"
+        overlaps.append(overlap)
     return {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"],
             "as_of": as_of, "rules": analyses, "opposing_rule_overlaps": overlaps}

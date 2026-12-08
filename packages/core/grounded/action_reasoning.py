@@ -3,7 +3,8 @@
 import z3
 
 from grounded.policy import validate_assumptions, validate_draft_snapshot, validate_rules
-from grounded.symbolic import SymbolicPolicy, is_effective, parse_as_of, validate_context
+from grounded.symbolic import (SymbolicPolicy, is_effective, parse_as_of, requires_metadata_as_of,
+                               source_metadata, validate_context)
 
 
 def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, object_name: str,
@@ -42,8 +43,24 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
     relevant = sorted((rule for rule in rule_set["rules"] if
                        (rule["subject"], rule["action"], rule["object"]) == (subject, action, object_name)),
                       key=lambda rule: rule["rule_id"])
+    if as_of is None and requires_metadata_as_of(relevant, snapshot):
+        raise ValueError("An as-of date is required when source documents have effective dates.")
     when = parse_as_of(relevant, as_of)
-    active = [rule for rule in relevant if is_effective(rule, when)]
+    active, metadata_by_rule, unresolved_metadata_rules = [], {}, []
+    metadata_trace = []
+    for rule in relevant:
+        if not is_effective(rule, when):
+            continue
+        metadata = source_metadata(rule, snapshot, when)
+        if metadata is not None:
+            metadata_by_rule[rule["rule_id"]] = metadata
+            metadata_trace.append({"rule_id": rule["rule_id"], **metadata})
+            if metadata["status"] == "OUTSIDE_EFFECTIVE_PERIOD":
+                continue
+            if metadata["status"] != "ACTIVE":
+                unresolved_metadata_rules.append(rule["rule_id"])
+                continue
+        active.append(rule)
     clauses = {clause["clause_id"]: clause for clause in snapshot["clauses"]}
     documents = {document["document_id"]: document["text"] for document in snapshot["documents"]}
     sources = []
@@ -62,8 +79,13 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
               "analysis_scope": "supplied_rules", "coverage_verified": False,
               "subject": subject, "action": action, "object": object_name, "as_of": as_of, "assumptions": assumptions,
               "governing_rules": [rule["rule_id"] for rule in active], "sources": sources}
+    if metadata_trace:
+        result["source_metadata"] = metadata_trace
     if assumption_alternatives is not None:
         result["assumption_alternatives"] = assumption_alternatives
+    if unresolved_metadata_rules:
+        return {**result, "status": "UNSUPPORTED_RULESET", "reason": "Source-document metadata is incomplete or conflicting for active rules.",
+                "unresolved_metadata_rules": unresolved_metadata_rules}
     symbolic = SymbolicPolicy(rule_set["ontology"])
     context_terms = symbolic.context_terms(context)
     context_terms.append(symbolic.predicate({"conditions": assumptions}))
@@ -158,6 +180,73 @@ def analyze_action(snapshot: dict, rule_set: dict, subject: str, action: str, ob
                           for target in rule["exceptions"] if target in active_ids and target in matching})
         return {"facts": facts, "matching_rules": matching, "blocking_exceptions": blocked}
 
+    conflict_resolutions = []
+    suppressed_by_resolution = {rule_id: [] for rule_id in active_ids}
+    for permission in permissions:
+        for prohibition in prohibitions:
+            if prohibition["rule_id"] in permission["exceptions"]:
+                continue
+            status, _ = symbolic.check(*context_terms, expressions[permission["rule_id"]], expressions[prohibition["rule_id"]])
+            if status == z3.unknown:
+                return {**result, "status": "UNKNOWN", "reason": "The solver reached its resource limit while checking precedence."}
+            if status == z3.sat:
+                permission_outside_prohibition, _ = symbolic.check(
+                    expressions[permission["rule_id"]], z3.Not(expressions[prohibition["rule_id"]]))
+                prohibition_outside_permission, _ = symbolic.check(
+                    expressions[prohibition["rule_id"]], z3.Not(expressions[permission["rule_id"]]))
+                if permission_outside_prohibition == z3.unknown or prohibition_outside_permission == z3.unknown:
+                    return {**result, "status": "UNKNOWN", "reason": "The solver reached its resource limit while comparing rule specificity."}
+                if permission_outside_prohibition == z3.unsat and prohibition_outside_permission == z3.sat:
+                    higher, lower, resolution_basis = permission, prohibition, "RULE_SCOPE_SPECIFICITY"
+                elif prohibition_outside_permission == z3.unsat and permission_outside_prohibition == z3.sat:
+                    higher, lower, resolution_basis = prohibition, permission, "RULE_SCOPE_SPECIFICITY"
+                else:
+                    higher = lower = resolution_basis = None
+                permission_metadata = metadata_by_rule.get(permission["rule_id"])
+                prohibition_metadata = metadata_by_rule.get(prohibition["rule_id"])
+                if higher is None and (permission_metadata and prohibition_metadata and
+                    permission_metadata["precedence"] is not None and prohibition_metadata["precedence"] is not None and
+                    permission_metadata["precedence"] != prohibition_metadata["precedence"]):
+                    higher, lower = ((permission, prohibition) if permission_metadata["precedence"] > prohibition_metadata["precedence"]
+                                     else (prohibition, permission))
+                    resolution_basis = "DOCUMENT_PRECEDENCE"
+                if higher is not None:
+                    suppressed_by_resolution[lower["rule_id"]].append(z3.Not(expressions[higher["rule_id"]]))
+                    conflict_resolutions.append({"higher_precedence_rule": higher["rule_id"],
+                                                 "lower_precedence_rule": lower["rule_id"],
+                                                 "resolution_basis": resolution_basis,
+                                                 "higher_precedence": (metadata_by_rule[higher["rule_id"]]["precedence"]
+                                                                       if resolution_basis == "DOCUMENT_PRECEDENCE" else None),
+                                                 "lower_precedence": (metadata_by_rule[lower["rule_id"]]["precedence"]
+                                                                      if resolution_basis == "DOCUMENT_PRECEDENCE" else None)})
+
+    expressions = {rule_id: z3.And([base, *suppressed_by_resolution[rule_id]])
+                   for rule_id, base in expressions.items()}
+    if conflict_resolutions:
+        result["rule_conflict_resolutions"] = sorted(conflict_resolutions,
+            key=lambda item: (item["higher_precedence_rule"], item["lower_precedence_rule"]))
+        priority_graph = {rule_id: set() for rule_id in active_ids}
+        for item in conflict_resolutions:
+            priority_graph[item["higher_precedence_rule"]].add(item["lower_precedence_rule"])
+        visiting, visited, cycle = set(), set(), set()
+
+        def visit(rule_id, path):
+            if rule_id in visiting:
+                cycle.update(path[path.index(rule_id):])
+                return
+            if rule_id in visited:
+                return
+            visiting.add(rule_id)
+            for target in sorted(priority_graph[rule_id]):
+                visit(target, path + [target])
+            visiting.remove(rule_id)
+            visited.add(rule_id)
+
+        for rule_id in sorted(priority_graph):
+            visit(rule_id, [rule_id])
+        if cycle:
+            return {**result, "status": "AMBIGUOUS", "reason": "Active rule scope and document precedence form a cycle.",
+                    "conflicting_rules": sorted(cycle)}
     for permission in permissions:
         for prohibition in prohibitions:
             if prohibition["rule_id"] in permission["exceptions"]:

@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 
 type Clause = { clause: string; document: string; page?: number; source_path?: number[]; chars: [number, number]; text: string };
-type Diff = { documents: { document: string; status: string }[];
+type Diff = { documents: { document: string; status: string; before_metadata?: unknown; after_metadata?: unknown }[];
   clauses: { added: Clause[]; removed: Clause[]; retained: { before: Clause; after: Clause }[] };
   rules?: { rule_id: string; status: string; changed_fields: string[]; before: unknown; after: unknown }[];
   ontology?: { variable: string; status: string; changed_fields: string[]; before: unknown; after: unknown }[] };
@@ -53,7 +53,7 @@ export default function SnapshotDiff() {
   }
 
   return <section className="card explorer"><p className="eyebrow">POLICY STUDIO · DRAFT</p><h2>Compare snapshots</h2>
-    <p className="sub">Compare document identity and extracted paragraph text in two draft snapshots.</p>
+    <p className="sub">Compare document identity, source metadata, and extracted paragraph text in two draft snapshots.</p>
     <div className="explorer-grid"><form onSubmit={compare}>
       <label htmlFor="diff-before">BEFORE SNAPSHOT JSON</label><input id="diff-before" type="file" accept=".json,application/json" onChange={event => read(event.target.files?.[0], setBefore, beforeRead)} required />
       <label htmlFor="diff-after">AFTER SNAPSHOT JSON</label><input id="diff-after" type="file" accept=".json,application/json" onChange={event => read(event.target.files?.[0], setAfter, afterRead)} required />
@@ -63,7 +63,10 @@ export default function SnapshotDiff() {
       <button disabled={!before || !after || Boolean(beforeRules) !== Boolean(afterRules) || busy}>{busy ? 'Comparing…' : 'Compare snapshots'}</button>
       {error && <p className="error" role="alert">{error}</p>}
     </form><div aria-live="polite">{result ? <><p className="label">DOCUMENTS</p>
-      {result.documents.map(item => <p key={item.document}>{item.document} · {item.status}</p>)}
+      {result.documents.map(item => <div key={item.document}><p>{item.document} · {item.status}</p>
+        {(item.before_metadata !== undefined || item.after_metadata !== undefined) && <details><summary>{item.document} · source metadata</summary>
+          <pre>{JSON.stringify({ before: item.before_metadata ?? null, after: item.after_metadata ?? null }, null, 2)}</pre></details>}
+      </div>)}
       <p className="label">{result.clauses.added.length} ADDED · {result.clauses.removed.length} REMOVED · {result.clauses.retained.length} RETAINED</p>
       {(['added', 'removed'] as const).flatMap(kind => result.clauses[kind].map(clause => <div className="evidence" key={`${kind}-${clause.clause}`}><span>{kind} · {clause.document}{clause.page != null && ` · page ${clause.page}`}{clause.source_path && ` · structural path ${clause.source_path.join('/')}`} · characters {clause.chars[0]}–{clause.chars[1]}</span><blockquote>{clause.text}</blockquote></div>))}
       {result.rules && <><p className="label">RULE CHANGES</p>{result.rules.map(rule => <details key={rule.rule_id}><summary>{rule.rule_id} · {rule.status}{rule.changed_fields.length > 0 && ` · ${rule.changed_fields.join(', ')}`}</summary><pre>{JSON.stringify({ before: rule.before, after: rule.after }, null, 2)}</pre></details>)}</>}

@@ -5,7 +5,8 @@ from jsonschema import Draft202012Validator
 
 from grounded.action_reasoning import analyze_action
 from grounded.policy import validate_assumptions, validate_draft_snapshot, validate_rules
-from grounded.symbolic import SymbolicPolicy, is_effective, parse_as_of, validate_context
+from grounded.symbolic import (SymbolicPolicy, is_effective, parse_as_of, requires_metadata_as_of,
+                               source_metadata, validate_context)
 
 
 _INPUT_SCHEMA = {
@@ -62,8 +63,27 @@ def diagnose_claim(snapshot: dict, rule_set: dict, claim: dict, registry: dict,
         raise ValueError("Invalid claim conditions: " + " ".join(condition_errors))
     scope = (claim["subject"], claim["action"], claim["object"])
     relevant = [rule for rule in rule_set["rules"] if (rule["subject"], rule["action"], rule["object"]) == scope]
+    if as_of is None and requires_metadata_as_of(relevant, snapshot):
+        raise ValueError("An as-of date is required when source documents have effective dates.")
     when = parse_as_of(relevant, as_of)
-    active = {rule["rule_id"]: rule for rule in relevant if is_effective(rule, when)}
+    active, unresolved_metadata = {}, []
+    for rule in relevant:
+        if not is_effective(rule, when):
+            continue
+        metadata = source_metadata(rule, snapshot, when)
+        if metadata is not None and metadata["status"] == "OUTSIDE_EFFECTIVE_PERIOD":
+            continue
+        if metadata is not None and metadata["status"] != "ACTIVE":
+            unresolved_metadata.append(rule["rule_id"])
+        active[rule["rule_id"]] = rule
+    result = {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"], "snapshot_status": snapshot["status"],
+              "analysis_scope": "supplied_rules_and_registry", "coverage_verified": False, "registry_review_verified": False,
+              "claim": claim, "registry": registry, "as_of": as_of}
+    if unresolved_metadata:
+        return {**result, "diagnostic_verdict": "ABSTAIN",
+                "reason": "Source-document metadata is incomplete or conflicting for active rules.",
+                "unresolved_metadata_rules": unresolved_metadata}
+
     def resolve_references(group):
         conditions, segments, seen, seen_segments = [], [], set(), set()
         for reference in group["conditions"]:
@@ -106,9 +126,6 @@ def diagnose_claim(snapshot: dict, rule_set: dict, claim: dict, registry: dict,
         required_terms.append(alternative_term)
     required_terms.extend(z3.Not(symbolic.predicate(active[identifier])) for identifier in sorted(registry["exception_ids"]))
     registry_status, _ = symbolic.check(*required_terms)
-    result = {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"], "snapshot_status": snapshot["status"],
-              "analysis_scope": "supplied_rules_and_registry", "coverage_verified": False, "registry_review_verified": False,
-              "claim": claim, "registry": registry, "as_of": as_of}
     if registry_status == z3.unsat:
         return {**result, "diagnostic_verdict": "ABSTAIN", "reason": "Required facts are mutually inconsistent within the ontology."}
     if registry_status == z3.unknown:

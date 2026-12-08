@@ -6,6 +6,9 @@ type Analysis = {
   status: string;
   reason?: string;
   conflicting_rules?: string[];
+  unresolved_metadata_rules?: string[];
+  source_metadata?: { rule_id: string; status: string; precedence: number | null; documents: string[] }[];
+  rule_conflict_resolutions?: { higher_precedence_rule: string; lower_precedence_rule: string; resolution_basis: string; higher_precedence: number | null; lower_precedence: number | null }[];
   allowed_example?: Scenario | null;
   denied_example?: Scenario | null;
   example?: Scenario;
@@ -95,13 +98,15 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
       <label htmlFor="analysis-context">CUSTOMER CONTEXT JSON</label><textarea id="analysis-context" value={context} onChange={event => { setContext(event.target.value); setResult(null); }} disabled={busy} rows={5} />
       <label htmlFor="analysis-assumptions">{diagnostic ? 'CLAIM CONDITIONS JSON' : 'ASSUMPTIONS JSON (OPTIONAL)'}</label><textarea id="analysis-assumptions" value={assumptions} onChange={event => { setAssumptions(event.target.value); setResult(null); }} disabled={busy} rows={4} />
       {diagnostic && <><label htmlFor="analysis-registry">REQUIRED FACTS REGISTRY JSON</label><textarea id="analysis-registry" value={registry} onChange={event => setRegistry(event.target.value)} disabled={busy} rows={4} /></>}
-      <label htmlFor="analysis-date">AS-OF DATE (WHEN RULES ARE DATED)</label><input id="analysis-date" type="date" value={asOf} onChange={event => { setAsOf(event.target.value); setResult(null); }} disabled={busy} />
+      <label htmlFor="analysis-date">AS-OF DATE (WHEN RULES OR SOURCES ARE DATED)</label><input id="analysis-date" type="date" value={asOf} onChange={event => { setAsOf(event.target.value); setResult(null); }} disabled={busy} />
       <button disabled={!snapshot || !rules || !subject.trim() || !action.trim() || !objectName.trim() || busy}>{busy ? 'Analyzing…' : diagnostic ? 'Diagnose claim' : 'Analyze action'}</button>
       {!snapshot || !rules ? <p className="sub">Load a snapshot and rules above to run this analysis.</p> : null}
       {error && <p className="error" role="alert">{error}</p>}
     </form><div aria-live="polite">{result ? <><p className="label">RESULT WITHIN THE SUPPLIED RULES</p><h3 className="analysis-status">{result.status.toLowerCase().replaceAll('_', ' ')}</h3><p className="sub">Coverage of the source policy has not been verified.</p>
       {result.reason && <p className="sub">{result.reason}</p>}
       {result.conflicting_rules && <p className="error">Conflicting rules: {result.conflicting_rules.join(', ')}</p>}
+      {result.source_metadata?.map(item => <p className="sub" key={item.rule_id}>Rule {item.rule_id}: source metadata {item.status.toLowerCase().replaceAll('_', ' ')}{item.precedence != null ? `, precedence ${item.precedence}` : ''} ({item.documents.join(', ')})</p>)}
+      {result.rule_conflict_resolutions?.map(item => <p key={`${item.higher_precedence_rule}-${item.lower_precedence_rule}`}>Rule {item.higher_precedence_rule} takes priority over {item.lower_precedence_rule} by {item.resolution_basis.toLowerCase().replaceAll('_', ' ')}.</p>)}
       {result.example && <ScenarioView title="Example overlap" scenario={result.example} />}
       {result.allowed_example && <ScenarioView title="Example allowed scenario" scenario={result.allowed_example} />}
       {result.denied_example && <ScenarioView title="Example denied scenario" scenario={result.denied_example} />}
@@ -109,6 +114,8 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
     </> : claimResult ? <><p className="label">DIAGNOSTIC WITHIN SUPPLIED DRAFT RULES</p><h3 className="analysis-status">{claimResult.diagnostic_verdict.toLowerCase().replaceAll('_', ' ')}</h3>
       <p className="sub">Source coverage and the required facts registry have not been verified.</p>
       {claimResult.reason && <p className="sub">{claimResult.reason}</p>}
+      {(claimResult.initial_analysis?.source_metadata || []).map(item => <p className="sub" key={item.rule_id}>Rule {item.rule_id}: source metadata {item.status.toLowerCase().replaceAll('_', ' ')}{item.precedence != null ? `, precedence ${item.precedence}` : ''} ({item.documents.join(', ')})</p>)}
+      {(claimResult.initial_analysis?.rule_conflict_resolutions || []).map(item => <p key={`${item.higher_precedence_rule}-${item.lower_precedence_rule}`}>Rule {item.higher_precedence_rule} takes priority over {item.lower_precedence_rule} by {item.resolution_basis.toLowerCase().replaceAll('_', ' ')}.</p>)}
       {claimResult.open_or_unsatisfied_conditions?.map(item => <p key={`${item.rule_id}-${item.condition_index}`}>Required condition: {item.rule_id} (index {item.condition_index})</p>)}
       {claimResult.open_or_unsatisfied_segments?.map(item => <p key={`${item.rule_id}-${item.variable}`}>Required segment: {item.rule_id} ({item.variable})</p>)}
       {claimResult.required_alternatives_open_or_unsatisfied && <p>Required alternatives are open or unsatisfied. See the registry for the alternative groups.</p>}

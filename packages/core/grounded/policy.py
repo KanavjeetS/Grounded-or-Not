@@ -259,7 +259,7 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False, metadat
         snapshot["limitations"].append("HTML extraction uses semantic text blocks; CSS layout, external resources, script-generated content and visual rendering are not evaluated")
     if metadata is None:
         snapshot["limitations"].append("Document owner, effective dates and precedence were not supplied")
-    snapshot["limitations"].append("Document metadata is descriptive; precedence conflicts and effective-rule selection still require reviewed resolution")
+    snapshot["limitations"].append("Source dates and precedence are used only by structured draft diagnostics; they do not certify, publish, or fully resolve policy rules")
     encoded = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     snapshot["snapshot_id"] = f"sha256:{sha256(encoded).hexdigest()}"
     return snapshot
