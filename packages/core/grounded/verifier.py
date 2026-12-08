@@ -12,6 +12,7 @@ from grounded.policy import text_paragraphs
 from grounded.replay import report_hash
 from grounded.aggregation import aggregate_answer
 from grounded.segmentation import segment_answer
+from grounded.contracts import validate_report
 
 PIPELINE_VERSION = "0.6.0-review-only"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
@@ -78,4 +79,5 @@ def verify(answer: str, policy: str, question: str = "", *,
     }
     report["answer_verdict"] = aggregate_answer(report["claims"], report["missing_required_facts"])
     report["provenance"]["report_hash"] = report_hash(report)
+    validate_report(report)
     return report

@@ -2,9 +2,11 @@ import json
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
+import pytest
 from typer.testing import CliRunner
 
 from grounded.cli import app
+from grounded.contracts import GroundedVerificationReport, validate_report
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,3 +50,15 @@ def test_packaged_schema_matches_repository_schema():
     packaged = ROOT / "packages/core/grounded/report.schema.json"
     canonical = ROOT / "schemas/report.schema.json"
     assert json.loads(packaged.read_text(encoding="utf-8")) == json.loads(canonical.read_text(encoding="utf-8"))
+
+
+def test_python_report_model_uses_the_shared_schema():
+    fixture = json.loads((ROOT / "packages/core/grounded/sample_report.json").read_text(encoding="utf-8"))
+    report = validate_report(fixture)
+    assert isinstance(report, GroundedVerificationReport)
+    assert report.answer_verdict == "POLICY_VIOLATION"
+    assert report.claims[0].evidence[0].role == "exception"
+
+    fixture["claims"][0]["evidence"] = []
+    with pytest.raises(ValueError, match="Invalid verification report"):
+        validate_report(fixture)

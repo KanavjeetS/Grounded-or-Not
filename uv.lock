@@ -160,6 +160,7 @@ source = { editable = "." }
 dependencies = [
     { name = "filelock" },
     { name = "jsonschema" },
+    { name = "pydantic" },
     { name = "pypdf" },
     { name = "python-docx" },
     { name = "pyyaml" },
@@ -207,6 +208,7 @@ requires-dist = [
     { name = "numpy", marker = "extra == 'benchmark'", specifier = ">=1.24,<2" },
     { name = "numpy", marker = "extra == 'benchmark-combined'", specifier = ">=1.24,<2" },
     { name = "numpy", marker = "extra == 'benchmark-nli'", specifier = ">=1.24,<2" },
+    { name = "pydantic", specifier = ">=2.10,<3" },
     { name = "pypdf", specifier = "==7.3.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8,<10" },
     { name = "python-docx", specifier = "==1.2.0" },
