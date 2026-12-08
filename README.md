@@ -2,6 +2,10 @@
 
 Grounded or Not is a policy verification project for customer support AI. This repository contains an early CLI, local API, dashboard, draft-policy tools, and experimental model diagnostics. The live verifier currently routes answers to review; the production roadmap and release gates are in [BUILD_PLAN.md](BUILD_PLAN.md).
 
+## Run the project checks
+
+Install the Python development and server dependencies with `python -m pip install -e ".[dev,server]"`. From the repository root, run `make test` to execute the Python suite, install the locked dashboard dependencies, build the dashboard, install Playwright Chromium, and run its browser tests. On Windows PowerShell, use `./scripts/test.ps1` for the same checks; `./scripts/test.ps1 -PythonOnly` is the Windows CI entry point because browser checks run in the separate dashboard CI job. Node.js 22 and GNU Make are needed for `make test`; the PowerShell script only needs Python and Node.js.
+
 ## Run the sample
 
 Install Python 3.11 or later and Node.js, then run:

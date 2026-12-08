@@ -1,0 +1,42 @@
+param(
+    [switch]$PythonOnly
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$npmCommand = if ($env:OS -eq 'Windows_NT') { 'npm.cmd' } else { 'npm' }
+$npxCommand = if ($env:OS -eq 'Windows_NT') { 'npx.cmd' } else { 'npx' }
+
+function Invoke-CheckedStep {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][scriptblock]$Command
+    )
+
+    Write-Host "`n== $Name =="
+    & $Command
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Name failed with exit code $LASTEXITCODE."
+    }
+}
+
+Push-Location $repoRoot
+try {
+    Invoke-CheckedStep 'Python tests' { python -m pytest }
+
+    if (-not $PythonOnly) {
+        Push-Location (Join-Path $repoRoot 'apps/dashboard')
+        try {
+            Invoke-CheckedStep 'Install dashboard dependencies' { & $npmCommand ci }
+            Invoke-CheckedStep 'Build dashboard' { & $npmCommand run build }
+            Invoke-CheckedStep 'Install Playwright Chromium' { & $npxCommand playwright install chromium }
+            Invoke-CheckedStep 'Dashboard browser tests' { & $npmCommand run test:e2e -- --workers=1 }
+        }
+        finally {
+            Pop-Location
+        }
+    }
+}
+finally {
+    Pop-Location
+}
