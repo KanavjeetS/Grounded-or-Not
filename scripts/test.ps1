@@ -29,6 +29,7 @@ function Invoke-CheckedStep {
 
 Push-Location $repoRoot
 try {
+    Invoke-CheckedStep 'Python dependency audit' { & $pythonCommand -m pip_audit --progress-spinner off --skip-editable }
     Invoke-CheckedStep 'Python lint' { & $pythonCommand -m ruff check . }
     Invoke-CheckedStep 'Python core types' { & $pythonCommand -m mypy --strict packages/core/grounded/contracts.py packages/core/grounded/ci_output.py packages/core/grounded/aggregation.py packages/core/grounded/replay.py packages/core/grounded/normalization.py packages/core/grounded/segmentation.py }
     Invoke-CheckedStep 'Python tests' { & $pythonCommand -m pytest }
@@ -37,6 +38,7 @@ try {
         Push-Location (Join-Path $repoRoot 'apps/dashboard')
         try {
             Invoke-CheckedStep 'Install dashboard dependencies' { & $npmCommand ci }
+            Invoke-CheckedStep 'Audit dashboard dependencies' { & $npmCommand audit --audit-level=high }
             Invoke-CheckedStep 'Build dashboard' { & $npmCommand run build }
             Invoke-CheckedStep 'Install Playwright Chromium' { & $npxCommand playwright install chromium }
             Invoke-CheckedStep 'Dashboard browser tests' { & $npmCommand run test:e2e -- --workers=1 }

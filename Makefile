@@ -3,9 +3,10 @@
 test: test-python test-dashboard
 
 test-python:
+	uv run --locked --extra dev --extra server pip-audit --progress-spinner off --skip-editable
 	uv run --locked --extra dev --extra server ruff check .
 	uv run --locked --extra dev --extra server mypy --strict packages/core/grounded/contracts.py packages/core/grounded/ci_output.py packages/core/grounded/aggregation.py packages/core/grounded/replay.py packages/core/grounded/normalization.py packages/core/grounded/segmentation.py
 	uv run --locked --extra dev --extra server python -m pytest
 
 test-dashboard:
-	cd apps/dashboard && npm ci && npm run check:contracts && npm run build && npx playwright install chromium && npm run test:e2e
+	cd apps/dashboard && npm ci && npm audit --audit-level=high && npm run check:contracts && npm run build && npx playwright install chromium && npm run test:e2e
