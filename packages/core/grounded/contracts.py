@@ -5,8 +5,8 @@ from functools import lru_cache
 from importlib.resources import files
 from typing import Annotated, Literal
 
-from jsonschema import Draft202012Validator
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from jsonschema import Draft202012Validator, FormatChecker
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 ClaimVerdict = Literal[
@@ -120,6 +120,46 @@ class GroundedVerificationReport(ContractModel):
     provenance: Provenance
 
 
+class InlinePolicyDocument(ContractModel):
+    name: str = Field(min_length=1, max_length=500)
+    text: str = Field(min_length=1, max_length=1_000_000)
+
+
+class ConversationTurn(ContractModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=100_000)
+
+
+class GroundedVerificationRequest(BaseModel):
+    """Typed request contract shared with schemas/request.schema.json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    answer: str = Field(min_length=1, max_length=100_000)
+    policy_set: str | list[InlinePolicyDocument]
+    question: str = Field(default="", max_length=100_000)
+    conversation: list[ConversationTurn] | None = None
+    customer_context: dict | None = None
+    bot_context: list[str] | None = None
+    as_of: AwareDatetime | None = None
+    mode: Literal["audit", "inline", "ci"] | None = None
+
+    @field_validator("policy_set")
+    @classmethod
+    def policy_set_is_nonempty(cls, value):
+        if isinstance(value, str):
+            if not value:
+                raise ValueError("Policy text must not be empty.")
+        elif not value:
+            raise ValueError("At least one inline policy document is required.")
+        return value
+
+    def policy_text(self) -> str:
+        if isinstance(self.policy_set, str):
+            return self.policy_set
+        return "\n\n".join(f"## {document.name}\n{document.text}" for document in self.policy_set)
+
+
 @lru_cache(maxsize=1)
 def _report_validator() -> Draft202012Validator:
     schema = json.loads(files("grounded").joinpath("report.schema.json").read_text(encoding="utf-8"))
@@ -134,3 +174,19 @@ def validate_report(value: object) -> GroundedVerificationReport:
         location = ".".join(str(part) for part in first.absolute_path) or "report"
         raise ValueError(f"Invalid verification report at {location}: {first.message}")
     return GroundedVerificationReport.model_validate(value)
+
+
+@lru_cache(maxsize=1)
+def _request_validator() -> Draft202012Validator:
+    schema = json.loads(files("grounded").joinpath("request.schema.json").read_text(encoding="utf-8"))
+    return Draft202012Validator(schema, format_checker=FormatChecker())
+
+
+def validate_request(value: dict) -> GroundedVerificationRequest:
+    """Validate an API request against the shared JSON Schema and Python model."""
+    errors = list(_request_validator().iter_errors(value))
+    if errors:
+        first = errors[0]
+        location = ".".join(str(part) for part in first.absolute_path) or "request"
+        raise ValueError(f"Invalid verification request at {location}: {first.message}")
+    return GroundedVerificationRequest.model_validate(value)

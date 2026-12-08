@@ -20,16 +20,8 @@ from grounded.ensemble_diagnostic import LocalNliService, diagnose_ensemble
 from grounded.model_review import review_with_models
 from grounded.snapshot_review import review_snapshot
 from grounded.review_agreement import compare_reviews
+from grounded.contracts import GroundedVerificationRequest, validate_request
 from pathlib import Path
-
-
-class VerifyRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    policy: str = Field(min_length=1, max_length=1_000_000)
-    answer: str = Field(min_length=1, max_length=100_000)
-    question: str = Field(default="", max_length=100_000)
-    customer_context: dict | None = None
-    conversation: list[dict] | None = None
 
 
 class ReplayRequest(BaseModel):
@@ -128,21 +120,40 @@ nli_service = LocalNliService(os.environ.get("GROUNDED_NLI_MODEL_DIR"))
 
 
 @app.post("/v1/verify")
-def verify_answer(request: VerifyRequest) -> dict:
+def verify_answer(request: GroundedVerificationRequest) -> dict:
+    request = _validated_request(request)
     try:
-        return verify(request.answer, request.policy, request.question,
-                      customer_context=request.customer_context, conversation=request.conversation)
+        return verify(request.answer, request.policy_text(), request.question,
+                      customer_context=request.customer_context,
+                      conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @app.post("/v1/model-review")
-def model_review(request: VerifyRequest) -> dict:
+def model_review(request: GroundedVerificationRequest) -> dict:
+    request = _validated_request(request)
     try:
-        return review_with_models(request.answer, request.policy, request.question, grounding_service, nli_service,
-                                  customer_context=request.customer_context, conversation=request.conversation)
+        return review_with_models(request.answer, request.policy_text(), request.question, grounding_service, nli_service,
+                                  customer_context=request.customer_context,
+                                  conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+def _validated_request(request: GroundedVerificationRequest) -> GroundedVerificationRequest:
+    """Apply the shared schema and reject request semantics the local pipeline lacks."""
+    try:
+        request = validate_request(request.model_dump(mode="json", exclude_unset=True))
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    if request.as_of is not None:
+        raise HTTPException(status_code=501, detail="Historical policy resolution is not available in the local verifier.")
+    if request.mode in {"inline", "ci"}:
+        raise HTTPException(status_code=501, detail=f"The {request.mode} verification mode is not available yet.")
+    if request.bot_context:
+        raise HTTPException(status_code=501, detail="Bot-context comparison is not available in the local verifier.")
+    return request
 
 
 @app.post("/v1/duration-comparison")

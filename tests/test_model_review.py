@@ -63,7 +63,8 @@ def test_model_review_cli_api_share_core(tmp_path, monkeypatch):
     monkeypatch.setattr("grounded.cli.LocalGroundingService", lambda _: services(tmp_path)[0])
     monkeypatch.setattr("grounded.cli.LocalNliService", lambda _: services(tmp_path)[1])
     request = {"answer": "Answer.", "policy": "Policy."}
-    response = TestClient(app).post("/v1/model-review", json=request)
+    api_request = {"answer": request["answer"], "policy_set": request["policy"]}
+    response = TestClient(app).post("/v1/model-review", json=api_request)
     assert response.status_code == 200
     paths = []
     for name in ("answer", "policy"):

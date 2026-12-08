@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import sample from '../../../packages/core/grounded/sample_report.json';
 import { parseReport } from './contracts/report';
+import { parseRequest } from './contracts/request';
 import type { GroundedVerificationReport } from './contracts/report.generated';
 import EvidenceExplorer from './EvidenceExplorer';
 import EvaluationPanel from './EvaluationPanel';
@@ -44,9 +45,10 @@ function App() {
     setObservations([]);
     const request = { policy, question, answer };
     try {
+      const apiRequest = parseRequest({ policy_set: policy, question, answer });
       const response = await fetch(modelReview ? '/v1/model-review' : '/v1/verify', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(request),
+        body: JSON.stringify(apiRequest),
       });
       if (!response.ok) throw new Error(`Verification request failed (${response.status}).`);
       const body: unknown = await response.json();

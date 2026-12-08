@@ -4,7 +4,7 @@ Grounded or Not is a policy verification project for customer support AI. This r
 
 ## Run the project checks
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Node.js 22.19 or later. Run `uv sync --extra dev --extra server` to install the Python 3.12 environment from `uv.lock`. From the repository root, run `make test` to execute the Python suite, install the locked dashboard dependencies, check generated report types, build the dashboard, install Playwright Chromium, and run its browser tests. On Windows PowerShell, use `./scripts/test.ps1` for the same checks; `./scripts/test.ps1 -PythonOnly` is the Windows CI entry point because browser checks run in the separate dashboard CI job. Node.js 22.19+ and GNU Make are needed for `make test`; the PowerShell script needs Python 3.12, Node.js, and the project dependencies.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Node.js 22.19 or later. Run `uv sync --extra dev --extra server` to install the Python 3.12 environment from `uv.lock`. From the repository root, run `make test` to execute the Python suite, install the locked dashboard dependencies, check generated request/report types, build the dashboard, install Playwright Chromium, and run its browser tests. On Windows PowerShell, use `./scripts/test.ps1` for the same checks; `./scripts/test.ps1 -PythonOnly` is the Windows CI entry point because browser checks run in the separate dashboard CI job. Node.js 22.19+ and GNU Make are needed for `make test`; the PowerShell script needs Python 3.12, Node.js, and the project dependencies.
 
 ## Run the sample
 

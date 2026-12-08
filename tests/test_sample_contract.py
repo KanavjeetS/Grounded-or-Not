@@ -52,6 +52,12 @@ def test_packaged_schema_matches_repository_schema():
     assert json.loads(packaged.read_text(encoding="utf-8")) == json.loads(canonical.read_text(encoding="utf-8"))
 
 
+def test_packaged_request_schema_matches_repository_schema():
+    packaged = ROOT / "packages/core/grounded/request.schema.json"
+    canonical = ROOT / "schemas/request.schema.json"
+    assert json.loads(packaged.read_text(encoding="utf-8")) == json.loads(canonical.read_text(encoding="utf-8"))
+
+
 def test_python_report_model_uses_the_shared_schema():
     fixture = json.loads((ROOT / "packages/core/grounded/sample_report.json").read_text(encoding="utf-8"))
     report = validate_report(fixture)

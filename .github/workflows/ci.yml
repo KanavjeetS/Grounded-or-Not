@@ -38,7 +38,7 @@ jobs:
           cache: npm
           cache-dependency-path: apps/dashboard/package-lock.json
       - run: npm ci
-      - run: npm run check:report-types
+      - run: npm run check:contracts
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e

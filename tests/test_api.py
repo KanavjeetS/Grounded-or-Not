@@ -13,16 +13,23 @@ import yaml
 
 def test_api_uses_same_core_and_validates_input():
     client = TestClient(app)
-    payload = {"policy": "Policy text", "answer": "Answer text", "question": "Question"}
+    payload = {"policy_set": "Policy text", "answer": "Answer text", "question": "Question"}
     response = client.post("/v1/verify", json=payload)
     assert response.status_code == 200
-    assert response.json() == verify(payload["answer"], payload["policy"], payload["question"])
-    assert client.post("/v1/verify", json={**payload, "policy": " "}).status_code == 422
+    assert response.json() == verify(payload["answer"], payload["policy_set"], payload["question"])
+    assert client.post("/v1/verify", json={**payload, "policy_set": " "}).status_code == 422
     assert client.post("/v1/verify", json={**payload, "unknown_field": "ignored?"}).status_code == 422
     extended = {**payload, "customer_context": {"plan": "premium"}, "conversation": [{"role": "user", "content": "Hi"}]}
     assert client.post("/v1/verify", json=extended).json() == verify(
-        payload["answer"], payload["policy"], payload["question"],
+        payload["answer"], payload["policy_set"], payload["question"],
         customer_context=extended["customer_context"], conversation=extended["conversation"])
+    document_set = {**payload, "policy_set": [{"name": "Refunds", "text": "Policy text"}]}
+    response = client.post("/v1/verify", json=document_set)
+    assert response.status_code == 200
+    assert response.json() == verify("Answer text", "## Refunds\nPolicy text", "Question")
+    assert client.post("/v1/verify", json={**payload, "as_of": "2026-12-08T12:00:00Z"}).status_code == 501
+    assert client.post("/v1/verify", json={**payload, "mode": "inline"}).status_code == 501
+    assert client.post("/v1/verify", json={**payload, "bot_context": ["Retrieved text"]}).status_code == 501
 
 
 def test_evidence_api_uses_shared_closure_and_checks_integrity():

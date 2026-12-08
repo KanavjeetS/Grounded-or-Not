@@ -34,4 +34,4 @@ grounded = "grounded.cli:app"
 where = ["packages/core"]
 
 [tool.setuptools.package-data]
-grounded = ["sample_report.json", "report.schema.json", "policy-ir.schema.json", "policy-metadata.schema.json"]
+grounded = ["sample_report.json", "report.schema.json", "request.schema.json", "policy-ir.schema.json", "policy-metadata.schema.json"]
