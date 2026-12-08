@@ -31,7 +31,7 @@ Push-Location $repoRoot
 try {
     Invoke-CheckedStep 'Python dependency audit' { & $pythonCommand -m pip_audit --progress-spinner off --skip-editable }
     Invoke-CheckedStep 'Python lint' { & $pythonCommand -m ruff check . }
-    Invoke-CheckedStep 'Python core types' { & $pythonCommand -m mypy --strict packages/core/grounded/contracts.py packages/core/grounded/ci_output.py packages/core/grounded/aggregation.py packages/core/grounded/replay.py packages/core/grounded/normalization.py packages/core/grounded/segmentation.py packages/core/grounded/policy_diff.py packages/core/grounded/api.py packages/core/grounded/evidence.py packages/core/grounded/slot_validation.py packages/core/grounded/crossrefs.py packages/core/grounded/review_agreement.py }
+    Invoke-CheckedStep 'Python core types' { & $pythonCommand -m mypy --strict packages/core/grounded/contracts.py packages/core/grounded/ci_output.py packages/core/grounded/aggregation.py packages/core/grounded/replay.py packages/core/grounded/normalization.py packages/core/grounded/segmentation.py packages/core/grounded/policy_diff.py packages/core/grounded/api.py packages/core/grounded/evidence.py packages/core/grounded/slot_validation.py packages/core/grounded/crossrefs.py packages/core/grounded/review_agreement.py packages/core/grounded/symbolic.py packages/core/grounded/rule_analysis.py }
     Invoke-CheckedStep 'Python tests' { & $pythonCommand -m pytest }
 
     if (-not $PythonOnly) {

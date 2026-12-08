@@ -2,11 +2,12 @@
 
 from datetime import date
 import math
+from typing import Any
 
-import z3
+import z3  # type: ignore[import-untyped]
 
 
-def value_matches(definition: dict, value: object) -> bool:
+def value_matches(definition: dict[str, Any], value: Any) -> bool:
     kind = definition["type"]
     if kind == "integer":
         return type(value) is int
@@ -19,7 +20,9 @@ def value_matches(definition: dict, value: object) -> bool:
     return isinstance(value, str) and value in definition["values"]
 
 
-def validate_context(ontology: dict, context: dict | None) -> dict:
+def validate_context(
+    ontology: dict[str, Any], context: dict[str, Any] | None
+) -> dict[str, Any]:
     context = {} if context is None else context
     if not isinstance(context, dict):
         raise ValueError("Customer context must be an object.")
@@ -33,7 +36,7 @@ def validate_context(ontology: dict, context: dict | None) -> dict:
     return context
 
 
-def parse_as_of(rules: list[dict], as_of: str | None) -> date | None:
+def parse_as_of(rules: list[dict[str, Any]], as_of: str | None) -> date | None:
     if as_of is None and any("effective" in rule for rule in rules):
         raise ValueError("An as-of date is required when rules have effective dates.")
     try:
@@ -45,7 +48,7 @@ def parse_as_of(rules: list[dict], as_of: str | None) -> date | None:
         raise ValueError("The as-of date must be in YYYY-MM-DD format.") from error
 
 
-def is_effective(rule: dict, when: date | None) -> bool:
+def is_effective(rule: dict[str, Any], when: date | None) -> bool:
     effective = rule.get("effective")
     if not effective:
         return True
@@ -55,7 +58,9 @@ def is_effective(rule: dict, when: date | None) -> bool:
         effective["to"] is None or when < date.fromisoformat(effective["to"]))
 
 
-def source_metadata(rule: dict, snapshot: dict, when: date | None) -> dict | None:
+def source_metadata(
+    rule: dict[str, Any], snapshot: dict[str, Any], when: date | None
+) -> dict[str, Any] | None:
     """Resolve source-document activity and a single precedence rank for a rule.
 
     ``None`` means the cited documents have no metadata (legacy draft behavior).
@@ -84,7 +89,7 @@ def source_metadata(rule: dict, snapshot: dict, when: date | None) -> dict | Non
     return {"status": "ACTIVE", "precedence": ranks.pop(), "documents": identifiers}
 
 
-def requires_metadata_as_of(rules: list[dict], snapshot: dict) -> bool:
+def requires_metadata_as_of(rules: list[dict[str, Any]], snapshot: dict[str, Any]) -> bool:
     clauses = {clause["clause_id"]: clause for clause in snapshot["clauses"]}
     documents = {document["document_id"]: document for document in snapshot["documents"]}
     return any(documents[clauses[source["clause"]]["document_id"]].get("metadata") is not None
@@ -94,11 +99,11 @@ def requires_metadata_as_of(rules: list[dict], snapshot: dict) -> bool:
 class SymbolicPolicy:
     """Own the variables and solver context for a single request."""
 
-    def __init__(self, ontology: dict):
+    def __init__(self, ontology: dict[str, Any]) -> None:
         self.ontology = ontology
         self.context = z3.Context()
-        self.variables = {}
-        self.domain = []
+        self.variables: dict[str, Any] = {}
+        self.domain: list[Any] = []
         constructors = {"integer": z3.Int, "number": z3.Real, "boolean": z3.Bool,
                         "string": z3.String, "enum": z3.String}
         for name, definition in sorted(ontology.items()):
@@ -111,13 +116,13 @@ class SymbolicPolicy:
             if "maximum" in definition:
                 self.domain.append(variable <= self.literal(name, definition["maximum"]))
 
-    def literal(self, name: str, value: object):
+    def literal(self, name: str, value: Any) -> Any:
         if self.ontology[name]["type"] == "number":
             return z3.RealVal(str(value), ctx=self.context)
         return value
 
-    def predicate(self, rule: dict):
-        terms = []
+    def predicate(self, rule: dict[str, Any]) -> Any:
+        terms: list[Any] = []
         for name, values in sorted(rule.get("applies_to", {}).items()):
             terms.append(z3.Or([self.variables[name] == self.literal(name, value) for value in values]))
         for condition in rule["conditions"]:
@@ -132,10 +137,10 @@ class SymbolicPolicy:
                           ">": lambda: variable > value, ">=": lambda: variable >= value}[operator]())
         return z3.And(terms) if terms else z3.BoolVal(True, ctx=self.context)
 
-    def context_terms(self, context: dict) -> list:
+    def context_terms(self, context: dict[str, Any]) -> list[Any]:
         return [self.variables[name] == self.literal(name, value) for name, value in sorted(context.items())]
 
-    def check(self, *constraints):
+    def check(self, *constraints: Any) -> tuple[Any, Any | None]:
         solver = z3.Solver(ctx=self.context)
         solver.set(rlimit=100_000)
         solver.add(*self.domain, *constraints)

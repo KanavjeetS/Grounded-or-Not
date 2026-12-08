@@ -5,15 +5,21 @@ grounded or whether an exception takes precedence over a permission.
 """
 
 from itertools import combinations
+from typing import Any
 
-import z3
+import z3  # type: ignore[import-untyped]
 
 from grounded.policy import validate_draft_snapshot, validate_rules
 from grounded.symbolic import (SymbolicPolicy, is_effective, parse_as_of, requires_metadata_as_of,
                                source_metadata, validate_context)
 
 
-def analyze_rules(rule_set: dict, snapshot: dict, context: dict | None = None, as_of: str | None = None) -> dict:
+def analyze_rules(
+    rule_set: dict[str, Any],
+    snapshot: dict[str, Any],
+    context: dict[str, Any] | None = None,
+    as_of: str | None = None,
+) -> dict[str, Any]:
     """Analyze rule satisfiability, context applicability, and opposite-rule overlaps."""
     validate_draft_snapshot(snapshot)
     errors = validate_rules(rule_set, snapshot)
@@ -27,9 +33,9 @@ def analyze_rules(rule_set: dict, snapshot: dict, context: dict | None = None, a
     symbolic = SymbolicPolicy(ontology)
     context_terms = symbolic.context_terms(context)
     ordered_rules = sorted(rule_set["rules"], key=lambda rule: rule["rule_id"])
-    active = []
-    analyses = []
-    metadata_by_rule = {}
+    active: list[tuple[dict[str, Any], Any]] = []
+    analyses: list[dict[str, Any]] = []
+    metadata_by_rule: dict[str, dict[str, Any]] = {}
     for rule in ordered_rules:
         if not is_effective(rule, when):
             analyses.append({"rule_id": rule["rule_id"], "status": "OUTSIDE_EFFECTIVE_PERIOD"})
@@ -72,7 +78,7 @@ def analyze_rules(rule_set: dict, snapshot: dict, context: dict | None = None, a
             analysis["document_precedence"] = metadata["precedence"]
         analyses.append(analysis)
 
-    overlaps = []
+    overlaps: list[dict[str, Any]] = []
     for (left, left_expr), (right, right_expr) in combinations(active, 2):
         same_action = all(left[field] == right[field] for field in ("subject", "action", "object"))
         opposite = {left["kind"], right["kind"]} == {"PERMISSION", "PROHIBITION"}
