@@ -3,6 +3,7 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 import os
+from typing import Any
 import yaml
 
 from grounded.verifier import verify
@@ -26,8 +27,8 @@ from pathlib import Path
 
 class ReplayRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    report: dict
-    request: dict
+    report: dict[str, Any]
+    request: dict[str, Any]
 
 
 class GroundingDiagnosticRequest(BaseModel):
@@ -39,21 +40,21 @@ class GroundingDiagnosticRequest(BaseModel):
 
 class DurationComparisonRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    claim: dict
-    policy: dict
+    claim: dict[str, Any]
+    policy: dict[str, Any]
 
 
 class SnapshotDiffRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    before: dict
-    after: dict
-    before_rules: dict | None = None
-    after_rules: dict | None = None
+    before: dict[str, Any]
+    after: dict[str, Any]
+    before_rules: dict[str, Any] | None = None
+    after_rules: dict[str, Any] | None = None
 
 
 class EvidenceRequest(BaseModel):
-    snapshot: dict
-    rules: dict
+    snapshot: dict[str, Any]
+    rules: dict[str, Any]
     clause_ids: list[str] = Field(default_factory=list, max_length=100)
     action: str | None = Field(default=None, max_length=500)
     max_depth: int = Field(default=2, ge=0, le=10)
@@ -61,14 +62,14 @@ class EvidenceRequest(BaseModel):
 
 class SnapshotReviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    snapshot: dict
-    rules: dict
+    snapshot: dict[str, Any]
+    rules: dict[str, Any]
     answer: str = Field(min_length=1, max_length=100_000)
     action: str | None = Field(default=None, max_length=500)
     index_path: str | None = Field(default=None, max_length=4096)
     include_models: bool = Field(default=False, strict=True)
-    bindings: list[dict] | None = Field(default=None, max_length=8)
-    customer_context: dict | None = None
+    bindings: list[dict[str, Any]] | None = Field(default=None, max_length=8)
+    customer_context: dict[str, Any] | None = None
     as_of: str | None = Field(default=None, max_length=10)
 
 
@@ -79,38 +80,38 @@ class EvaluationRequest(BaseModel):
 
 class ReviewAgreementRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    left: dict
-    right: dict
+    left: dict[str, Any]
+    right: dict[str, Any]
 
 
 class SearchRequest(BaseModel):
-    snapshot: dict
+    snapshot: dict[str, Any]
     index_path: str = Field(min_length=1, max_length=4096)
     query: str = Field(min_length=1, max_length=100_000)
-    rules: dict | None = None
+    rules: dict[str, Any] | None = None
     action: str | None = Field(default=None, max_length=500)
     limit: int = Field(default=50, ge=1, le=1000, strict=True)
 
 
 class ActionAnalysisRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    snapshot: dict
-    rules: dict
+    snapshot: dict[str, Any]
+    rules: dict[str, Any]
     subject: str = Field(min_length=1, max_length=500)
     action: str = Field(min_length=1, max_length=500)
     object: str = Field(min_length=1, max_length=500)
-    customer_context: dict | None = None
+    customer_context: dict[str, Any] | None = None
     as_of: str | None = Field(default=None, max_length=10)
-    assumptions: list[dict] = Field(default_factory=list)
+    assumptions: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ClaimDiagnosticRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    snapshot: dict
-    rules: dict
-    claim: dict
-    registry: dict
-    customer_context: dict | None = None
+    snapshot: dict[str, Any]
+    rules: dict[str, Any]
+    claim: dict[str, Any]
+    registry: dict[str, Any]
+    customer_context: dict[str, Any] | None = None
     as_of: str | None = Field(default=None, max_length=10)
 
 
@@ -120,7 +121,7 @@ nli_service = LocalNliService(os.environ.get("GROUNDED_NLI_MODEL_DIR"))
 
 
 @app.post("/v1/verify")
-def verify_answer(request: GroundedVerificationRequest) -> dict:
+def verify_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
     request = _validated_request(request)
     try:
         return verify(request.answer, request.policy_text(), request.question,
@@ -131,7 +132,7 @@ def verify_answer(request: GroundedVerificationRequest) -> dict:
 
 
 @app.post("/v1/model-review")
-def model_review(request: GroundedVerificationRequest) -> dict:
+def model_review(request: GroundedVerificationRequest) -> dict[str, Any]:
     request = _validated_request(request)
     try:
         return review_with_models(request.answer, request.policy_text(), request.question, grounding_service, nli_service,
@@ -157,7 +158,7 @@ def _validated_request(request: GroundedVerificationRequest) -> GroundedVerifica
 
 
 @app.post("/v1/duration-comparison")
-def duration_comparison(request: DurationComparisonRequest) -> dict:
+def duration_comparison(request: DurationComparisonRequest) -> dict[str, Any]:
     try:
         return compare_durations(request.claim, request.policy)
     except (ValueError, TypeError) as error:
@@ -165,7 +166,7 @@ def duration_comparison(request: DurationComparisonRequest) -> dict:
 
 
 @app.post("/v1/ensemble-diagnostic")
-def ensemble_diagnostic(request: GroundingDiagnosticRequest) -> dict:
+def ensemble_diagnostic(request: GroundingDiagnosticRequest) -> dict[str, Any]:
     try:
         return diagnose_ensemble(grounding_service, nli_service, request.evidence, request.claim, chunked=request.chunked)
     except ValueError as error:
@@ -177,7 +178,7 @@ def ensemble_diagnostic(request: GroundingDiagnosticRequest) -> dict:
 
 
 @app.post("/v1/grounding-diagnostic")
-def grounding_diagnostic(request: GroundingDiagnosticRequest) -> dict:
+def grounding_diagnostic(request: GroundingDiagnosticRequest) -> dict[str, Any]:
     try:
         return grounding_service.score(request.evidence, request.claim, chunked=request.chunked)
     except ValueError as error:
@@ -189,7 +190,7 @@ def grounding_diagnostic(request: GroundingDiagnosticRequest) -> dict:
 
 
 @app.post("/v1/replay")
-def replay(request: ReplayRequest) -> dict:
+def replay(request: ReplayRequest) -> dict[str, Any]:
     try:
         return replay_report(request.report, request.request)
     except (ValueError, TypeError) as error:
@@ -199,7 +200,7 @@ def replay(request: ReplayRequest) -> dict:
 
 
 @app.post("/v1/snapshot-diff")
-def snapshot_diff(request: SnapshotDiffRequest) -> dict:
+def snapshot_diff(request: SnapshotDiffRequest) -> dict[str, Any]:
     try:
         return compare_snapshots(request.before, request.after, request.before_rules, request.after_rules)
     except (ValueError, KeyError, TypeError) as error:
@@ -207,7 +208,7 @@ def snapshot_diff(request: SnapshotDiffRequest) -> dict:
 
 
 @app.post("/v1/snapshot-review")
-def snapshot_review(request: SnapshotReviewRequest) -> dict:
+def snapshot_review(request: SnapshotReviewRequest) -> dict[str, Any]:
     try:
         return review_snapshot(request.snapshot, request.rules, request.answer, action=request.action,
                                index_path=Path(request.index_path) if request.index_path else None,
@@ -220,7 +221,7 @@ def snapshot_review(request: SnapshotReviewRequest) -> dict:
 
 
 @app.post("/v1/evidence")
-def inspect_evidence(request: EvidenceRequest) -> dict:
+def inspect_evidence(request: EvidenceRequest) -> dict[str, Any]:
     try:
         snapshot = validate_draft_snapshot(request.snapshot)
         return close_evidence(snapshot, request.rules, request.clause_ids, request.action, request.max_depth)
@@ -229,7 +230,7 @@ def inspect_evidence(request: EvidenceRequest) -> dict:
 
 
 @app.post("/v1/eval")
-def evaluate(request: EvaluationRequest) -> dict:
+def evaluate(request: EvaluationRequest) -> dict[str, Any]:
     try:
         result = evaluate_suite(yaml.safe_load(request.suite))
         if request.gates is not None:
@@ -240,7 +241,7 @@ def evaluate(request: EvaluationRequest) -> dict:
 
 
 @app.post("/v1/review-agreement")
-def review_agreement(request: ReviewAgreementRequest) -> dict:
+def review_agreement(request: ReviewAgreementRequest) -> dict[str, Any]:
     try:
         return compare_reviews(request.left, request.right)
     except (ValueError, TypeError) as error:
@@ -248,7 +249,7 @@ def review_agreement(request: ReviewAgreementRequest) -> dict:
 
 
 @app.post("/v1/search")
-def search(request: SearchRequest) -> dict:
+def search(request: SearchRequest) -> dict[str, Any]:
     try:
         return search_index(request.snapshot, Path(request.index_path), request.query,
                             request.limit, request.rules, request.action)
@@ -259,7 +260,7 @@ def search(request: SearchRequest) -> dict:
 
 
 @app.post("/v1/action-analysis")
-def action_analysis(request: ActionAnalysisRequest) -> dict:
+def action_analysis(request: ActionAnalysisRequest) -> dict[str, Any]:
     try:
         return analyze_action(request.snapshot, request.rules, request.subject, request.action,
                               request.object, request.customer_context, request.as_of, request.assumptions)
@@ -268,7 +269,7 @@ def action_analysis(request: ActionAnalysisRequest) -> dict:
 
 
 @app.post("/v1/claim-diagnostic")
-def claim_diagnostic(request: ClaimDiagnosticRequest) -> dict:
+def claim_diagnostic(request: ClaimDiagnosticRequest) -> dict[str, Any]:
     try:
         return diagnose_claim(request.snapshot, request.rules, request.claim, request.registry,
                               request.customer_context, request.as_of)
