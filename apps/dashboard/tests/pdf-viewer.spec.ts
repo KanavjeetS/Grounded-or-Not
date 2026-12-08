@@ -26,7 +26,7 @@ test('checks the source hash and renders the cited PDF pages locally', async ({ 
   await page.locator('#action').fill('refund');
   await page.getByRole('button', { name: 'Inspect evidence', exact: true }).click();
   await expect(page.getByText('Reference to section 9.1 is missing in c1.')).toBeVisible();
-  await expect(page.getByText('DOCX path 1/0/0/0', { exact: false })).toBeVisible();
+  await expect(page.getByText('structural path 1/0/0/0', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'View source page' }).nth(1).click();
   const source = page.locator('#source-pdf');
   await source.setInputFiles({ name: 'wrong.pdf', mimeType: 'application/pdf', buffer: Buffer.from('incorrect file') });

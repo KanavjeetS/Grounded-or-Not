@@ -1,4 +1,4 @@
-"""Build draft snapshots from text, PDF, and DOCX source documents.
+"""Build draft snapshots from text, PDF, DOCX, and HTML source documents.
 
 The text parser uses provisional paragraph and numbered-heading boundaries. Rule extraction,
 review and publication are separate stages that have not been implemented yet.
@@ -117,9 +117,9 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False) -> dict
     files = [path for path in entries if path.is_file()]
     if not files:
         raise ValueError("The policy directory contains no documents.")
-    allowed = {".txt", ".pdf", ".docx"} if include_pdf else {".txt"}
+    allowed = {".txt", ".pdf", ".docx", ".html", ".htm"} if include_pdf else {".txt"}
     if any(path.suffix.lower() not in allowed for path in files):
-        raise ValueError("Only UTF-8 .txt" + (", .pdf, and .docx" if include_pdf else "") + " policy documents are supported by this compiler.")
+        raise ValueError("Only UTF-8 .txt" + (", .pdf, .docx, .html, and .htm" if include_pdf else "") + " policy documents are supported by this compiler.")
 
     documents = []
     clauses = []
@@ -148,6 +148,9 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False) -> dict
         elif path.suffix.lower() == ".docx":
             from grounded.docx_ingest import extract_docx
             text, block_ranges = extract_docx(source, name)
+        elif path.suffix.lower() in {".html", ".htm"}:
+            from grounded.html_ingest import extract_html
+            text, block_ranges = extract_html(source, name)
         else:
             # Decode bytes directly to retain CRLF and every source character.
             text = source.decode("utf-8")
@@ -157,7 +160,8 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False) -> dict
         if page_ranges is not None:
             document.update({"source_sha256": sha256(source).hexdigest(), "pages": page_ranges})
         if block_ranges is not None:
-            document.update({"source_sha256": sha256(source).hexdigest(), "blocks": block_ranges})
+            document.update({"source_sha256": sha256(source).hexdigest(), "blocks": block_ranges,
+                             "format": "docx" if path.suffix.lower() == ".docx" else "html"})
         documents.append(document)
         if page_ranges is not None:
             parts = [(page["page"], None, page["chars"][0], text[slice(*page["chars"])]) for page in page_ranges]
@@ -187,7 +191,8 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False) -> dict
 
     snapshot = {
         "schema_version": "0.1",
-        "compiler": ("docx-clauses-0.1" if any(path.suffix.lower() == ".docx" for path in files) else
+        "compiler": ("html-clauses-0.1" if any(path.suffix.lower() in {".html", ".htm"} for path in files) else
+                     "docx-clauses-0.1" if any(path.suffix.lower() == ".docx" for path in files) else
                      "pdf-clauses-0.2" if any(path.suffix.lower() == ".pdf" for path in files) else "text-clauses-0.2"),
         "status": "draft",
         "documents": documents,
@@ -197,8 +202,10 @@ def compile_text_policies(directory: Path, *, include_pdf: bool = False) -> dict
     }
     if any(path.suffix.lower() == ".pdf" for path in files):
         snapshot["limitations"].append("PDF text extraction is not layout-aware; OCR and visual verification are not available")
-    if snapshot["compiler"] == "docx-clauses-0.1":
+    if any(path.suffix.lower() == ".docx" for path in files):
         snapshot["limitations"].append("DOCX extraction excludes headers, footers, footnotes, comments, tracked revisions, text boxes and drawings")
+    if any(path.suffix.lower() in {".html", ".htm"} for path in files):
+        snapshot["limitations"].append("HTML extraction uses semantic text blocks; CSS layout, external resources, script-generated content and visual rendering are not evaluated")
     encoded = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     snapshot["snapshot_id"] = f"sha256:{sha256(encoded).hexdigest()}"
     return snapshot
@@ -262,8 +269,8 @@ def validate_rules(rule_set: dict, snapshot: dict) -> list[str]:
 
 def validate_draft_snapshot(snapshot: dict) -> dict:
     """Check the content hash and text spans of a supported draft snapshot."""
-    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2", "docx-clauses-0.1"}:
-        raise ValueError("Expected a draft snapshot from a supported text compiler.")
+    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2", "docx-clauses-0.1", "html-clauses-0.1"}:
+        raise ValueError("Expected a draft snapshot from a supported policy compiler.")
     claimed_id = snapshot.get("snapshot_id")
     content = {key: value for key, value in snapshot.items() if key != "snapshot_id"}
     canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -280,7 +287,8 @@ def validate_draft_snapshot(snapshot: dict) -> dict:
                 raise ValueError("Document content hash does not match.")
             if "pages" in document:
                 pages = document["pages"]
-                if (snapshot["compiler"] not in {"pdf-text-0.1", "pdf-clauses-0.2", "docx-clauses-0.1"} or not isinstance(pages, list) or not pages or
+                if (snapshot["compiler"] not in {"pdf-text-0.1", "pdf-clauses-0.2", "docx-clauses-0.1", "html-clauses-0.1"} or
+                    not isinstance(pages, list) or not pages or
                     not isinstance(document.get("source_sha256"), str) or
                     not re.fullmatch(r"[0-9a-f]{64}", document["source_sha256"])):
                     raise ValueError("Invalid PDF page mapping.")
@@ -297,22 +305,29 @@ def validate_draft_snapshot(snapshot: dict) -> dict:
                     raise ValueError("Invalid PDF page mapping.")
             if "blocks" in document:
                 blocks = document["blocks"]
-                if (snapshot["compiler"] != "docx-clauses-0.1" or "pages" in document or not isinstance(blocks, list) or not blocks or
+                inferred_format = document.get("format", "docx" if snapshot["compiler"] == "docx-clauses-0.1" else None)
+                format_compiler_invalid = (inferred_format == "docx" and snapshot["compiler"] not in {"docx-clauses-0.1", "html-clauses-0.1"} or
+                                           inferred_format == "html" and snapshot["compiler"] != "html-clauses-0.1")
+                if (inferred_format not in {"docx", "html"} or format_compiler_invalid or
+                    "pages" in document or not isinstance(blocks, list) or not blocks or
                     not isinstance(document.get("source_sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", document["source_sha256"])):
                     raise ValueError("Invalid DOCX block mapping.")
                 expected_start, seen_paths = 0, set()
                 for block in blocks:
                     path, (start, end) = block["path"], block["chars"]
-                    if (not isinstance(path, list) or not path or len(path) % 3 != 1 or any(type(part) is not int or part < 0 for part in path) or
+                    path_shape_invalid = (not isinstance(path, list) or not path or
+                                          (inferred_format == "docx" and len(path) % 3 != 1) or
+                                          any(type(part) is not int or part < 0 for part in path))
+                    if (path_shape_invalid or
                         tuple(path) in seen_paths or type(start) is not int or type(end) is not int or
                         start != expected_start or not start < end <= len(text) or not text[start:end].strip()):
-                        raise ValueError("Invalid DOCX block mapping.")
+                        raise ValueError(f"Invalid {inferred_format.upper()} block mapping.")
                     seen_paths.add(tuple(path))
                     expected_start = end + 2
                     if block is not blocks[-1] and text[end:end + 2] != "\n\n":
-                        raise ValueError("Invalid DOCX block mapping.")
+                        raise ValueError(f"Invalid {inferred_format.upper()} block mapping.")
                 if end != len(text):
-                    raise ValueError("Invalid DOCX block mapping.")
+                    raise ValueError(f"Invalid {inferred_format.upper()} block mapping.")
             documents[document_id] = text
             document_records[document_id] = document
         clause_ids = set()
@@ -336,7 +351,7 @@ def validate_draft_snapshot(snapshot: dict) -> dict:
                 path = clause.get("source_path")
                 if (not isinstance(path, list) or any(type(part) is not int for part in path) or
                     not any(block["path"] == path and block["chars"][0] <= start < end <= block["chars"][1] for block in document["blocks"])):
-                    raise ValueError("Clause path does not match its DOCX source span.")
+                    raise ValueError("Clause path does not match its structural source span.")
             elif "source_path" in clause:
                 raise ValueError("Non-DOCX clause cannot have a DOCX source path.")
             clause_ids.add(clause_id)
@@ -348,5 +363,5 @@ def validate_draft_snapshot(snapshot: dict) -> dict:
 
 
 def read_draft_snapshot(path: Path) -> dict:
-    """Read a local snapshot produced by the text compiler and check integrity."""
+    """Read a local draft snapshot and check integrity."""
     return validate_draft_snapshot(json.loads(path.read_text(encoding="utf-8")))

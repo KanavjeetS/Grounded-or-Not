@@ -180,7 +180,7 @@ def compile_policy(
     out: Path = typer.Option(..., "--out", help="New snapshot JSON file."),
     no_rules: bool = typer.Option(False, "--no-rules", help="Create an unapproved draft without extracted rules."),
 ) -> None:
-    """Compile text, text-based PDF, and DOCX policies into an unapproved draft snapshot."""
+    """Compile text, text-based PDF, DOCX, and HTML policies into an unapproved draft snapshot."""
     if not no_rules:
         typer.echo("Rule extraction is not available. Use --no-rules to create a draft.", err=True)
         raise typer.Exit(2)
