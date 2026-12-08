@@ -2,11 +2,17 @@
 
 from collections import defaultdict
 import json
+from typing import Any
 
 from grounded.policy import validate_draft_snapshot, validate_rules
 
 
-def compare_snapshots(before: dict, after: dict, before_rules: dict | None = None, after_rules: dict | None = None) -> dict:
+def compare_snapshots(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    before_rules: dict[str, Any] | None = None,
+    after_rules: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Match equal clause text within a document, preserving repeated occurrences.
 
     Changed text is represented as an addition and a removal. This does not infer
@@ -17,6 +23,7 @@ def compare_snapshots(before: dict, after: dict, before_rules: dict | None = Non
     if (before_rules is None) != (after_rules is None):
         raise ValueError("Both before and after rule sets are required for rule comparison.")
     if before_rules is not None:
+        assert after_rules is not None
         for label, rules, snapshot in (("before", before_rules, before), ("after", after_rules, after)):
             errors = validate_rules(rules, snapshot)
             if errors:
@@ -41,15 +48,15 @@ def compare_snapshots(before: dict, after: dict, before_rules: dict | None = Non
             document_diff["after_metadata"] = new.get("metadata") if new else None
         documents.append(document_diff)
 
-    def groups(snapshot):
-        grouped = defaultdict(list)
+    def groups(snapshot: dict[str, Any]) -> dict[tuple[str, str], list[dict[str, Any]]]:
+        grouped: defaultdict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
         for clause in snapshot["clauses"]:
             grouped[(clause["document_id"], clause["text"])].append(clause)
         for clauses in grouped.values():
             clauses.sort(key=lambda clause: (clause["chars"], clause["clause_id"]))
         return grouped
 
-    def reference(clause):
+    def reference(clause: dict[str, Any]) -> dict[str, Any]:
         result = {"clause": clause["clause_id"], "document": clause["document_id"],
                   "chars": clause["chars"], "text": clause["text"]}
         if "page" in clause:
@@ -59,28 +66,34 @@ def compare_snapshots(before: dict, after: dict, before_rules: dict | None = Non
         return result
 
     old_groups, new_groups = groups(before), groups(after)
-    added, removed, retained = [], [], []
+    added: list[dict[str, Any]] = []
+    removed: list[dict[str, Any]] = []
+    retained: list[dict[str, Any]] = []
     for key in sorted(old_groups.keys() | new_groups.keys()):
         old, new = old_groups.get(key, []), new_groups.get(key, [])
         shared = min(len(old), len(new))
         retained.extend({"before": reference(old[index]), "after": reference(new[index])} for index in range(shared))
         removed.extend(reference(clause) for clause in old[shared:])
         added.extend(reference(clause) for clause in new[shared:])
-    def sort_key(item):
+    def sort_key(item: dict[str, Any]) -> tuple[Any, ...]:
         return (item["document"], item["chars"], item["clause"])
     added.sort(key=sort_key)
     removed.sort(key=sort_key)
     retained.sort(key=lambda item: sort_key(item["before"]))
-    result = {"schema_version": "0.1", "before_snapshot": before["snapshot_id"], "after_snapshot": after["snapshot_id"],
+    result: dict[str, Any] = {"schema_version": "0.1", "before_snapshot": before["snapshot_id"], "after_snapshot": after["snapshot_id"],
             "snapshot_status": "draft", "matching": "exact_text_within_document_by_occurrence",
             "impact_computed": False, "documents": documents,
             "clauses": {"added": added, "removed": removed, "retained": retained}}
     if before_rules is not None:
-        def encoded(value):
+        assert after_rules is not None
+
+        def encoded(value: Any) -> str:
             return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
-        def changes(old_items, new_items, name):
-            output = []
+        def changes(
+            old_items: dict[str, Any], new_items: dict[str, Any], name: str
+        ) -> list[dict[str, Any]]:
+            output: list[dict[str, Any]] = []
             for identifier in sorted(old_items.keys() | new_items.keys()):
                 old, new = old_items.get(identifier), new_items.get(identifier)
                 status = ("added" if old is None else "removed" if new is None else

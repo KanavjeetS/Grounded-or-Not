@@ -24,7 +24,7 @@ jobs:
       - name: Lint Python
         run: uv run --locked --extra dev --extra server ruff check .
       - name: Type-check shared Python contracts
-        run: uv run --locked --extra dev --extra server mypy --strict packages/core/grounded/contracts.py packages/core/grounded/ci_output.py packages/core/grounded/aggregation.py packages/core/grounded/replay.py packages/core/grounded/normalization.py packages/core/grounded/segmentation.py
+        run: uv run --locked --extra dev --extra server mypy --strict packages/core/grounded/contracts.py packages/core/grounded/ci_output.py packages/core/grounded/aggregation.py packages/core/grounded/replay.py packages/core/grounded/normalization.py packages/core/grounded/segmentation.py packages/core/grounded/policy_diff.py
       - name: Run Python tests with PowerShell
         if: runner.os == 'Windows'
         shell: pwsh
