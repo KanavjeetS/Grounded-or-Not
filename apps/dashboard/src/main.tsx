@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import sample from '../../../packages/core/grounded/sample_report.json';
+import { parseReport } from './contracts/report';
+import type { GroundedVerificationReport } from './contracts/report.generated';
 import EvidenceExplorer from './EvidenceExplorer';
 import EvaluationPanel from './EvaluationPanel';
 import SnapshotDiff from './SnapshotDiff';
@@ -9,14 +11,13 @@ import DurationComparator from './DurationComparator';
 import ReviewAgreement from './ReviewAgreement';
 import './style.css';
 
-type Report = {
-  answer: string;
-  answer_verdict: string;
-  segmentation?: { method: string; reason: string };
-  claims: { claim_id: string; text: string; verdict: string; evidence: { clause: string; role: string; text: string }[]; no_evidence_reason?: string; candidate_retrieval?: { status: string; total_clauses: number; candidates: { clause: string; text: string; chars: [number, number] }[] }; slots?: { durations?: { text: string; value: number; unit: string; comparator: string | null; anchor: string | null }[] } }[];
-  provenance: { snapshot: string; degraded: boolean };
-};
 type ModelObservation = { claim_id: string; status: string; reason?: string; signals?: { support: { score: number }; nli: { scores: Record<string, number> } } };
+
+function isModelReview(value: unknown): value is { report: unknown; model_analysis: { observations: ModelObservation[] } } {
+  if (typeof value !== 'object' || value === null || !('report' in value) || !('model_analysis' in value)) return false;
+  const analysis = value.model_analysis;
+  return typeof analysis === 'object' && analysis !== null && 'observations' in analysis && Array.isArray(analysis.observations);
+}
 
 function label(value: string) {
   return value.toLowerCase().replaceAll('_', ' ');
@@ -26,7 +27,7 @@ function App() {
   const [policy, setPolicy] = useState('Unused items in original packaging can be returned within 14 days of delivery. Final-sale and clearance items are not refundable.');
   const [question, setQuestion] = useState('Can I return my clearance jacket for a refund?');
   const [answer, setAnswer] = useState(sample.answer);
-  const [report, setReport] = useState<Report>(sample);
+  const [report, setReport] = useState<GroundedVerificationReport>(() => parseReport(sample));
   const [isSample, setIsSample] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -48,9 +49,14 @@ function App() {
         body: JSON.stringify(request),
       });
       if (!response.ok) throw new Error(`Verification request failed (${response.status}).`);
-      const body = await response.json();
-      setReport(modelReview ? body.report : body);
-      if (modelReview) setObservations(body.model_analysis.observations);
+      const body: unknown = await response.json();
+      if (modelReview) {
+        if (!isModelReview(body)) throw new Error('The model-review service returned an invalid response.');
+        setReport(parseReport(body.report));
+        setObservations(body.model_analysis.observations);
+      } else {
+        setReport(parseReport(body));
+      }
       setLastRequest(request);
       setIsSample(false);
     } catch (cause) {
@@ -89,7 +95,7 @@ function App() {
       {report.segmentation && <p className="sub">Claim segmentation: {label(report.segmentation.method)}. {report.segmentation.reason}</p>}
       {report.claims.map(claim => <div key={claim.claim_id}><div className="claim"><span className="dot"/><div><strong>{label(claim.verdict)}</strong><p>{claim.text}</p></div></div>{claim.no_evidence_reason && <p className="sub">{claim.no_evidence_reason}</p>}{!!claim.slots?.durations?.length && <><p className="label">EXTRACTED DURATIONS</p><ul className="slots">{claim.slots.durations.map((duration, index) => <li key={`${duration.text}-${index}`}><strong>“{duration.text}”</strong> · {duration.comparator ? `${duration.comparator} ` : ''}{duration.value} {label(duration.unit)}{duration.anchor ? ` · anchor: ${duration.anchor}` : ''}</li>)}</ul></>}{claim.evidence.map(evidence => <div className="evidence" key={`${evidence.clause}-${evidence.role}`}><span>{evidence.clause} · {evidence.role}</span><blockquote>{evidence.text}</blockquote></div>)}</div>)}
       {observations.length > 0 && <><p className="label">EXPERIMENTAL MODEL OBSERVATIONS</p><p className="sub">Scores use the full supplied policy and provisional claims. They are uncalibrated, can miss context and do not change the verdict.</p>{observations.map(item => <div className="evidence" key={item.claim_id}><span>{item.claim_id} · {item.status}</span>{item.reason && <p className="sub">{item.reason}</p>}{item.signals && <><p>Support: {item.signals.support.score.toFixed(4)}</p>{Object.entries(item.signals.nli.scores).map(([name, value]) => <p key={name}>{name}: {value.toFixed(4)}</p>)}</>}</div>)}</>}
-      {report.claims.map(claim => claim.candidate_retrieval && <details key={`candidates-${claim.claim_id}`}><summary>Policy candidates for review ({claim.candidate_retrieval.total_clauses} paragraphs)</summary><p className="sub">These are unranked policy paragraphs. Their relevance and meaning have not been verified.</p>{claim.candidate_retrieval.status === 'limit_exceeded' ? <p className="sub">The policy exceeds the 200-paragraph exhaustive limit.</p> : claim.candidate_retrieval.candidates.map(candidate => <div className="evidence" key={candidate.clause}><span>Characters {candidate.chars[0]}–{candidate.chars[1]}</span><blockquote>{candidate.text}</blockquote></div>)}</details>)}
+      {report.claims.map(claim => claim.candidate_retrieval && <details key={`candidates-${claim.claim_id}`}><summary>Policy candidates for review ({claim.candidate_retrieval.total_clauses} paragraphs)</summary><p className="sub">These are unranked policy paragraphs. Their relevance and meaning have not been verified.</p>{claim.candidate_retrieval.status === 'limit_exceeded' ? <p className="sub">The policy exceeds the 200-paragraph exhaustive limit.</p> : claim.candidate_retrieval.candidates.map(candidate => <div className="evidence" key={candidate.clause}><span>Characters {String(candidate.chars[0])}–{String(candidate.chars[1])}</span><blockquote>{candidate.text}</blockquote></div>)}</details>)}
       <p className="foot">Snapshot · {report.provenance.snapshot}</p>{!isSample && <><button type="button" disabled={busy || !lastRequest} onClick={replay}>Replay locally</button>{replayStatus && <p className="sub" role="status">{replayStatus} This does not verify replay across replicas.</p>}</>}</aside></div>
     <p className="disclaimer">{isSample ? 'This example report is fixed.' : 'The current verification pipeline routes all answers to review while evidence checks are under development.'}</p>
     <EvidenceExplorer answer={answer} />
