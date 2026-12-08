@@ -1,5 +1,7 @@
 """Attach experimental model observations to a review-only answer report."""
 
+from typing import Any
+
 from grounded.ensemble_diagnostic import diagnose_ensemble
 from grounded.grounding_diagnostic import ModelUnavailable
 from grounded.verifier import verify
@@ -8,11 +10,14 @@ from grounded.verifier import verify
 MAX_MODEL_CLAIMS = 8
 
 
-def review_with_models(answer: str, policy: str, question: str, grounding_service, nli_service, *,
-                       customer_context: dict | None = None, conversation: list | None = None) -> dict:
+def review_with_models(
+    answer: str, policy: str, question: str, grounding_service: Any, nli_service: Any, *,
+    customer_context: dict[str, Any] | None = None,
+    conversation: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Score provisional claims against supplied policy; never alter the report verdict."""
     report = verify(answer, policy, question, customer_context=customer_context, conversation=conversation)
-    observations = []
+    observations: list[dict[str, Any]] = []
     stopped = False
     for index, claim in enumerate(report["claims"]):
         if index >= MAX_MODEL_CLAIMS:
