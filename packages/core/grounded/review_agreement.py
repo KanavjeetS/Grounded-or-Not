@@ -2,11 +2,12 @@
 
 from collections import Counter
 import re
+from typing import Any
 
 from grounded.evaluation import CLAIM_VERDICTS
 
 
-def _read_labels(data: dict) -> dict:
+def _read_labels(data: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
     if not isinstance(data, dict) or set(data) != {"schema_version", "dataset_id", "reviewer_id", "labels"}:
         raise ValueError("A label set must contain schema_version, dataset_id, reviewer_id and labels.")
     if data["schema_version"] != "1.0":
@@ -17,25 +18,25 @@ def _read_labels(data: dict) -> dict:
         raise ValueError("Reviewer ID must be a nonempty string of at most 100 characters.")
     if not isinstance(data["labels"], list) or not 1 <= len(data["labels"]) <= 100000:
         raise ValueError("Labels must be a nonempty array of at most 100000 entries.")
-    indexed = {}
+    indexed: dict[tuple[str, str], dict[str, Any]] = {}
     for item in data["labels"]:
         if not isinstance(item, dict) or set(item) != {"case_id", "claim_id", "claim_sha256", "label"}:
             raise ValueError("Each label must contain case_id, claim_id, claim_sha256 and label.")
-        for key in ("case_id", "claim_id"):
-            if not isinstance(item[key], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}", item[key]):
-                raise ValueError(f"Invalid {key} in label set.")
+        for field in ("case_id", "claim_id"):
+            if not isinstance(item[field], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}", item[field]):
+                raise ValueError(f"Invalid {field} in label set.")
         if not isinstance(item["claim_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", item["claim_sha256"]):
             raise ValueError("Claim SHA-256 must be a lowercase hexadecimal digest.")
         if not isinstance(item["label"], str) or item["label"] not in CLAIM_VERDICTS:
             raise ValueError("A claim label is not recognized.")
-        key = (item["case_id"], item["claim_id"])
-        if key in indexed:
+        identity = (item["case_id"], item["claim_id"])
+        if identity in indexed:
             raise ValueError("A claim can occur only once per reviewer.")
-        indexed[key] = item
+        indexed[identity] = item
     return indexed
 
 
-def compare_reviews(left: dict, right: dict) -> dict:
+def compare_reviews(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
     """Return nominal Cohen's kappa, disagreement, and coverage for two label sets.
 
     The dataset and claim hashes bind labels to the same proposed items, but do
@@ -51,7 +52,9 @@ def compare_reviews(left: dict, right: dict) -> dict:
     for key in shared:
         if a[key]["claim_sha256"] != b[key]["claim_sha256"]:
             raise ValueError(f"Claim digest differs for {key[0]}/{key[1]}.")
-    confusion = {label: {other: 0 for other in CLAIM_VERDICTS} for label in CLAIM_VERDICTS}
+    confusion: dict[str, dict[str, int]] = {
+        label: {other: 0 for other in CLAIM_VERDICTS} for label in CLAIM_VERDICTS
+    }
     for key in shared:
         confusion[a[key]["label"]][b[key]["label"]] += 1
     count = len(shared)
@@ -59,8 +62,13 @@ def compare_reviews(left: dict, right: dict) -> dict:
     counts_a = Counter(a[key]["label"] for key in shared)
     counts_b = Counter(b[key]["label"] for key in shared)
     expected = sum(counts_a[label] * counts_b[label] for label in CLAIM_VERDICTS) / count**2 if count else None
-    kappa = (observed - expected) / (1 - expected) if count and expected != 1 else None
-    def item_id(key):
+    if not count or expected is None or expected == 1:
+        kappa = None
+    else:
+        assert observed is not None
+        kappa = (observed - expected) / (1 - expected)
+
+    def item_id(key: tuple[str, str]) -> dict[str, str]:
         return {"case_id": key[0], "claim_id": key[1]}
     return {"schema_version": "1.0", "dataset_id": left["dataset_id"],
             "reviewers": [left["reviewer_id"], right["reviewer_id"]], "paired_claims": count,

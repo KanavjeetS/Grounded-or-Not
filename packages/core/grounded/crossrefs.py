@@ -2,27 +2,31 @@
 
 from collections import defaultdict
 import re
+from typing import Any
 
 
 _HEADING = re.compile(r"^\s*(?:(?:section|clause)\s+|§\s*)(\d+(?:\.\d+)*)\b|^\s*(\d+\.\d+(?:\.\d+)*)(?=[.)\s:]|$)|^\s*(\d+)\.(?=\s)", re.IGNORECASE)
 _REFERENCE = re.compile(r"\b(?:section|clause)\s+(\d+(?:\.\d+)*)\b|§\s*(\d+(?:\.\d+)*)\b", re.IGNORECASE)
 
 
-def propose_crossrefs(snapshot: dict) -> tuple[dict, dict]:
+def propose_crossrefs(
+    snapshot: dict[str, Any],
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
     """Suggest unreviewed edges and unresolved references from paragraph text.
 
     Only explicit singular section or clause references and section numbers at
     paragraph starts are recognized. Resolution never crosses documents.
     """
-    headings = defaultdict(list)
-    heading_spans = {}
+    headings: defaultdict[tuple[str, str], list[str]] = defaultdict(list)
+    heading_spans: dict[str, tuple[int, int]] = {}
     for clause in snapshot["clauses"]:
         match = _HEADING.match(clause["text"])
         if match:
             number = next(value for value in match.groups() if value is not None)
             headings[(clause["document_id"], number)].append(clause["clause_id"])
             heading_spans[clause["clause_id"]] = match.span()
-    edges, issues = defaultdict(list), defaultdict(list)
+    edges: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
+    issues: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
     for clause in snapshot["clauses"]:
         source = clause["clause_id"]
         for match in _REFERENCE.finditer(clause["text"]):
