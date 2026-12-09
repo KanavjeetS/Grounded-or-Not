@@ -48,6 +48,7 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
 }
 
 OPTION_CHOICES: dict[str, dict[str, list[str]]] = {
+    "index": {"engine": ["qdrant-edge", "sqlite"]},
     "check": {
         "format": ["json", "table", "junit", "sarif"],
         "fail_on": ["violation", "partial", "review"],
@@ -131,7 +132,7 @@ def build_contract() -> dict[str, Any]:
             "exit_codes": COMMAND_EXIT_CODES[name],
         })
     return {
-        "spec_version": "1.4.0",
+        "spec_version": "1.5.0",
         "program": "grounded",
         "global_parameters": [_parameter_contract("global", parameter) for parameter in command_group.params],
         "help_flags": ["--help"],

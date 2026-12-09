@@ -35,6 +35,48 @@ def test_search_returns_source_spans_and_closes_over_exceptions(indexed_refunds)
     assert search_index(snapshot, index, "unmatchedxyz")["candidates"] == []
 
 
+def test_sqlite_index_search_is_snapshot_bound_and_has_stable_scores(tmp_path):
+    source = tmp_path / "policies"
+    source.mkdir()
+    (source / "a.txt").write_text("Refunds require an item.", encoding="utf-8")
+    (source / "b.txt").write_text("Refunds require an item.", encoding="utf-8")
+    snapshot = compile_text_policies(source)
+    index = tmp_path / "sqlite-index"
+    manifest = build_index(snapshot, index, "sqlite")
+
+    assert manifest["engine"] == "sqlite-fts5-bm25"
+    assert len(manifest["index_sha256"]) == 64
+    result = search_index(snapshot, index, "REFUNDS")
+    assert result["retrieval"] == "sqlite-fts5-bm25"
+    assert result["match_count"] == 2
+    assert [item["clause"] for item in result["candidates"]] == sorted(
+        item["clause_id"] for item in snapshot["clauses"]
+    )
+    assert result["candidates"][0]["score"] > 0
+    assert search_index(snapshot, index, "***")["match_count"] == 0
+
+    database = index / "index.sqlite3"
+    database.write_bytes(database.read_bytes() + b"tampered")
+    with pytest.raises(ValueError, match="manifest"):
+        search_index(snapshot, index, "refunds")
+
+
+def test_sqlite_index_cli_selects_backend(tmp_path):
+    source = tmp_path / "policies"
+    source.mkdir()
+    (source / "policy.txt").write_text("Refunds require an item.", encoding="utf-8")
+    snapshot = compile_text_policies(source)
+    snapshot_file = tmp_path / "snapshot.json"
+    snapshot_file.write_text(json.dumps(snapshot), encoding="utf-8")
+    index = tmp_path / "cli-sqlite-index"
+    result = CliRunner().invoke(app, ["index", str(snapshot_file), "--out", str(index), "--engine", "sqlite"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["engine"] == "sqlite-fts5-bm25"
+    assert CliRunner().invoke(app, ["index", str(snapshot_file), "--out", str(tmp_path / "invalid"),
+                                    "--engine", "unknown"]).exit_code == 2
+
+
 def test_search_rejects_mismatched_snapshot_and_mutated_index(indexed_refunds, tmp_path):
     snapshot, rules, index = indexed_refunds
     other = tmp_path / "other"

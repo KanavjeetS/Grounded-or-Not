@@ -363,10 +363,11 @@ def inspect_evidence(
 def index_policy(
     snapshot: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
     out: Path = typer.Option(..., "--out", help="New local index directory."),
+    engine: str = typer.Option("qdrant-edge", "--engine", help="Index engine: qdrant-edge or sqlite."),
 ) -> None:
     """Build a draft snapshot's local lexical index."""
     try:
-        manifest = build_index(read_draft_snapshot(snapshot), out)
+        manifest = build_index(read_draft_snapshot(snapshot), out, engine)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to create index: {error}", err=True)
         raise typer.Exit(2) from error

@@ -1,5 +1,5 @@
 {
-  "spec_version": "1.4.0",
+  "spec_version": "1.5.0",
   "program": "grounded",
   "global_parameters": [
     {
@@ -1256,6 +1256,26 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "engine",
+          "kind": "option",
+          "flags": [
+            "--engine"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Index engine: qdrant-edge or sqlite.",
+          "constraints": {
+            "choices": [
+              "qdrant-edge",
+              "sqlite"
+            ]
+          },
+          "default": "qdrant-edge"
         }
       ],
       "exit_codes": {

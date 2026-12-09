@@ -21,7 +21,7 @@ def test_cli_contract_matches_registered_commands_and_schema():
     assert committed == contract
     names = [command["name"] for command in contract["commands"]]
     assert len(names) == len(set(names))
-    assert contract["spec_version"] == "1.4.0"
+    assert contract["spec_version"] == "1.5.0"
     assert "--version" in [
         flag for parameter in contract["global_parameters"] for flag in parameter["flags"]
     ]
@@ -41,6 +41,7 @@ def test_cli_contract_exposes_value_ranges_choices_and_path_rules():
         return next(item for item in commands[command_name]["parameters"] if item["name"] == parameter_name)
 
     assert parameter("check", "format")["constraints"]["choices"] == ["json", "table", "junit", "sarif"]
+    assert parameter("index", "engine")["constraints"]["choices"] == ["qdrant-edge", "sqlite"]
     assert parameter("check", "fail_on")["constraints"]["choices"] == ["violation", "partial", "review"]
     assert parameter("search", "limit")["constraints"] == {"minimum": 1, "maximum": 1000}
     assert parameter("benchmark-factcg", "threshold")["constraints"] == {"minimum": 0, "maximum": 1}

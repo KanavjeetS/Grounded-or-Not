@@ -5,6 +5,7 @@ text. Search checks each indexed point against the supplied draft snapshot.
 """
 
 from importlib.metadata import version
+import hashlib
 import json
 from pathlib import Path
 from typing import Any, cast
@@ -17,6 +18,7 @@ from qdrant_edge import (
 
 from grounded.evidence import close_evidence
 from grounded.policy import validate_draft_snapshot
+from grounded.retrieval_sqlite import build_sqlite_index, search_sqlite_index, SQLITE_INDEX_VERSION
 from grounded.serialization import load_json
 
 
@@ -28,12 +30,23 @@ def _clauses(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     return sorted(snapshot["clauses"], key=lambda clause: clause["clause_id"])
 
 
-def build_index(snapshot: dict[str, Any], directory: Path) -> dict[str, Any]:
+def build_index(snapshot: dict[str, Any], directory: Path, engine: str = "qdrant-edge") -> dict[str, Any]:
     """Create a new local index; an existing destination is never replaced."""
     validate_draft_snapshot(snapshot)
+    if engine not in ("qdrant-edge", "sqlite"):
+        raise ValueError("Index engine must be 'qdrant-edge' or 'sqlite'.")
+    clauses = _clauses(snapshot)
+    if engine == "sqlite":
+        sqlite_meta = build_sqlite_index(clauses, directory)
+        manifest: dict[str, Any] = {"index_version": INDEX_VERSION, "engine": "sqlite-fts5-bm25",
+                    "engine_version": sqlite_meta["engine_version"], "snapshot_id": snapshot["snapshot_id"],
+                    "clause_count": len(clauses), "index_sha256": sqlite_meta["index_sha256"]}
+        with (directory / "manifest.json").open("x", encoding="utf-8", newline="\n") as file:
+            json.dump(manifest, file, indent=2, sort_keys=True)
+            file.write("\n")
+        return manifest
     if version("qdrant-edge-py") != EDGE_VERSION:
         raise RuntimeError(f"Qdrant Edge {EDGE_VERSION} is required to build this index.")
-    clauses = _clauses(snapshot)
     directory.mkdir()
     config = EdgeConfig(vectors={"placeholder": EdgeVectorParams(size=1, distance=Distance.Cosine)})
     try:
@@ -51,7 +64,7 @@ def build_index(snapshot: dict[str, Any], directory: Path) -> dict[str, Any]:
             raise RuntimeError("Unable to populate the Qdrant index.") from error
     finally:
         shard.close()
-    manifest: dict[str, Any] = {"index_version": INDEX_VERSION, "engine": "qdrant-edge-bm25", "engine_version": EDGE_VERSION,
+    manifest = {"index_version": INDEX_VERSION, "engine": "qdrant-edge-bm25", "engine_version": EDGE_VERSION,
                 "snapshot_id": snapshot["snapshot_id"], "clause_count": len(clauses)}
     with (directory / "manifest.json").open("x", encoding="utf-8", newline="\n") as file:
         json.dump(manifest, file, indent=2, sort_keys=True)
@@ -71,71 +84,88 @@ def search_index(
         raise ValueError("Search limit must be between 1 and 1000.")
     manifest = load_json((directory / "manifest.json").read_text(encoding="utf-8"))
     clauses = _clauses(snapshot)
-    expected = {"index_version": INDEX_VERSION, "engine": "qdrant-edge-bm25", "engine_version": EDGE_VERSION,
-                "snapshot_id": snapshot["snapshot_id"], "clause_count": len(clauses)}
-    if manifest != expected or version("qdrant-edge-py") != EDGE_VERSION:
+    common = {"index_version": INDEX_VERSION, "snapshot_id": snapshot["snapshot_id"],
+              "clause_count": len(clauses)}
+    candidates: list[dict[str, Any]] = []
+    engine_name = manifest.get("engine") if isinstance(manifest, dict) else None
+    if engine_name == "sqlite-fts5-bm25":
+        index_digest = hashlib.sha256((directory / "index.sqlite3").read_bytes()).hexdigest()
+        expected = {**common, "engine": "sqlite-fts5-bm25", "engine_version": SQLITE_INDEX_VERSION,
+                    "index_sha256": index_digest}
+        if manifest != expected:
+            raise ValueError("Index manifest does not match the snapshot or required engine version.")
+        candidates, match_count = search_sqlite_index(directory, clauses, query, limit)
+        retrieval_name = "sqlite-fts5-bm25"
+    elif engine_name == "qdrant-edge-bm25":
+        expected = {**common, "engine": "qdrant-edge-bm25", "engine_version": EDGE_VERSION}
+        if manifest != expected or version("qdrant-edge-py") != EDGE_VERSION:
+            raise ValueError("Index manifest does not match the snapshot or required engine version.")
+        match_count = 0
+        retrieval_name = "qdrant-edge-bm25"
+    else:
         raise ValueError("Index manifest does not match the snapshot or required engine version.")
-    try:
-        with FileLock(str(directory / ".grounded-search.lock"), timeout=30):
-            try:
-                shard = EdgeShard.load(str(directory / "shard"))
-            except Exception as error:
-                raise RuntimeError("Unable to open the Qdrant index.") from error
-            try:
-                info = shard.info()
-                if info.points_count != len(clauses):
-                    raise ValueError("Index point count does not match the snapshot.")
-                text_index = info.payload_schema.get("text")
-                params = text_index.params if text_index else None
-                if (not text_index or text_index.data_type != PayloadSchemaType.Text or
-                    not isinstance(params, TextIndexParams) or
-                    params.tokenizer != TokenizerType.Word or params.lowercase is not True or
-                    params.scoring is None or params.scoring.type != TextScoringType.Bm25 or
-                    any(getattr(params, field) is not None for field in
-                        ("min_token_len", "max_token_len", "ascii_folding", "stopwords", "stemmer", "nested")) or
-                    text_index.points > len(clauses)):
-                    raise ValueError("Index text configuration does not match the required BM25 settings.")
-                records = shard.retrieve(list(range(1, len(clauses) + 1)), with_payload=True, with_vector=False)
-                payloads = {record.id: record.payload for record in records}
-                for index, clause in enumerate(clauses, start=1):
-                    if payloads.get(index) != {"clause": clause["clause_id"], "text": clause["text"]}:
-                        raise ValueError("Index content does not match the snapshot.")
-                # Fetch every lexical match before truncating so ties are resolved
-                # by clause ID instead of the index's internal ordering.
-                matches = shard.query(QueryRequest(query=TextQuery("text", query), limit=len(clauses), with_payload=True))
-                for point in matches:
-                    if not isinstance(point.payload, dict) or not isinstance(point.payload.get("clause"), str):
-                        raise ValueError("Index search returned an invalid clause payload.")
-                ranked = sorted(
-                    matches,
-                    key=lambda point: (
-                        -round(float(point.score), 6), cast(dict[str, Any], point.payload)["clause"]
-                    ),
-                )
-                by_id = {clause["clause_id"]: clause for clause in clauses}
-                candidates: list[dict[str, Any]] = []
-                for match in ranked[:limit]:
-                    if not isinstance(match.payload, dict):
-                        raise ValueError("Index search returned an invalid clause payload.")
-                    clause = by_id[match.payload["clause"]]
-                    candidates.append({"clause": clause["clause_id"], "document": clause["document_id"],
-                                       "chars": clause["chars"], "text": clause["text"],
-                                       "score": round(float(match.score), 6)})
-                    if "page" in clause:
-                        candidates[-1]["page"] = clause["page"]
-                    if "source_path" in clause:
-                        candidates[-1]["source_path"] = clause["source_path"]
-            except ValueError:
-                raise
-            except Exception as error:
-                raise RuntimeError("Unable to query the Qdrant index.") from error
-            finally:
-                shard.close()
-    except Timeout as error:
-        raise RuntimeError("Timed out waiting for the local index lock.") from error
+    if retrieval_name == "qdrant-edge-bm25":
+        try:
+            with FileLock(str(directory / ".grounded-search.lock"), timeout=30):
+                try:
+                    shard = EdgeShard.load(str(directory / "shard"))
+                except Exception as error:
+                    raise RuntimeError("Unable to open the Qdrant index.") from error
+                try:
+                    info = shard.info()
+                    if info.points_count != len(clauses):
+                        raise ValueError("Index point count does not match the snapshot.")
+                    text_index = info.payload_schema.get("text")
+                    params = text_index.params if text_index else None
+                    if (not text_index or text_index.data_type != PayloadSchemaType.Text or
+                        not isinstance(params, TextIndexParams) or
+                        params.tokenizer != TokenizerType.Word or params.lowercase is not True or
+                        params.scoring is None or params.scoring.type != TextScoringType.Bm25 or
+                        any(getattr(params, field) is not None for field in
+                            ("min_token_len", "max_token_len", "ascii_folding", "stopwords", "stemmer", "nested")) or
+                        text_index.points > len(clauses)):
+                        raise ValueError("Index text configuration does not match the required BM25 settings.")
+                    records = shard.retrieve(list(range(1, len(clauses) + 1)), with_payload=True, with_vector=False)
+                    payloads = {record.id: record.payload for record in records}
+                    for index, clause in enumerate(clauses, start=1):
+                        if payloads.get(index) != {"clause": clause["clause_id"], "text": clause["text"]}:
+                            raise ValueError("Index content does not match the snapshot.")
+                    # Fetch every lexical match before truncating so ties are resolved
+                    # by clause ID instead of the index's internal ordering.
+                    matches = shard.query(QueryRequest(query=TextQuery("text", query), limit=len(clauses), with_payload=True))
+                    for point in matches:
+                        if not isinstance(point.payload, dict) or not isinstance(point.payload.get("clause"), str):
+                            raise ValueError("Index search returned an invalid clause payload.")
+                    ranked = sorted(
+                        matches,
+                        key=lambda point: (
+                            -round(float(point.score), 6), cast(dict[str, Any], point.payload)["clause"]
+                        ),
+                    )
+                    by_id = {clause["clause_id"]: clause for clause in clauses}
+                    for match in ranked[:limit]:
+                        if not isinstance(match.payload, dict):
+                            raise ValueError("Index search returned an invalid clause payload.")
+                        clause = by_id[match.payload["clause"]]
+                        candidates.append({"clause": clause["clause_id"], "document": clause["document_id"],
+                                           "chars": clause["chars"], "text": clause["text"],
+                                           "score": round(float(match.score), 6)})
+                        if "page" in clause:
+                            candidates[-1]["page"] = clause["page"]
+                        if "source_path" in clause:
+                            candidates[-1]["source_path"] = clause["source_path"]
+                    match_count = len(ranked)
+                except ValueError:
+                    raise
+                except Exception as error:
+                    raise RuntimeError("Unable to query the Qdrant index.") from error
+                finally:
+                    shard.close()
+        except Timeout as error:
+            raise RuntimeError("Timed out waiting for the local index lock.") from error
     result: dict[str, Any] = {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"],
-              "snapshot_status": snapshot["status"], "retrieval": "qdrant-edge-bm25",
-              "match_count": len(ranked), "candidate_truncated": len(ranked) > limit,
+              "snapshot_status": snapshot["status"], "retrieval": retrieval_name,
+              "match_count": match_count, "candidate_truncated": match_count > limit,
               "candidates": candidates}
     if rule_set is not None:
         seeds = [item["clause"] for item in candidates]
