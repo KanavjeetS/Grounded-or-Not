@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useRef, useState } from 'react';
 import ActionAnalyzer from './ActionAnalyzer';
 import SnapshotAnswerReview from './SnapshotAnswerReview';
+import { parseJsonStrict } from './contracts/json';
 import type { PdfTarget } from './PdfSourceViewer';
 
 const PdfSourceViewer = lazy(() => import('./PdfSourceViewer'));
@@ -46,11 +47,11 @@ export default function EvidenceExplorer({ answer }: { answer: string }) {
     setError('');
     if (!file) return;
     try {
-      const parsed: unknown = JSON.parse(await file.text());
+      const parsed = parseJsonStrict(await file.text());
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('Choose a JSON object.');
       if (currentRead === readId.current) setValue(parsed);
-    } catch {
-      if (currentRead === readId.current) setError(`Could not read ${file.name} as a JSON object.`);
+    } catch (cause) {
+      if (currentRead === readId.current) setError(cause instanceof Error ? `${file.name}: ${cause.message}` : `Could not read ${file.name} as a JSON object.`);
     }
   }
 

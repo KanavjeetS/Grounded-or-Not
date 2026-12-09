@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { PdfTarget } from './PdfSourceViewer';
+import { parseJsonStrict } from './contracts/json';
 
 type Evidence = { clause: string; document: string; page?: number; source_path?: number[]; chars: [number, number]; text: string; roles: string[] };
 type Claim = { claim_id: string; text: string; verdict: string; retrieval_status: string; reason?: string;
@@ -29,8 +30,8 @@ export default function SnapshotAnswerReview({ snapshot, rules, answer, action, 
     const current = ++requestId.current;
     setBusy(true); setError(''); setResult(null);
     try {
-      const parsedBindings: unknown = JSON.parse(bindings);
-      const parsedContext: unknown = JSON.parse(context);
+      const parsedBindings = parseJsonStrict(bindings);
+      const parsedContext = parseJsonStrict(context);
       if (!Array.isArray(parsedBindings)) throw new Error('Claim bindings must be a JSON array.');
       if (typeof parsedContext !== 'object' || parsedContext === null || Array.isArray(parsedContext)) throw new Error('Customer context must be a JSON object.');
       const response = await fetch('/v1/snapshot-review', { method: 'POST', headers: { 'Content-Type': 'application/json' },

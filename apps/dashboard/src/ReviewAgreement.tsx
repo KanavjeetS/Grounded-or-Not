@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { parseJsonStrict } from './contracts/json';
 
 type Agreement = { paired_claims: number; coverage_complete: boolean; observed_agreement: number | null; cohen_kappa: number | null;
   disagreements: { case_id: string; claim_id: string; left: string; right: string }[];
@@ -14,10 +15,10 @@ export default function ReviewAgreement() {
     requestId.current += 1; setter(null); setResult(null); setError(''); setBusy(false);
     if (!file) return;
     try {
-      const parsed: unknown = JSON.parse(await file.text());
+      const parsed = parseJsonStrict(await file.text());
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
       if (current === id.current) setter(parsed);
-    } catch { if (current === id.current) setError('Select a valid JSON label-set object.'); }
+    } catch (cause) { if (current === id.current) setError(cause instanceof Error ? cause.message : 'Select a valid JSON label-set object.'); }
   }
   async function compare(event: React.FormEvent) {
     event.preventDefault();

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { PdfTarget } from './PdfSourceViewer';
+import { parseJsonStrict } from './contracts/json';
 
 type Scenario = { facts: Record<string, unknown>; matching_rules: string[]; blocking_exceptions: string[] };
 type Analysis = {
@@ -64,11 +65,11 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
     setBusy(true);
     const currentRequest = ++requestId.current;
     try {
-      const facts: unknown = JSON.parse(context);
+      const facts = parseJsonStrict(context);
       if (typeof facts !== 'object' || facts === null || Array.isArray(facts)) throw new Error('Customer context must be a JSON object.');
-      const constraints: unknown = JSON.parse(assumptions);
+      const constraints = parseJsonStrict(assumptions);
       if (!Array.isArray(constraints)) throw new Error('Assumptions must be a JSON array.');
-      const requiredFacts: unknown = diagnostic ? JSON.parse(registry) : null;
+      const requiredFacts = diagnostic ? parseJsonStrict(registry) : null;
       if (diagnostic && (typeof requiredFacts !== 'object' || requiredFacts === null || Array.isArray(requiredFacts))) throw new Error('Required facts must be a JSON object.');
       const scope = { subject: subject.trim(), action: action.trim(), object: objectName.trim() };
       const payload = diagnostic

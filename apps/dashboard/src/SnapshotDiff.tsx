@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { parseJsonStrict } from './contracts/json';
 
 type Clause = { clause: string; document: string; page?: number; source_path?: number[]; chars: [number, number]; text: string };
 type Diff = { documents: { document: string; status: string; before_metadata?: unknown; after_metadata?: unknown }[];
@@ -26,11 +27,11 @@ export default function SnapshotDiff() {
     setter(null); setResult(null); setError(''); setBusy(false);
     if (!file) return;
     try {
-      const parsed: unknown = JSON.parse(await file.text());
+      const parsed = parseJsonStrict(await file.text());
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error();
       if (current === readId.current) setter(parsed);
-    } catch {
-      if (current === readId.current) setError(`Could not read ${file.name} as a JSON object.`);
+    } catch (cause) {
+      if (current === readId.current) setError(cause instanceof Error ? `${file.name}: ${cause.message}` : `Could not read ${file.name} as a JSON object.`);
     }
   }
 
