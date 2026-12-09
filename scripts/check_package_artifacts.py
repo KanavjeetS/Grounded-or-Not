@@ -13,7 +13,11 @@ from jsonschema import Draft202012Validator
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REQUIRED_FILES = {"grounded/cli-interface.json", "grounded/cli-interface.schema.json"}
+REQUIRED_FILES = {
+    "grounded/cli-interface.json",
+    "grounded/cli-interface.schema.json",
+    "grounded/request.schema.json",
+}
 EXPECTED_SUMMARY = "Conservative policy checks for customer-support AI answers."
 REPOSITORY_URL = "https://github.com/KanavjeetS/Grounded-or-Not"
 
@@ -47,6 +51,7 @@ def main() -> int:
                 return 1
             contract_bytes = wheel.read("grounded/cli-interface.json")
             schema_bytes = wheel.read("grounded/cli-interface.schema.json")
+            request_schema_bytes = wheel.read("grounded/request.schema.json")
             metadata_paths = [name for name in names if name.endswith(".dist-info/METADATA")]
             if len(metadata_paths) != 1:
                 print(f"Expected one wheel metadata file, found {len(metadata_paths)}.", file=sys.stderr)
@@ -96,12 +101,19 @@ def main() -> int:
 
     contract = json.loads(contract_bytes)
     schema = json.loads(schema_bytes)
+    request_schema = json.loads(request_schema_bytes)
     Draft202012Validator.check_schema(schema)
+    Draft202012Validator.check_schema(request_schema)
     Draft202012Validator(schema).validate(contract)
     repository_contract = (ROOT / "schemas" / "cli-interface.json").read_bytes()
     repository_schema = (ROOT / "schemas" / "cli-interface.schema.json").read_bytes()
+    repository_request_schema = (ROOT / "schemas" / "request.schema.json").read_bytes()
     if contract_bytes != repository_contract or schema_bytes != repository_schema:
         print("The packaged CLI interface artifacts differ from the repository contracts.", file=sys.stderr)
+        return 1
+    packaged_request_schema = (ROOT / "packages" / "core" / "grounded" / "request.schema.json").read_bytes()
+    if request_schema_bytes != repository_request_schema or request_schema_bytes != packaged_request_schema:
+        print("The packaged request schema differs from the shared or core package contract.", file=sys.stderr)
         return 1
     print(f"{wheels[0].name} contains the validated CLI contract and schema.")
     return 0
