@@ -94,3 +94,34 @@ def test_model_review_cli_reports_unavailable_models_and_review_exit(tmp_path):
     assert result.exit_code == 30
     assert payload["model_analysis"]["status"] == "partial"
     assert payload["model_analysis"]["observations"][0]["status"] == "unavailable"
+
+
+def test_model_review_api_and_cli_reject_invalid_conversation_turns(tmp_path):
+    answer = tmp_path / "answer.txt"
+    policy = tmp_path / "policy.txt"
+    conversation = tmp_path / "conversation.json"
+    support_model = tmp_path / "support-model"
+    nli_model = tmp_path / "nli-model"
+    answer.write_text("An answer.", encoding="utf-8")
+    policy.write_text("A policy.", encoding="utf-8")
+    conversation.write_text(json.dumps([{"role": "tool", "content": "invalid role"}]), encoding="utf-8")
+    support_model.mkdir()
+    nli_model.mkdir()
+
+    payload = {
+        "answer": "An answer.",
+        "policy_set": "A policy.",
+        "conversation": [{"role": "tool", "content": "invalid role"}],
+    }
+    assert TestClient(app).post("/v1/model-review", json=payload).status_code == 422
+
+    result = CliRunner().invoke(
+        cli,
+        ["review-models", "--answer", str(answer), "--policy", str(policy),
+         "--support-model", str(support_model), "--nli-model", str(nli_model),
+         "--conversation", str(conversation)],
+    )
+
+    assert result.exit_code == 2
+    assert "Invalid verification request" in result.stderr
+    assert "Traceback" not in result.stderr
