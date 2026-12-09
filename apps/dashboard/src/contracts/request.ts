@@ -9,7 +9,8 @@ export function parseRequest(value: unknown): GroundedVerificationRequest {
   if (!validateRequest(value)) {
     const issue = validateRequest.errors?.[0];
     const location = issue?.instancePath || 'request';
-    throw new Error(`The verification request is invalid at ${location}.`);
+    const reason = issue?.message ? `: ${issue.message}` : '';
+    throw new Error(`The verification request is invalid at ${location}${reason}.`);
   }
   return value;
 }
