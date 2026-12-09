@@ -25,6 +25,20 @@ ARTIFACT_HASHES = {
 MAX_TOKENS = 512
 
 
+def validate_benchmark_cases(cases: list[dict[str, Any]]) -> None:
+    """Validate a FactCG case set without loading model artifacts."""
+    if not isinstance(cases, list) or not cases:
+        raise ValueError("The FactCG benchmark requires a nonempty case list.")
+    seen: set[str] = set()
+    for case in cases:
+        if (not isinstance(case, dict) or set(case) != {"id", "evidence", "claim", "supported"} or
+            not isinstance(case["id"], str) or not case["id"].strip() or case["id"] in seen or
+            any(not isinstance(case[key], str) or not case[key].strip() for key in ("evidence", "claim")) or
+            type(case["supported"]) is not bool):
+            raise ValueError("Each FactCG case needs a unique ID, evidence, claim and boolean supported label.")
+        seen.add(case["id"])
+
+
 def validate_artifacts(directory: Path, hashes: dict[str, str] | None = None) -> None:
     """Verify the exact required local files before loading executable model code."""
     for name, expected in (ARTIFACT_HASHES if hashes is None else hashes).items():
@@ -87,15 +101,9 @@ def benchmark_cases(cases: list[dict[str, Any]], scorer: Any, threshold: float =
     if (not isinstance(cases, list) or not cases or type(threshold) not in (int, float) or
         not math.isfinite(threshold) or not 0 <= threshold <= 1):
         raise ValueError("Cases must be nonempty and the threshold must be finite and between zero and one.")
-    seen: set[str] = set()
+    validate_benchmark_cases(cases)
     rows: list[dict[str, Any]] = []
     for case in cases:
-        if (not isinstance(case, dict) or set(case) != {"id", "evidence", "claim", "supported"} or
-            not isinstance(case["id"], str) or not case["id"].strip() or case["id"] in seen or
-            any(not isinstance(case[key], str) or not case[key].strip() for key in ("evidence", "claim")) or
-            type(case["supported"]) is not bool):
-            raise ValueError("Each case needs a unique ID, evidence, claim and boolean supported label.")
-        seen.add(case["id"])
         started = time.perf_counter()
         score = scorer.score(case["evidence"], case["claim"])
         elapsed = (time.perf_counter() - started) * 1000

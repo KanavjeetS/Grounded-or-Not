@@ -97,12 +97,14 @@ def test_score_support_runtime_failure_exits_three(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("command", "prefix", "scorer_name"),
-    [("benchmark-nli", "Unable to run NLI benchmark:", "ModernBertScorer"),
-     ("benchmark-factcg", "Unable to run FactCG benchmark:", "FactCGScorer")],
+    ("command", "prefix", "scorer_name", "case"),
+    [("benchmark-nli", "Unable to run NLI benchmark:", "ModernBertScorer",
+      "id: one\n    evidence: Policy evidence.\n    claim: The claim.\n    expected: neutral"),
+     ("benchmark-factcg", "Unable to run FactCG benchmark:", "FactCGScorer",
+      "id: one\n    evidence: Policy evidence.\n    claim: The claim.\n    supported: false")],
 )
-def test_model_benchmark_runtime_failure_exits_three(tmp_path, monkeypatch, command, prefix, scorer_name):
-    suite = write_file(tmp_path / "suite.yaml", "name: smoke\ncases: []\n")
+def test_model_benchmark_runtime_failure_exits_three(tmp_path, monkeypatch, command, prefix, scorer_name, case):
+    suite = write_file(tmp_path / "suite.yaml", f"name: smoke\ncases:\n  - {case}\n")
     model = tmp_path / "model"
     model.mkdir()
     monkeypatch.setattr(cli, scorer_name, fail_runtime)

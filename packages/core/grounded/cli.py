@@ -22,10 +22,10 @@ from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
-from grounded.factcg import FactCGScorer, benchmark_cases
+from grounded.factcg import FactCGScorer, benchmark_cases, validate_benchmark_cases
 from grounded.grounding_diagnostic import score_support
 from grounded.slot_validation import compare_durations
-from grounded.modernbert import ModernBertScorer, benchmark_nli
+from grounded.modernbert import ModernBertScorer, benchmark_nli, validate_nli_cases
 from grounded.ensemble_diagnostic import LocalNliService, diagnose_ensemble
 from grounded.grounding_diagnostic import LocalGroundingService
 from grounded.model_review import review_with_models
@@ -492,8 +492,10 @@ def benchmark_nli_model(
     try:
         suite_bytes = suite.read_bytes()
         data = load_yaml(suite_bytes.decode("utf-8"))
-        if not isinstance(data, dict) or set(data) != {"name", "cases"} or not isinstance(data["name"], str):
+        if (not isinstance(data, dict) or set(data) != {"name", "cases"} or
+            not isinstance(data["name"], str) or not data["name"].strip()):
             raise ValueError("Benchmark suite must contain name and cases.")
+        validate_nli_cases(data["cases"])
         result = benchmark_nli(data["cases"], ModernBertScorer(model_dir))
         result["suite"] = data["name"]
         result["suite_sha256"] = sha256(suite_bytes).hexdigest()
@@ -516,8 +518,10 @@ def benchmark_factcg(
     try:
         suite_bytes = suite.read_bytes()
         data = load_yaml(suite_bytes.decode("utf-8"))
-        if not isinstance(data, dict) or set(data) != {"name", "cases"} or not isinstance(data["name"], str):
+        if (not isinstance(data, dict) or set(data) != {"name", "cases"} or
+            not isinstance(data["name"], str) or not data["name"].strip()):
             raise ValueError("Benchmark suite must contain name and cases.")
+        validate_benchmark_cases(data["cases"])
         scorer = FactCGScorer(model_dir)
         result = benchmark_cases(data["cases"], scorer, threshold)
         result["suite"] = data["name"]

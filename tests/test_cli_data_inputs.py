@@ -93,6 +93,27 @@ def test_benchmarks_reject_duplicate_yaml_keys_before_loading_model(tmp_path):
         assert "Traceback" not in result.stderr
 
 
+def test_benchmarks_reject_invalid_cases_before_loading_model(tmp_path):
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    suites = [
+        ("name: empty\ncases: []\n", "nonempty case list"),
+        ("name: malformed\ncases:\n  - id: one\n    evidence: policy\n", "unique ID"),
+    ]
+
+    for command in ("benchmark-nli", "benchmark-factcg"):
+        for content, expected in suites:
+            suite = tmp_path / "suite.yaml"
+            suite.write_text(content, encoding="utf-8")
+
+            result = CliRunner().invoke(app, [command, str(suite), "--model-dir", str(model_dir)])
+
+            assert result.exit_code == 2
+            assert expected in result.stderr
+            assert "artifacts" not in result.stderr.lower()
+            assert "Traceback" not in result.stderr
+
+
 def test_eval_rejects_duplicate_yaml_keys_in_gates(tmp_path):
     suite = tmp_path / "suite.yaml"
     suite.write_text("name: minimal\npolicy: Example policy.\ncases:\n  - id: one\n    answer: Hello.\n    expected_answer: NEEDS_REVIEW\n", encoding="utf-8")

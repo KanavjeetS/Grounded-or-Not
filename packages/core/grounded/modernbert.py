@@ -22,6 +22,20 @@ ARTIFACT_HASHES = {
 }
 
 
+def validate_nli_cases(cases: list[dict[str, Any]]) -> None:
+    """Validate an NLI case set without loading model artifacts."""
+    if not isinstance(cases, list) or not cases:
+        raise ValueError("The NLI benchmark requires a nonempty case list.")
+    seen: set[str] = set()
+    for case in cases:
+        if (not isinstance(case, dict) or set(case) != {"id", "evidence", "claim", "expected"} or
+            not isinstance(case["id"], str) or not case["id"].strip() or case["id"] in seen or
+            any(not isinstance(case[key], str) or not case[key].strip() for key in ("evidence", "claim")) or
+            not isinstance(case["expected"], str) or case["expected"] not in LABELS):
+            raise ValueError("Each NLI case needs a unique ID, evidence, claim and valid expected label.")
+        seen.add(case["id"])
+
+
 class ModernBertScorer:
     """Run pinned NLI artifacts with one CPU thread and no network access."""
 
@@ -67,18 +81,12 @@ def benchmark_nli(cases: list[dict[str, Any]], scorer: Any) -> dict[str, Any]:
     """Measure three-way predictions on caller-labelled pairs; retain no input text."""
     if not isinstance(cases, list) or not cases:
         raise ValueError("The NLI benchmark requires a nonempty case list.")
-    seen: set[str] = set()
+    validate_nli_cases(cases)
     rows: list[dict[str, Any]] = []
     confusion: dict[str, dict[str, int]] = {
         expected: {predicted: 0 for predicted in LABELS} for expected in LABELS
     }
     for case in cases:
-        if (not isinstance(case, dict) or set(case) != {"id", "evidence", "claim", "expected"} or
-            not isinstance(case["id"], str) or not case["id"].strip() or case["id"] in seen or
-            any(not isinstance(case[key], str) or not case[key].strip() for key in ("evidence", "claim")) or
-            not isinstance(case["expected"], str) or case["expected"] not in LABELS):
-            raise ValueError("Each NLI case needs a unique ID, evidence, claim and valid expected label.")
-        seen.add(case["id"])
         start = time.perf_counter()
         scores = scorer.score(case["evidence"], case["claim"])
         elapsed = (time.perf_counter() - start) * 1000
