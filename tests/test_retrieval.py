@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 from grounded.cli import app
 from grounded.policy import compile_text_policies
 from grounded.retrieval import build_index, search_index
+from grounded.retrieval_sqlite import SQLITE_INDEX_VERSION
 
 
 @pytest.fixture
@@ -45,6 +46,7 @@ def test_sqlite_index_search_is_snapshot_bound_and_has_stable_scores(tmp_path):
     manifest = build_index(snapshot, index, "sqlite")
 
     assert manifest["engine"] == "sqlite-fts5-bm25"
+    assert manifest["engine_version"] == SQLITE_INDEX_VERSION
     assert len(manifest["index_sha256"]) == 64
     result = search_index(snapshot, index, "REFUNDS")
     assert result["retrieval"] == "sqlite-fts5-bm25"

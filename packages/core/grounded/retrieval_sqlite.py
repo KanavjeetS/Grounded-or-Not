@@ -10,7 +10,7 @@ from typing import Any
 from filelock import FileLock, Timeout
 
 
-SQLITE_INDEX_VERSION = "3"
+SQLITE_INDEX_VERSION = sqlite3.sqlite_version
 _WORD = re.compile(r"[^\W_]+", re.UNICODE)
 
 
