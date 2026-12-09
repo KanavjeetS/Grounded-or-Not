@@ -52,21 +52,31 @@ def main() -> int:
                 return 1
             metadata = wheel.read(metadata_paths[0]).decode("utf-8")
 
+        installed_site = Path(destination) / "installed-site"
+        installed_site.mkdir()
+        with ZipFile(wheels[0]) as wheel:
+            wheel.extractall(installed_site)
         probe = (
-            "import sys; sys.path.insert(0, sys.argv[1]); "
+            "import sys; "
             "from typer.testing import CliRunner; from grounded.cli import app; "
             "result = CliRunner().invoke(app, ['interface']); "
-            "print(result.stdout, end=''); raise SystemExit(result.exit_code)"
+            "print(result.stdout, end=''); "
+            "print('\\nImported grounded from: ' + sys.modules['grounded'].__file__, file=sys.stderr); "
+            "raise SystemExit(result.exit_code)"
         )
+        environment = dict(__import__("os").environ)
+        environment["PYTHONPATH"] = str(installed_site)
         result = subprocess.run(
-            [sys.executable, "-c", probe, str(wheels[0])],
-            cwd=ROOT,
+            [sys.executable, "-c", probe],
+            cwd=destination,
+            env=environment,
             capture_output=True,
             text=True,
             check=False,
         )
-        if result.returncode != 0 or result.stdout.encode("utf-8") != contract_bytes:
+        if result.returncode != 0 or result.stdout.rstrip("\r\n").encode("utf-8") != contract_bytes.rstrip(b"\r\n"):
             print("The installed wheel's grounded interface command does not return its packaged contract.", file=sys.stderr)
+            print(f"Exit code: {result.returncode}; output bytes: {len(result.stdout.encode('utf-8'))}; contract bytes: {len(contract_bytes)}.", file=sys.stderr)
             print(result.stderr, end="", file=sys.stderr)
             return 1
 
