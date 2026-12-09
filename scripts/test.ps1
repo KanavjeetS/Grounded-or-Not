@@ -4,6 +4,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$pytestTempBase = Join-Path $repoRoot '.pytest-temp'
 $npmCommand = if ($env:OS -eq 'Windows_NT') { 'npm.cmd' } else { 'npm' }
 $npxCommand = if ($env:OS -eq 'Windows_NT') { 'npx.cmd' } else { 'npx' }
 $pythonCommand = if ($env:OS -eq 'Windows_NT') {
@@ -34,7 +35,7 @@ try {
     Invoke-CheckedStep 'Python core types' { & $pythonCommand -m mypy --strict packages/core/grounded }
     Invoke-CheckedStep 'CLI interface contract' { & $pythonCommand scripts/generate_cli_contract.py --check }
     Invoke-CheckedStep 'Wheel package artifacts' { & $pythonCommand scripts/check_package_artifacts.py }
-    Invoke-CheckedStep 'Python tests' { & $pythonCommand -m pytest }
+    Invoke-CheckedStep 'Python tests' { & $pythonCommand -m pytest --basetemp $pytestTempBase }
 
     if (-not $PythonOnly) {
         Push-Location (Join-Path $repoRoot 'apps/dashboard')
