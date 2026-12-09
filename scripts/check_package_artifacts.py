@@ -52,6 +52,24 @@ def main() -> int:
                 return 1
             metadata = wheel.read(metadata_paths[0]).decode("utf-8")
 
+        probe = (
+            "import sys; sys.path.insert(0, sys.argv[1]); "
+            "from typer.testing import CliRunner; from grounded.cli import app; "
+            "result = CliRunner().invoke(app, ['interface']); "
+            "print(result.stdout, end=''); raise SystemExit(result.exit_code)"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", probe, str(wheels[0])],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0 or result.stdout.encode("utf-8") != contract_bytes:
+            print("The installed wheel's grounded interface command does not return its packaged contract.", file=sys.stderr)
+            print(result.stderr, end="", file=sys.stderr)
+            return 1
+
     required_metadata = (
         f"Summary: {EXPECTED_SUMMARY}",
         "Description-Content-Type: text/markdown",
