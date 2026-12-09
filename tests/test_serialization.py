@@ -33,3 +33,19 @@ def test_eval_cli_and_api_reject_duplicate_yaml_keys(tmp_path):
     assert "Traceback" not in cli.stderr
     assert api.status_code == 422
     assert "duplicate key 'name'" in api.json()["detail"]
+
+
+@pytest.mark.parametrize("document", [
+    '{"answer": 1, "answer": 2}',
+    '{"answer": NaN}',
+    '{"answer": Infinity}',
+])
+def test_validate_cli_rejects_ambiguous_or_nonstandard_json(tmp_path, document):
+    report = tmp_path / "invalid.json"
+    report.write_text(document, encoding="utf-8")
+
+    result = CliRunner().invoke(cli_app, ["validate", str(report)])
+
+    assert result.exit_code == 2
+    assert "Unable to read report:" in result.stderr
+    assert "Traceback" not in result.stderr
