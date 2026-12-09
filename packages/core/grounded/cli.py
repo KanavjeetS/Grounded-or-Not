@@ -2,6 +2,7 @@
 
 import json
 from hashlib import sha256
+from importlib.metadata import PackageNotFoundError, version as package_version
 import os
 from importlib.resources import files
 from pathlib import Path
@@ -34,8 +35,28 @@ app = typer.Typer(no_args_is_help=True)
 
 
 @app.callback()
-def main() -> None:
+def main(
+    version: bool = typer.Option(
+        False,
+        "--version",
+        callback=lambda value: _print_version(value),
+        is_eager=True,
+        help="Show the installed version and exit.",
+    ),
+) -> None:
     """Inspect Grounded reports."""
+    del version
+
+
+def _print_version(value: bool) -> bool:
+    if value:
+        try:
+            installed_version = package_version("grounded-or-not")
+        except PackageNotFoundError:
+            installed_version = "unknown"
+        typer.echo(f"grounded-or-not {installed_version}")
+        raise typer.Exit()
+    return value
 
 
 @app.command()

@@ -1,7 +1,10 @@
 import json
+from importlib.metadata import version
 
 from jsonschema import Draft202012Validator
+from typer.testing import CliRunner
 
+from grounded.cli import app
 from grounded.cli_contract import ROOT, build_contract
 
 
@@ -17,7 +20,11 @@ def test_cli_contract_matches_registered_commands_and_schema():
     assert committed == contract
     names = [command["name"] for command in contract["commands"]]
     assert len(names) == len(set(names))
-    assert contract["spec_version"] == "1.1.0"
+    assert contract["spec_version"] == "1.2.0"
+    assert "--version" in [
+        flag for parameter in contract["global_parameters"] for flag in parameter["flags"]
+    ]
+    assert contract["help_flags"] == ["--help"]
     assert contract["verdict_exit_codes"] == {
         "GROUNDED": 0,
         "PARTIALLY_GROUNDED": 10,
@@ -36,6 +43,15 @@ def test_cli_contract_exposes_value_ranges_choices_and_path_rules():
     assert parameter("check", "fail_on")["constraints"]["choices"] == ["violation", "partial", "review"]
     assert parameter("search", "limit")["constraints"] == {"minimum": 1, "maximum": 1000}
     assert parameter("benchmark-factcg", "threshold")["constraints"] == {"minimum": 0, "maximum": 1}
+    assert parameter("inspect-evidence", "clause")["python_types"] == ["string"]
+    assert parameter("inspect-evidence", "clause")["multiple"] is True
     assert parameter("check", "policy")["constraints"]["path"] == {
         "exists": True, "file_okay": True, "dir_okay": False, "readable": True, "writable": False
     }
+
+
+def test_cli_version_flag_prints_installed_package_version():
+    result = CliRunner().invoke(app, ["--version"])
+
+    assert result.exit_code == 0
+    assert result.stdout == f"grounded-or-not {version('grounded-or-not')}\n"

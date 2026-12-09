@@ -1,6 +1,53 @@
 {
-  "spec_version": "1.1.0",
+  "spec_version": "1.2.0",
   "program": "grounded",
+  "global_parameters": [
+    {
+      "name": "version",
+      "kind": "option",
+      "flags": [
+        "--version"
+      ],
+      "python_types": [
+        "boolean"
+      ],
+      "required": false,
+      "multiple": false,
+      "help": "Show the installed version and exit.",
+      "default": false
+    },
+    {
+      "name": "install_completion",
+      "kind": "option",
+      "flags": [
+        "--install-completion"
+      ],
+      "python_types": [
+        "boolean"
+      ],
+      "required": false,
+      "multiple": false,
+      "help": "Install completion for the current shell.",
+      "default": null
+    },
+    {
+      "name": "show_completion",
+      "kind": "option",
+      "flags": [
+        "--show-completion"
+      ],
+      "python_types": [
+        "boolean"
+      ],
+      "required": false,
+      "multiple": false,
+      "help": "Show completion for the current shell, to copy it or customize the installation.",
+      "default": null
+    }
+  ],
+  "help_flags": [
+    "--help"
+  ],
   "shared_exit_codes": {
     "usage_or_input_error": 2,
     "runtime_or_dependency_error": 3
@@ -1064,7 +1111,7 @@
             "--clause"
           ],
           "python_types": [
-            "object"
+            "string"
           ],
           "required": false,
           "multiple": true,

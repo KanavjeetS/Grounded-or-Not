@@ -3,11 +3,13 @@
   "$id": "https://grounded-or-not.dev/schemas/cli-interface.schema.json",
   "title": "Grounded or Not CLI interface contract",
   "type": "object",
-  "required": ["spec_version", "program", "shared_exit_codes", "verdict_exit_codes", "commands"],
+  "required": ["spec_version", "program", "global_parameters", "help_flags", "shared_exit_codes", "verdict_exit_codes", "commands"],
   "additionalProperties": false,
   "properties": {
-    "spec_version": {"const": "1.1.0"},
+    "spec_version": {"const": "1.2.0"},
     "program": {"const": "grounded"},
+    "global_parameters": {"type": "array", "items": {"$ref": "#/$defs/parameter"}},
+    "help_flags": {"type": "array", "items": {"type": "string"}},
     "shared_exit_codes": {
       "type": "object",
       "required": ["usage_or_input_error", "runtime_or_dependency_error"],
@@ -31,46 +33,51 @@
           "parameters": {
             "type": "array",
             "items": {
-              "type": "object",
-              "required": ["name", "kind", "flags", "python_types", "required", "multiple", "help"],
-              "additionalProperties": false,
-              "properties": {
-                "name": {"type": "string", "minLength": 1},
-                "kind": {"enum": ["argument", "option"]},
-                "flags": {"type": "array", "items": {"type": "string"}},
-                "python_types": {"type": "array", "minItems": 1, "items": {"enum": ["path", "boolean", "integer", "number", "string", "object"]}},
-                "required": {"type": "boolean"},
-                "multiple": {"type": "boolean"},
-                "help": {"type": ["string", "null"]},
-                "default": {"type": ["string", "boolean", "integer", "number", "null"]},
-                "constraints": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "properties": {
-                    "minimum": {"type": "number"},
-                    "maximum": {"type": "number"},
-                    "choices": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
-                    "path": {
-                      "type": "object",
-                      "required": ["exists", "file_okay", "dir_okay", "readable", "writable"],
-                      "additionalProperties": false,
-                      "properties": {
-                        "exists": {"type": "boolean"},
-                        "file_okay": {"type": "boolean"},
-                        "dir_okay": {"type": "boolean"},
-                        "readable": {"type": "boolean"},
-                        "writable": {"type": "boolean"}
-                      }
-                    }
-                  }
-                }
-              }
+              "$ref": "#/$defs/parameter"
             }
           },
           "exit_codes": {
             "type": "object",
             "minProperties": 1,
             "additionalProperties": {"type": "integer", "minimum": 0}
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "parameter": {
+      "type": "object",
+      "required": ["name", "kind", "flags", "python_types", "required", "multiple", "help"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["argument", "option"]},
+        "flags": {"type": "array", "items": {"type": "string"}},
+        "python_types": {"type": "array", "minItems": 1, "items": {"enum": ["path", "boolean", "integer", "number", "string", "object"]}},
+        "required": {"type": "boolean"},
+        "multiple": {"type": "boolean"},
+        "help": {"type": ["string", "null"]},
+        "default": {"type": ["string", "boolean", "integer", "number", "null"]},
+        "constraints": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "minimum": {"type": "number"},
+            "maximum": {"type": "number"},
+            "choices": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+            "path": {
+              "type": "object",
+              "required": ["exists", "file_okay", "dir_okay", "readable", "writable"],
+              "additionalProperties": false,
+              "properties": {
+                "exists": {"type": "boolean"},
+                "file_okay": {"type": "boolean"},
+                "dir_okay": {"type": "boolean"},
+                "readable": {"type": "boolean"},
+                "writable": {"type": "boolean"}
+              }
+            }
           }
         }
       }

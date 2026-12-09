@@ -57,6 +57,9 @@ def _python_type_names(annotation: Any) -> list[str]:
     if origin in (Union, UnionType):
         return sorted({name for item in get_args(annotation) if item is not type(None)
                        for name in _python_type_names(item)})
+    if origin in (list, tuple, set):
+        return sorted({name for item in get_args(annotation) if item is not Ellipsis
+                       for name in _python_type_names(item)})
     if annotation is Path:
         return ["path"]
     if annotation is bool:
@@ -70,50 +73,52 @@ def _python_type_names(annotation: Any) -> list[str]:
     return ["object"]
 
 
+def _parameter_contract(command_name: str, parameter: Any) -> dict[str, Any]:
+    annotation = getattr(getattr(parameter, "type_descriptor", None), "annotation", None)
+    flags = list(getattr(parameter, "opts", []))
+    flags.extend(getattr(parameter, "secondary_opts", []))
+    entry: dict[str, Any] = {
+        "name": parameter.name,
+        "kind": "argument" if isinstance(parameter, TyperArgument) else "option",
+        "flags": flags,
+        "python_types": _python_type_names(annotation),
+        "required": bool(parameter.required),
+        "multiple": bool(getattr(parameter, "multiple", False)),
+        "help": getattr(parameter, "help", None),
+    }
+    constraints: dict[str, Any] = {}
+    minimum = getattr(parameter, "min", None)
+    maximum = getattr(parameter, "max", None)
+    if minimum is not None:
+        constraints["minimum"] = minimum
+    if maximum is not None:
+        constraints["maximum"] = maximum
+    choices = OPTION_CHOICES.get(command_name, {}).get(parameter.name)
+    if choices is not None:
+        constraints["choices"] = choices
+    if Path in (annotation, *get_args(annotation)):
+        info = getattr(getattr(parameter, "type_descriptor", None), "parameter_info", None)
+        constraints["path"] = {
+            field: bool(getattr(info, field, default))
+            for field, default in (
+                ("exists", False), ("file_okay", True), ("dir_okay", True),
+                ("readable", True), ("writable", False),
+            )
+        }
+    if constraints:
+        entry["constraints"] = constraints
+    default = getattr(parameter, "default", None)
+    if default is None or isinstance(default, (str, bool, int, float)):
+        entry["default"] = default
+    return entry
+
+
 def build_contract() -> dict[str, Any]:
     """Reflect registered command and parameter metadata into a stable JSON object."""
     command_group = cast(Group, get_command(app))
     commands: list[dict[str, Any]] = []
     for name, command in command_group.commands.items():
-        parameters = []
-        for parameter in command.params:
-            annotation = getattr(getattr(parameter, "type_descriptor", None), "annotation", None)
-            flags = list(getattr(parameter, "opts", []))
-            flags.extend(getattr(parameter, "secondary_opts", []))
-            entry: dict[str, Any] = {
-                "name": parameter.name,
-                "kind": "argument" if isinstance(parameter, TyperArgument) else "option",
-                "flags": flags,
-                "python_types": _python_type_names(annotation),
-                "required": bool(parameter.required),
-                "multiple": bool(getattr(parameter, "multiple", False)),
-                "help": getattr(parameter, "help", None),
-            }
-            constraints: dict[str, Any] = {}
-            minimum = getattr(parameter, "min", None)
-            maximum = getattr(parameter, "max", None)
-            if minimum is not None:
-                constraints["minimum"] = minimum
-            if maximum is not None:
-                constraints["maximum"] = maximum
-            choices = OPTION_CHOICES.get(name, {}).get(parameter.name)
-            if choices is not None:
-                constraints["choices"] = choices
-            if Path in (annotation, *get_args(annotation)):
-                info = getattr(getattr(parameter, "type_descriptor", None), "parameter_info", None)
-                constraints["path"] = {
-                    field: bool(getattr(info, field, default))
-                    for field, default in (
-                        ("exists", False), ("file_okay", True), ("dir_okay", True),
-                        ("readable", True), ("writable", False),
-                    )
-                }
-            if constraints:
-                entry["constraints"] = constraints
-            default = getattr(parameter, "default", None)
-            if default is None or isinstance(default, (str, bool, int, float)):
-                entry["default"] = default
-            parameters.append(entry)
+        parameters = [_parameter_contract(name, parameter) for parameter in command.params]
         commands.append({
             "name": name,
             "help": command.help or "",
@@ -121,8 +126,10 @@ def build_contract() -> dict[str, Any]:
             "exit_codes": COMMAND_EXIT_CODES[name],
         })
     return {
-        "spec_version": "1.1.0",
+        "spec_version": "1.2.0",
         "program": "grounded",
+        "global_parameters": [_parameter_contract("global", parameter) for parameter in command_group.params],
+        "help_flags": ["--help"],
         "shared_exit_codes": {"usage_or_input_error": 2, "runtime_or_dependency_error": 3},
         "verdict_exit_codes": dict(EXIT_CODES),
         "commands": commands,
