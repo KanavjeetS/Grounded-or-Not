@@ -79,3 +79,18 @@ def test_search_api_uses_shared_index(tmp_path):
     assert response.status_code == 200
     assert response.json() == search_index(snapshot, index, "unused", rule_set=rules)
     assert client.post("/v1/search", json={**payload, "index_path": str(tmp_path / 'missing')}).status_code == 422
+
+
+def test_search_api_uses_sqlite_index_for_dashboard_local_search(tmp_path):
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    snapshot = compile_text_policies(base / "policies")
+    rules = json.loads((base / "rules.json").read_text(encoding="utf-8"))
+    index = tmp_path / "sqlite-index"
+    build_index(snapshot, index, "sqlite")
+    payload = {"snapshot": snapshot, "index_path": str(index), "query": "unused", "rules": rules}
+
+    response = TestClient(app).post("/v1/search", json=payload)
+
+    assert response.status_code == 200
+    assert response.json()["retrieval"] == "sqlite-fts5-bm25"
+    assert response.json() == search_index(snapshot, index, "unused", rule_set=rules)
