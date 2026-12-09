@@ -4,6 +4,7 @@ Raw scores are uncalibrated research output, not verification verdicts.
 """
 
 from hashlib import sha256
+import json
 import math
 import platform
 from pathlib import Path
@@ -23,6 +24,12 @@ ARTIFACT_HASHES = {
     "model.safetensors": "379a343d1ca25c9dfe24ae149f76cc958ea4f09c00dae88bd49bbbf58c749d5e",
 }
 MAX_TOKENS = 512
+
+
+def artifact_manifest_sha256(hashes: dict[str, str]) -> str:
+    """Fingerprint a pinned filename-to-SHA-256 manifest deterministically."""
+    encoded = json.dumps(hashes, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("ascii")
+    return sha256(encoded).hexdigest()
 
 
 def validate_benchmark_cases(cases: list[dict[str, Any]]) -> None:
@@ -67,7 +74,8 @@ class FactCGScorer:
         self.torch = torch
         self.runtime = {"python": platform.python_version(), "platform": platform.platform(),
                         "processor": platform.processor(), "torch": torch.__version__,
-                        "transformers": transformers.__version__}
+                        "transformers": transformers.__version__,
+                        "artifact_manifest_sha256": artifact_manifest_sha256(ARTIFACT_HASHES)}
         torch.set_num_threads(1)
         torch.use_deterministic_algorithms(True)
         self.tokenizer = AutoTokenizer.from_pretrained(str(directory), local_files_only=True, trust_remote_code=False, use_fast=True)

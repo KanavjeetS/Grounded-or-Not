@@ -7,7 +7,7 @@ import yaml
 from typer.testing import CliRunner
 
 from grounded.cli import app
-from grounded.factcg import FactCGScorer, benchmark_cases, validate_artifacts
+from grounded.factcg import FactCGScorer, artifact_manifest_sha256, benchmark_cases, validate_artifacts
 
 
 def test_artifact_integrity_and_missing_files(tmp_path):
@@ -21,6 +21,16 @@ def test_artifact_integrity_and_missing_files(tmp_path):
     file.unlink()
     with pytest.raises(ValueError, match="Missing"):
         validate_artifacts(tmp_path, hashes)
+
+
+def test_artifact_manifest_fingerprint_is_order_independent_and_content_sensitive():
+    expected = {"config.json": "a" * 64, "model.safetensors": "b" * 64}
+    reordered = {"model.safetensors": "b" * 64, "config.json": "a" * 64}
+    changed = {"config.json": "a" * 64, "model.safetensors": "c" * 64}
+
+    assert artifact_manifest_sha256(expected) == artifact_manifest_sha256(reordered)
+    assert artifact_manifest_sha256(expected) != artifact_manifest_sha256(changed)
+    assert len(artifact_manifest_sha256(expected)) == 64
 
 
 def test_benchmark_reports_raw_scores_without_inputs():

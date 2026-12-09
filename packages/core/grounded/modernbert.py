@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from grounded.factcg import validate_artifacts
+from grounded.factcg import artifact_manifest_sha256, validate_artifacts
 
 
 MODEL_ID = "tasksource/ModernBERT-large-nli"
@@ -50,7 +50,8 @@ class ModernBertScorer:
         self.torch = torch
         self.runtime = {"python": platform.python_version(), "platform": platform.platform(),
                         "processor": platform.processor(), "torch": torch.__version__,
-                        "transformers": transformers.__version__}
+                        "transformers": transformers.__version__,
+                        "artifact_manifest_sha256": artifact_manifest_sha256(ARTIFACT_HASHES)}
         torch.set_num_threads(1)
         torch.use_deterministic_algorithms(True)
         config = AutoConfig.from_pretrained(str(directory), local_files_only=True, trust_remote_code=False)
