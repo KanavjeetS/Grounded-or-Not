@@ -1,4 +1,4 @@
-"""Extract body and footnote paragraphs from a DOCX with source paths."""
+"""Extract body, header, footer, and footnote paragraphs with source paths."""
 
 from io import BytesIO
 from typing import Any
@@ -90,6 +90,21 @@ def extract_docx(source: bytes, name: str) -> tuple[str, list[dict[str, Any]]]:
                             walk(cell, location + [row_index, column_index])
         walk(document, [])
         body_block_count = sum(1 for _ in document.iter_inner_content())
+
+        # Story content is appended after body content. The reserved second path
+        # component (zero) distinguishes these locations from positive footnote
+        # IDs while keeping the DOCX block path shape stable.
+        seen_story_parts: set[str] = set()
+        for section_index, section in enumerate(document.sections):
+            stories = (section.header, section.first_page_header, section.even_page_header,
+                       section.footer, section.first_page_footer, section.even_page_footer)
+            for story_index, story in enumerate(stories):
+                part_name = str(story.part.partname)
+                if part_name in seen_story_parts:
+                    continue
+                seen_story_parts.add(part_name)
+                story_path = [body_block_count, 0, section_index * len(stories) + story_index]
+                walk(story, story_path)
         try:
             referenced_ids = {
                 int(value)

@@ -78,7 +78,7 @@ def test_docx_preserves_body_order_table_paths_and_evidence(tmp_path):
     snapshot = compile_text_policies(tmp_path, include_pdf=True)
     assert snapshot == compile_text_policies(tmp_path, include_pdf=True)
     assert validate_draft_snapshot(snapshot) == snapshot
-    assert snapshot["compiler"] == "docx-clauses-0.2"
+    assert snapshot["compiler"] == "docx-clauses-0.3"
     assert snapshot["documents"][0]["source_sha256"] == sha256(policy.read_bytes()).hexdigest()
     clauses = snapshot["clauses"]
     assert [clause["source_path"] for clause in clauses] == [[0], [1, 0, 0, 0], [1, 0, 1, 0], [2]]
@@ -116,6 +116,29 @@ def test_nested_table_paragraphs_preserve_structural_path(tmp_path):
     doc.save(tmp_path / "policy.docx")
     snapshot = compile_text_policies(tmp_path, include_pdf=True)
     assert [clause["source_path"] for clause in snapshot["clauses"]] == [[0, 0, 0, 0], [0, 0, 0, 1, 0, 0, 0]]
+
+
+def test_docx_extracts_headers_and_footers_with_stable_source_paths(tmp_path):
+    doc = Document()
+    doc.add_paragraph("Body policy.")
+    doc.sections[0].header.paragraphs[0].text = "Header policy version 2."
+    doc.sections[0].footer.paragraphs[0].text = "Footer: contact support."
+    policy = tmp_path / "policy.docx"
+    doc.save(policy)
+
+    snapshot = compile_text_policies(tmp_path, include_pdf=True)
+
+    assert snapshot["compiler"] == "docx-clauses-0.3"
+    document = snapshot["documents"][0]
+    assert document["text"] == "Body policy.\n\nHeader policy version 2.\n\nFooter: contact support."
+    assert [clause["text"] for clause in snapshot["clauses"]] == [
+        "Body policy.", "Header policy version 2.", "Footer: contact support.",
+    ]
+    assert [clause["source_path"] for clause in snapshot["clauses"]] == [
+        [0], [1, 0, 0, 0], [1, 0, 3, 0],
+    ]
+    assert all(document["text"][slice(*clause["chars"])] == clause["text"] for clause in snapshot["clauses"])
+    assert not any("headers, footers" in item for item in snapshot["limitations"])
     assert validate_draft_snapshot(snapshot) == snapshot
 
 
@@ -128,7 +151,7 @@ def test_docx_extracts_footnotes_with_recoverable_source_paths(tmp_path):
 
     snapshot = compile_text_policies(tmp_path, include_pdf=True)
 
-    assert snapshot["compiler"] == "docx-clauses-0.2"
+    assert snapshot["compiler"] == "docx-clauses-0.3"
     assert snapshot["documents"][0]["text"] == "Refunds follow the main rule.\n\nClearance items are excluded.\n\nSee the return exceptions."
     assert [item["source_path"] for item in snapshot["clauses"]] == [[0], [1, 4, 0, 0], [1, 4, 0, 1]]
     assert "footnotes" not in " ".join(snapshot["limitations"])

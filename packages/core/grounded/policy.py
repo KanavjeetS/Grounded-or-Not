@@ -266,7 +266,7 @@ def compile_text_policies(
     snapshot: dict[str, Any] = {
         "schema_version": "0.1",
         "compiler": ("html-clauses-0.1" if any(path.suffix.lower() in {".html", ".htm"} for path in files) else
-                     "docx-clauses-0.2" if any(path.suffix.lower() == ".docx" for path in files) else
+                     "docx-clauses-0.3" if any(path.suffix.lower() == ".docx" for path in files) else
                      "pdf-clauses-0.2" if any(path.suffix.lower() == ".pdf" for path in files) else "text-clauses-0.2"),
         "status": "draft",
         "documents": documents,
@@ -277,7 +277,7 @@ def compile_text_policies(
     if any(path.suffix.lower() == ".pdf" for path in files):
         snapshot["limitations"].append("PDF text extraction is not layout-aware; OCR and visual verification are not available")
     if any(path.suffix.lower() == ".docx" for path in files):
-        snapshot["limitations"].append("DOCX extraction excludes headers, footers, comments, tracked revisions, text boxes and drawings")
+        snapshot["limitations"].append("DOCX extraction excludes comments, tracked revisions, text boxes and drawings")
     if any(path.suffix.lower() in {".html", ".htm"} for path in files):
         snapshot["limitations"].append("HTML extraction uses semantic text blocks; CSS layout, external resources, script-generated content and visual rendering are not evaluated")
     if metadata is None:
@@ -346,7 +346,7 @@ def validate_rules(rule_set: dict[str, Any], snapshot: dict[str, Any]) -> list[s
 
 def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     """Check the content hash and text spans of a supported draft snapshot."""
-    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2", "docx-clauses-0.1", "docx-clauses-0.2", "html-clauses-0.1"}:
+    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"}:
         raise ValueError("Expected a draft snapshot from a supported policy compiler.")
     claimed_id = snapshot.get("snapshot_id")
     content = {key: value for key, value in snapshot.items() if key != "snapshot_id"}
@@ -366,7 +366,7 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                 _validate_document_metadata(document["metadata"])
             if "pages" in document:
                 pages = document["pages"]
-                if (snapshot["compiler"] not in {"pdf-text-0.1", "pdf-clauses-0.2", "docx-clauses-0.1", "docx-clauses-0.2", "html-clauses-0.1"} or
+                if (snapshot["compiler"] not in {"pdf-text-0.1", "pdf-clauses-0.2", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"} or
                     not isinstance(pages, list) or not pages or
                     not isinstance(document.get("source_sha256"), str) or
                     not re.fullmatch(r"[0-9a-f]{64}", document["source_sha256"])):
@@ -384,8 +384,8 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                     raise ValueError("Invalid PDF page mapping.")
             if "blocks" in document:
                 blocks = document["blocks"]
-                inferred_format = document.get("format", "docx" if snapshot["compiler"] in {"docx-clauses-0.1", "docx-clauses-0.2"} else None)
-                format_compiler_invalid = (inferred_format == "docx" and snapshot["compiler"] not in {"docx-clauses-0.1", "docx-clauses-0.2", "html-clauses-0.1"} or
+                inferred_format = document.get("format", "docx" if snapshot["compiler"] in {"docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3"} else None)
+                format_compiler_invalid = (inferred_format == "docx" and snapshot["compiler"] not in {"docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"} or
                                            inferred_format == "html" and snapshot["compiler"] != "html-clauses-0.1")
                 if (inferred_format not in {"docx", "html"} or format_compiler_invalid or
                     "pages" in document or not isinstance(blocks, list) or not blocks or
