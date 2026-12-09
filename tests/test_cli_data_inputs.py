@@ -1,8 +1,11 @@
 """CLI file parsers return usage errors for structurally invalid data."""
 
+import json
+
 from typer.testing import CliRunner
 
 from grounded.cli import app
+from grounded.policy import compile_text_policies
 
 
 def test_check_rejects_non_object_context_json(tmp_path):
@@ -74,3 +77,63 @@ def test_benchmark_rejects_wrong_yaml_root_before_loading_model(tmp_path):
         assert result.exit_code == 2
         assert "Benchmark suite must contain name and cases." in result.stderr
         assert "Traceback" not in result.stderr
+
+
+def test_benchmarks_reject_duplicate_yaml_keys_before_loading_model(tmp_path):
+    suite = tmp_path / "suite.yaml"
+    suite.write_text("name: first\nname: second\ncases: []\n", encoding="utf-8")
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+
+    for command in ("benchmark-nli", "benchmark-factcg"):
+        result = CliRunner().invoke(app, [command, str(suite), "--model-dir", str(model_dir)])
+
+        assert result.exit_code == 2
+        assert "duplicate key 'name'" in result.stderr
+        assert "Traceback" not in result.stderr
+
+
+def test_eval_rejects_duplicate_yaml_keys_in_gates(tmp_path):
+    suite = tmp_path / "suite.yaml"
+    suite.write_text("name: minimal\npolicy: Example policy.\ncases:\n  - id: one\n    answer: Hello.\n    expected_answer: NEEDS_REVIEW\n", encoding="utf-8")
+    gates = tmp_path / "gates.yaml"
+    gates.write_text("min_answer_accuracy: 0.5\nmin_answer_accuracy: 0.6\n", encoding="utf-8")
+
+    result = CliRunner().invoke(app, ["eval", str(suite), "--gates", str(gates)])
+
+    assert result.exit_code == 2
+    assert "duplicate key 'min_answer_accuracy'" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_review_snapshot_rejects_duplicate_keys_in_rules_json(tmp_path):
+    policies = tmp_path / "policies"
+    policies.mkdir()
+    (policies / "policy.txt").write_text("Refund policy.", encoding="utf-8")
+    snapshot = compile_text_policies(policies)
+    snapshot_file = tmp_path / "snapshot.json"
+    snapshot_file.write_text(json.dumps(snapshot), encoding="utf-8")
+    rules_file = tmp_path / "rules.json"
+    rules_file.write_text('{"schema_version":"0.1","schema_version":"0.2"}', encoding="utf-8")
+    answer_file = tmp_path / "answer.txt"
+    answer_file.write_text("Refunds are available.", encoding="utf-8")
+
+    result = CliRunner().invoke(app, ["review-snapshot", "--snapshot", str(snapshot_file), "--rules", str(rules_file),
+                                     "--answer", str(answer_file)])
+
+    assert result.exit_code == 2
+    assert "Duplicate JSON object key: 'schema_version'." in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_replay_rejects_duplicate_keys_in_saved_report(tmp_path):
+    report = tmp_path / "report.json"
+    report.write_text('{"answer_verdict":"NEEDS_REVIEW","answer_verdict":"GROUNDED"}', encoding="utf-8")
+    request = tmp_path / "request.json"
+    request.write_text("{}", encoding="utf-8")
+
+    result = CliRunner().invoke(app, ["replay", str(report), "--request", str(request)])
+
+    assert result.exit_code == 2
+    assert "Duplicate JSON object key: 'answer_verdict'." in result.stderr
+    assert "Traceback" not in result.stderr
