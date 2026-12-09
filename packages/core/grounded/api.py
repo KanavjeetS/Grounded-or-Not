@@ -22,6 +22,7 @@ from grounded.model_review import review_with_models
 from grounded.snapshot_review import review_snapshot
 from grounded.review_agreement import compare_reviews
 from grounded.contracts import GroundedVerificationRequest, validate_request
+from grounded.serialization import load_yaml
 from pathlib import Path
 
 
@@ -232,9 +233,9 @@ def inspect_evidence(request: EvidenceRequest) -> dict[str, Any]:
 @app.post("/v1/eval")
 def evaluate(request: EvaluationRequest) -> dict[str, Any]:
     try:
-        result = evaluate_suite(yaml.safe_load(request.suite))
+        result = evaluate_suite(load_yaml(request.suite))
         if request.gates is not None:
-            result["gates"] = evaluate_gates(result, yaml.safe_load(request.gates))
+            result["gates"] = evaluate_gates(result, load_yaml(request.gates))
         return result
     except (ValueError, TypeError, yaml.YAMLError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

@@ -31,6 +31,7 @@ from grounded.grounding_diagnostic import LocalGroundingService
 from grounded.model_review import review_with_models
 from grounded.snapshot_review import review_snapshot
 from grounded.ci_output import check_exit_code, check_junit, check_sarif
+from grounded.serialization import load_yaml
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -509,7 +510,7 @@ def benchmark_nli_model(
     """Run an opt-in local ModernBERT NLI benchmark; never assigns verdicts."""
     try:
         suite_bytes = suite.read_bytes()
-        data = yaml.safe_load(suite_bytes.decode("utf-8"))
+        data = load_yaml(suite_bytes.decode("utf-8"))
         if not isinstance(data, dict) or set(data) != {"name", "cases"} or not isinstance(data["name"], str):
             raise ValueError("Benchmark suite must contain name and cases.")
         result = benchmark_nli(data["cases"], ModernBertScorer(model_dir))
@@ -533,7 +534,7 @@ def benchmark_factcg(
     """Run an opt-in local FactCG support benchmark; never assigns verdicts."""
     try:
         suite_bytes = suite.read_bytes()
-        data = yaml.safe_load(suite_bytes.decode("utf-8"))
+        data = load_yaml(suite_bytes.decode("utf-8"))
         if not isinstance(data, dict) or set(data) != {"name", "cases"} or not isinstance(data["name"], str):
             raise ValueError("Benchmark suite must contain name and cases.")
         scorer = FactCGScorer(model_dir)
@@ -575,10 +576,10 @@ def evaluate(
         typer.echo("Format must be json, table, or junit.", err=True)
         raise typer.Exit(2)
     try:
-        suite_data = yaml.safe_load(suite.read_text(encoding="utf-8"))
+        suite_data = load_yaml(suite.read_text(encoding="utf-8"))
         result = evaluate_suite(suite_data)
         if gates:
-            result["gates"] = evaluate_gates(result, yaml.safe_load(gates.read_text(encoding="utf-8")))
+            result["gates"] = evaluate_gates(result, load_yaml(gates.read_text(encoding="utf-8")))
     except (OSError, UnicodeError, ValueError, TypeError, yaml.YAMLError) as error:
         typer.echo(f"Unable to evaluate suite: {error}", err=True)
         raise typer.Exit(2) from error

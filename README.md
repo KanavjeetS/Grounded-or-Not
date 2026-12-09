@@ -27,6 +27,8 @@ The versioned machine-readable CLI surface is generated from the registered Type
 
 The shared verification request schema is shipped with the Python package and generates the dashboard request types. CLI commands that read user-provided JSON reject duplicate object keys and non-standard numeric values such as `NaN` or `Infinity`; malformed JSON input exits with code 2.
 
+Evaluation suites and gate files use a safe YAML loader in both the CLI and local API. Duplicate explicit keys are rejected at every mapping depth, while YAML merge keys remain supported.
+
 ## Run the sample
 
 Install Python 3.12 and Node.js 22.19+, then run:
