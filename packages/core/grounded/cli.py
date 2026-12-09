@@ -6,6 +6,7 @@ from importlib.metadata import PackageNotFoundError, version as package_version
 import os
 from importlib.resources import files
 from pathlib import Path
+from typing import Any
 
 import typer
 import yaml
@@ -32,6 +33,30 @@ from grounded.snapshot_review import review_snapshot
 from grounded.ci_output import check_exit_code, check_junit, check_sarif
 
 app = typer.Typer(no_args_is_help=True)
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject duplicate object keys instead of silently keeping the last value."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON object key: {key!r}.")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value: str) -> None:
+    """Reject NaN and Infinity, which are outside the JSON data model."""
+    raise ValueError(f"Invalid JSON numeric constant: {value}.")
+
+
+def _read_json(path: Path) -> Any:
+    """Load strict UTF-8 JSON from a user-provided CLI file."""
+    return json.loads(
+        path.read_text(encoding="utf-8"),
+        object_pairs_hook=_unique_json_object,
+        parse_constant=_reject_json_constant,
+    )
 
 
 @app.callback()
@@ -100,8 +125,8 @@ def check(
         policy_text = policy.read_bytes().decode("utf-8")
         answer_text = answer.read_bytes().decode("utf-8")
         question_text = question.read_bytes().decode("utf-8") if question else ""
-        context_data = json.loads(context.read_text(encoding="utf-8")) if context else None
-        conversation_data = json.loads(conversation.read_text(encoding="utf-8")) if conversation else None
+        context_data = _read_json(context) if context else None
+        conversation_data = _read_json(conversation) if conversation else None
         report = verify(answer_text, policy_text, question_text,
                         customer_context=context_data, conversation=conversation_data)
     except (OSError, UnicodeError, ValueError) as error:
@@ -142,13 +167,13 @@ def review_snapshot_answer(
         typer.echo("Both --support-model and --nli-model are required for model observations.", err=True)
         raise typer.Exit(2)
     try:
-        result = review_snapshot(read_draft_snapshot(snapshot), json.loads(rules.read_text(encoding="utf-8")),
+        result = review_snapshot(read_draft_snapshot(snapshot), _read_json(rules),
                                  answer.read_bytes().decode("utf-8"), action=action, index_path=index,
                                  include_models=support_model is not None,
                                  grounding_service=LocalGroundingService(str(support_model)) if support_model else None,
                                  nli_service=LocalNliService(str(nli_model)) if nli_model else None,
-                                 bindings=json.loads(bindings.read_text(encoding="utf-8")) if bindings else None,
-                                 customer_context=json.loads(context.read_text(encoding="utf-8")) if context else None,
+                                 bindings=_read_json(bindings) if bindings else None,
+                                 customer_context=_read_json(context) if context else None,
                                  as_of=as_of)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to review snapshot: {error}", err=True)
@@ -175,8 +200,8 @@ def review_models(
         result = review_with_models(answer.read_bytes().decode("utf-8"), policy.read_bytes().decode("utf-8"),
                                     question.read_bytes().decode("utf-8") if question else "",
                                     LocalGroundingService(str(support_model)), LocalNliService(str(nli_model)),
-                                    customer_context=json.loads(context.read_text(encoding="utf-8")) if context else None,
-                                    conversation=json.loads(conversation.read_text(encoding="utf-8")) if conversation else None)
+                                    customer_context=_read_json(context) if context else None,
+                                    conversation=_read_json(conversation) if conversation else None)
     except (OSError, UnicodeError, ValueError, TypeError) as error:
         typer.echo(f"Unable to review: {error}", err=True)
         raise typer.Exit(2) from error
@@ -192,8 +217,8 @@ def replay(
 ) -> None:
     """Rerun a report with explicitly supplied inputs on the current local pipeline."""
     try:
-        original = json.loads(report.read_text(encoding="utf-8"))
-        inputs = json.loads(request.read_text(encoding="utf-8"))
+        original = _read_json(report)
+        inputs = _read_json(request)
         result = replay_report(original, inputs)
     except (OSError, UnicodeError, ValueError, TypeError) as error:
         typer.echo(f"Unable to replay: {error}", err=True)
@@ -219,7 +244,7 @@ def compile_policy(
         typer.echo("Rule extraction is not available. Use --no-rules to create a draft.", err=True)
         raise typer.Exit(2)
     try:
-        metadata_manifest = json.loads(metadata.read_text(encoding="utf-8")) if metadata else None
+        metadata_manifest = _read_json(metadata) if metadata else None
         if metadata is not None and not isinstance(metadata_manifest, dict):
             raise ValueError("Policy metadata manifest root must be a JSON object.")
         snapshot = compile_text_policies(directory, include_pdf=True, metadata=metadata_manifest)
@@ -254,8 +279,8 @@ def diff_snapshots(
         typer.echo("Format must be json or table.", err=True)
         raise typer.Exit(2)
     try:
-        old_rules = json.loads(before_rules.read_text(encoding="utf-8")) if before_rules else None
-        new_rules = json.loads(after_rules.read_text(encoding="utf-8")) if after_rules else None
+        old_rules = _read_json(before_rules) if before_rules else None
+        new_rules = _read_json(after_rules) if after_rules else None
         result = compare_snapshots(read_draft_snapshot(before), read_draft_snapshot(after), old_rules, new_rules)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to compare snapshots: {error}", err=True)
@@ -281,7 +306,7 @@ def validate_policy_rules(
 ) -> None:
     """Validate proposed Policy IR against a draft snapshot."""
     try:
-        rule_set = json.loads(rules.read_text(encoding="utf-8"))
+        rule_set = _read_json(rules)
         errors = validate_rules(rule_set, read_draft_snapshot(snapshot))
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to validate rules: {error}", err=True)
@@ -302,8 +327,8 @@ def analyze_policy_rules(
 ) -> None:
     """Analyze proposed rules for applicability and conflicting overlaps."""
     try:
-        rule_set = json.loads(rules.read_text(encoding="utf-8"))
-        customer_context = json.loads(context.read_text(encoding="utf-8")) if context else {}
+        rule_set = _read_json(rules)
+        customer_context = _read_json(context) if context else {}
         result = analyze_rules(rule_set, read_draft_snapshot(snapshot), customer_context, as_of)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to analyze rules: {error}", err=True)
@@ -321,7 +346,7 @@ def inspect_evidence(
 ) -> None:
     """Show draft evidence closure for seed clauses or an action."""
     try:
-        rule_set = json.loads(rules.read_text(encoding="utf-8"))
+        rule_set = _read_json(rules)
         result = close_evidence(read_draft_snapshot(snapshot), rule_set, clause or [], action, depth)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to inspect evidence: {error}", err=True)
@@ -357,7 +382,7 @@ def search_policy(
 ) -> None:
     """Find draft policy candidates and optionally close over linked rules."""
     try:
-        rule_set = json.loads(rules.read_text(encoding="utf-8")) if rules else None
+        rule_set = _read_json(rules) if rules else None
         result = search_index(read_draft_snapshot(snapshot), index, query, limit, rule_set, action)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to search index: {error}", err=True)
@@ -382,9 +407,9 @@ def analyze_policy_action(
 ) -> None:
     """Analyze a structured action using draft policy rules."""
     try:
-        rule_set = json.loads(rules.read_text(encoding="utf-8"))
-        customer_context = json.loads(context.read_text(encoding="utf-8")) if context else {}
-        claim_assumptions = json.loads(assumptions.read_text(encoding="utf-8")) if assumptions else []
+        rule_set = _read_json(rules)
+        customer_context = _read_json(context) if context else {}
+        claim_assumptions = _read_json(assumptions) if assumptions else []
         result = analyze_action(read_draft_snapshot(snapshot), rule_set, subject, action, object_name,
                                 customer_context, as_of, claim_assumptions)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
@@ -404,10 +429,10 @@ def diagnose_policy_claim(
 ) -> None:
     """Diagnose a caller-structured permission claim against draft rules."""
     try:
-        rule_set = json.loads(rules.read_text(encoding="utf-8"))
-        claim_data = json.loads(claim.read_text(encoding="utf-8"))
-        registry_data = json.loads(registry.read_text(encoding="utf-8"))
-        customer_context = json.loads(context.read_text(encoding="utf-8")) if context else {}
+        rule_set = _read_json(rules)
+        claim_data = _read_json(claim)
+        registry_data = _read_json(registry)
+        customer_context = _read_json(context) if context else {}
         result = diagnose_claim(read_draft_snapshot(snapshot), rule_set, claim_data, registry_data,
                                 customer_context, as_of)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
@@ -445,8 +470,8 @@ def compare_duration_slots(
 ) -> None:
     """Compare two caller-bound whole-day predicates without inferring a verdict."""
     try:
-        claim_slot = json.loads(claim.read_text(encoding="utf-8"))
-        policy_slot = json.loads(policy.read_text(encoding="utf-8"))
+        claim_slot = _read_json(claim)
+        policy_slot = _read_json(policy)
         result = compare_durations(claim_slot, policy_slot)
     except (OSError, UnicodeError, ValueError, TypeError) as error:
         typer.echo(f"Unable to compare durations: {error}", err=True)
@@ -532,7 +557,7 @@ def compare_review_files(
     """Compare two claim-label sets and identify items for adjudication."""
     from grounded.review_agreement import compare_reviews
     try:
-        result = compare_reviews(json.loads(left.read_text(encoding="utf-8")), json.loads(right.read_text(encoding="utf-8")))
+        result = compare_reviews(_read_json(left), _read_json(right))
     except (OSError, UnicodeError, ValueError, TypeError) as error:
         typer.echo(f"Unable to compare reviews: {error}", err=True)
         raise typer.Exit(2) from error
@@ -577,7 +602,7 @@ def evaluate(
 def validate(path: Path = typer.Argument(exists=True, dir_okay=False, readable=True)) -> None:
     """Validate a saved report against the version 2.0 contract."""
     try:
-        report = json.loads(path.read_text(encoding="utf-8"))
+        report = _read_json(path)
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         typer.echo(f"Unable to read report: {error}", err=True)
         raise typer.Exit(2) from error
