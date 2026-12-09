@@ -25,6 +25,8 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Node.j
 
 The versioned machine-readable CLI surface is generated from the registered Typer commands into [`schemas/cli-interface.json`](schemas/cli-interface.json), validated against [`schemas/cli-interface.schema.json`](schemas/cli-interface.schema.json), and checked in CI. The contract is also shipped in the Python package and can be printed by running `uv run --locked grounded interface`. It includes global options, command parameter types, defaults, allowed values, numeric bounds, path constraints, and exit codes. Run `uv run --locked grounded --version` to print the installed CLI version. After changing CLI commands or options, run `uv run --locked --extra dev --extra server python scripts/generate_cli_contract.py` and commit the updated contract. Use `--check` to detect drift without writing the file.
 
+The shared verification request schema is shipped with the Python package and generates the dashboard request types. CLI commands that read user-provided JSON reject duplicate object keys and non-standard numeric values such as `NaN` or `Infinity`; malformed JSON input exits with code 2.
+
 ## Run the sample
 
 Install Python 3.12 and Node.js 22.19+, then run:
