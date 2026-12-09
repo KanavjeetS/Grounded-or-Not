@@ -603,7 +603,7 @@ def validate(path: Path = typer.Argument(exists=True, dir_okay=False, readable=T
     """Validate a saved report against the version 2.0 contract."""
     try:
         report = _read_json(path)
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+    except (OSError, UnicodeError, ValueError) as error:
         typer.echo(f"Unable to read report: {error}", err=True)
         raise typer.Exit(2) from error
     schema = json.loads(files("grounded").joinpath("report.schema.json").read_text(encoding="utf-8"))
