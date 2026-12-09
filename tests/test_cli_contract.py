@@ -17,9 +17,25 @@ def test_cli_contract_matches_registered_commands_and_schema():
     assert committed == contract
     names = [command["name"] for command in contract["commands"]]
     assert len(names) == len(set(names))
+    assert contract["spec_version"] == "1.1.0"
     assert contract["verdict_exit_codes"] == {
         "GROUNDED": 0,
         "PARTIALLY_GROUNDED": 10,
         "POLICY_VIOLATION": 20,
         "NEEDS_REVIEW": 30,
+    }
+
+
+def test_cli_contract_exposes_value_ranges_choices_and_path_rules():
+    commands = {command["name"]: command for command in build_contract()["commands"]}
+
+    def parameter(command_name, parameter_name):
+        return next(item for item in commands[command_name]["parameters"] if item["name"] == parameter_name)
+
+    assert parameter("check", "format")["constraints"]["choices"] == ["json", "table", "junit", "sarif"]
+    assert parameter("check", "fail_on")["constraints"]["choices"] == ["violation", "partial", "review"]
+    assert parameter("search", "limit")["constraints"] == {"minimum": 1, "maximum": 1000}
+    assert parameter("benchmark-factcg", "threshold")["constraints"] == {"minimum": 0, "maximum": 1}
+    assert parameter("check", "policy")["constraints"]["path"] == {
+        "exists": True, "file_okay": True, "dir_okay": False, "readable": True, "writable": False
     }

@@ -6,7 +6,7 @@
   "required": ["spec_version", "program", "shared_exit_codes", "verdict_exit_codes", "commands"],
   "additionalProperties": false,
   "properties": {
-    "spec_version": {"const": "1.0.0"},
+    "spec_version": {"const": "1.1.0"},
     "program": {"const": "grounded"},
     "shared_exit_codes": {
       "type": "object",
@@ -42,7 +42,28 @@
                 "required": {"type": "boolean"},
                 "multiple": {"type": "boolean"},
                 "help": {"type": ["string", "null"]},
-                "default": {"type": ["string", "boolean", "integer", "number", "null"]}
+                "default": {"type": ["string", "boolean", "integer", "number", "null"]},
+                "constraints": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "minimum": {"type": "number"},
+                    "maximum": {"type": "number"},
+                    "choices": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+                    "path": {
+                      "type": "object",
+                      "required": ["exists", "file_okay", "dir_okay", "readable", "writable"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "exists": {"type": "boolean"},
+                        "file_okay": {"type": "boolean"},
+                        "dir_okay": {"type": "boolean"},
+                        "readable": {"type": "boolean"},
+                        "writable": {"type": "boolean"}
+                      }
+                    }
+                  }
+                }
               }
             }
           },
