@@ -86,7 +86,9 @@ def source_metadata(
     ranks = {record["precedence"] for record in records}
     if len(ranks) != 1:
         return {"status": "UNKNOWN", "precedence": None, "documents": identifiers}
-    return {"status": "ACTIVE", "precedence": ranks.pop(), "documents": identifiers}
+    effective_from = max(record["effective"]["from"] for record in records)
+    return {"status": "ACTIVE", "precedence": ranks.pop(), "effective_from": effective_from,
+            "documents": identifiers}
 
 
 def requires_metadata_as_of(rules: list[dict[str, Any]], snapshot: dict[str, Any]) -> bool:

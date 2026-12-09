@@ -19,7 +19,8 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
     """Find allowed and denied scenarios under a supplied partial context.
 
     This is a diagnostic over draft rules, not a verdict on natural-language text.
-    Unsupported precedence and ambiguous permission/prohibition overlaps stop the
+    Precedence follows explicit overrides, predicate scope, source-document rank,
+    then later effective date. Ties and unsupported nested exceptions stop the
     analysis instead of being resolved implicitly.
     """
     validate_draft_snapshot(snapshot)
@@ -108,14 +109,20 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
         return {**result, "status": "UNSUPPORTED_RULESET", "reason": "Action analysis requires permission and prohibition rules with at least one permission."}
 
     all_rules = {rule["rule_id"]: rule for rule in rule_set["rules"]}
-    if any(rule["overridden_by"] for rule in relevant) or any(rule["exceptions"] for rule in prohibitions):
-        return {**result, "status": "UNSUPPORTED_RULESET", "reason": "Override precedence and nested exceptions are not implemented."}
+    if any(rule["exceptions"] for rule in prohibitions):
+        return {**result, "status": "UNSUPPORTED_RULESET", "reason": "Nested exceptions are not implemented."}
+    for rule in relevant:
+        for target_id in rule["overridden_by"]:
+            target = all_rules[target_id]
+            if (target["subject"], target["action"], target["object"]) != (subject, action, object_name):
+                return {**result, "status": "UNSUPPORTED_RULESET",
+                        "reason": "An explicit override must target a rule with the same action scope."}
     for permission in permissions:
         for target in permission["exceptions"]:
             exception = all_rules[target]
             if (exception["kind"] != "PROHIBITION" or
                 (exception["subject"], exception["action"], exception["object"]) != (subject, action, object_name) or
-                exception["exceptions"] or exception["overridden_by"]):
+                exception["exceptions"]):
                 return {**result, "status": "UNSUPPORTED_RULESET", "reason": "An exception has unsupported type, scope, or nested precedence."}
 
     expressions = {rule["rule_id"]: symbolic.predicate(rule) for rule in active}
@@ -186,7 +193,10 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
     suppressed_by_resolution: dict[str, list[Any]] = {rule_id: [] for rule_id in active_ids}
     for permission in permissions:
         for prohibition in prohibitions:
-            if prohibition["rule_id"] in permission["exceptions"]:
+            permission_overridden = prohibition["rule_id"] in permission["overridden_by"]
+            prohibition_overridden = permission["rule_id"] in prohibition["overridden_by"]
+            if (prohibition["rule_id"] in permission["exceptions"] and
+                not permission_overridden and not prohibition_overridden):
                 continue
             status, _ = symbolic.check(*context_terms, expressions[permission["rule_id"]], expressions[prohibition["rule_id"]])
             if status == z3.unknown:
@@ -204,6 +214,14 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
                     higher, lower, resolution_basis = prohibition, permission, "RULE_SCOPE_SPECIFICITY"
                 else:
                     higher = lower = resolution_basis = None
+                if permission_overridden and prohibition_overridden:
+                    return {**result, "status": "AMBIGUOUS",
+                            "reason": "Active rules contain a cycle in explicit override precedence.",
+                            "conflicting_rules": sorted([permission["rule_id"], prohibition["rule_id"]])}
+                if permission_overridden:
+                    higher, lower, resolution_basis = prohibition, permission, "EXPLICIT_OVERRIDE"
+                elif prohibition_overridden:
+                    higher, lower, resolution_basis = permission, prohibition, "EXPLICIT_OVERRIDE"
                 permission_metadata = metadata_by_rule.get(permission["rule_id"])
                 prohibition_metadata = metadata_by_rule.get(prohibition["rule_id"])
                 if higher is None and (permission_metadata and prohibition_metadata and
@@ -212,6 +230,16 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
                     higher, lower = ((permission, prohibition) if permission_metadata["precedence"] > prohibition_metadata["precedence"]
                                      else (prohibition, permission))
                     resolution_basis = "DOCUMENT_PRECEDENCE"
+                if higher is None:
+                    permission_start = (permission.get("effective", {}).get("from") or
+                                        (permission_metadata or {}).get("effective_from"))
+                    prohibition_start = (prohibition.get("effective", {}).get("from") or
+                                         (prohibition_metadata or {}).get("effective_from"))
+                    if (permission_start is not None and prohibition_start is not None and
+                        permission_start != prohibition_start):
+                        higher, lower = ((permission, prohibition) if permission_start > prohibition_start
+                                         else (prohibition, permission))
+                        resolution_basis = "LATER_EFFECTIVE_DATE"
                 if higher is not None:
                     suppressed_by_resolution[lower["rule_id"]].append(z3.Not(expressions[higher["rule_id"]]))
                     conflict_resolutions.append({"higher_precedence_rule": higher["rule_id"],

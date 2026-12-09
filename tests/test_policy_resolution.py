@@ -91,6 +91,71 @@ def test_document_precedence_matches_across_api_and_cli(tmp_path):
     assert json.loads(result.stdout) == expected
 
 
+def test_explicit_override_precedes_scope_and_document_rank(tmp_path):
+    snapshot, rules = policy_pair(
+        tmp_path, permission_rank=10, prohibition_rank=100,
+        prohibition_conditions=[{"var": "category", "op": "==", "value": "clearance"}],
+    )
+    permission, prohibition = rules["rules"]
+    permission["exceptions"] = [prohibition["rule_id"]]
+    prohibition["overridden_by"] = [permission["rule_id"]]
+    context = {"category": "clearance"}
+
+    result = analyze_action(snapshot, rules, "customer", "return", "item", context, "2026-06-01")
+    overlap = analyze_rules(rules, snapshot, as_of="2026-06-01")["opposing_rule_overlaps"][0]
+
+    assert result["status"] == "ALWAYS_ALLOWED"
+    assert result["rule_conflict_resolutions"][0]["resolution_basis"] == "EXPLICIT_OVERRIDE"
+    assert overlap["resolution_status"] == "RESOLVED_BY_EXPLICIT_OVERRIDE"
+    assert overlap["higher_precedence_rule"] == permission["rule_id"]
+
+
+def test_cyclic_explicit_override_is_ambiguous(tmp_path):
+    snapshot, rules = policy_pair(tmp_path)
+    permission, prohibition = rules["rules"]
+    permission["overridden_by"] = [prohibition["rule_id"]]
+    prohibition["overridden_by"] = [permission["rule_id"]]
+
+    result = analyze_action(snapshot, rules, "customer", "return", "item", as_of="2026-06-01")
+    overlap = analyze_rules(rules, snapshot, as_of="2026-06-01")["opposing_rule_overlaps"][0]
+
+    assert result["status"] == "AMBIGUOUS"
+    assert "cycle" in result["reason"]
+    assert overlap["resolution_status"] == "AMBIGUOUS_OVERRIDE_CYCLE"
+
+
+def test_later_effective_source_date_breaks_equal_document_rank_tie(tmp_path):
+    snapshot, rules = policy_pair(
+        tmp_path, permission_rank=10, prohibition_rank=10,
+        permission_effective={"from": "2026-04-01", "to": "2027-01-01"},
+        prohibition_effective={"from": "2026-01-01", "to": "2027-01-01"},
+    )
+
+    result = analyze_action(snapshot, rules, "customer", "return", "item", as_of="2026-06-01")
+    overlap = analyze_rules(rules, snapshot, as_of="2026-06-01")["opposing_rule_overlaps"][0]
+
+    assert result["status"] == "ALWAYS_ALLOWED"
+    assert result["rule_conflict_resolutions"][0]["resolution_basis"] == "LATER_EFFECTIVE_DATE"
+    assert overlap["resolution_status"] == "RESOLVED_BY_LATER_EFFECTIVE_DATE"
+    assert overlap["higher_precedence_rule"] == "permission"
+
+
+def test_document_rank_precedes_later_effective_date(tmp_path):
+    snapshot, rules = policy_pair(
+        tmp_path, permission_rank=10, prohibition_rank=20,
+        permission_effective={"from": "2026-04-01", "to": "2027-01-01"},
+        prohibition_effective={"from": "2026-01-01", "to": "2027-01-01"},
+    )
+
+    result = analyze_action(snapshot, rules, "customer", "return", "item", as_of="2026-06-01")
+    overlap = analyze_rules(rules, snapshot, as_of="2026-06-01")["opposing_rule_overlaps"][0]
+
+    assert result["status"] == "ALWAYS_DENIED"
+    assert result["rule_conflict_resolutions"][0]["resolution_basis"] == "DOCUMENT_PRECEDENCE"
+    assert overlap["resolution_status"] == "RESOLVED_BY_DOCUMENT_PRECEDENCE"
+    assert overlap["higher_precedence_rule"] == "prohibition"
+
+
 def test_equal_document_rank_remains_ambiguous(tmp_path):
     snapshot, rules = policy_pair(tmp_path, permission_rank=10, prohibition_rank=10)
     overlap = analyze_rules(rules, snapshot, as_of="2026-06-01")["opposing_rule_overlaps"][0]

@@ -125,7 +125,7 @@ def test_invalid_or_uncertain_inputs_abstain_or_fail(inputs, monkeypatch):
         diagnose_claim(snapshot, rules, claim, registry)
     registry["conditions"].pop()
     rules["rules"][0]["overridden_by"] = ["refunds/R-4.3"]
-    assert diagnose_claim(snapshot, rules, claim, registry)["diagnostic_verdict"] == "ABSTAIN"
+    assert diagnose_claim(snapshot, rules, claim, registry)["diagnostic_verdict"] == "CONDITION_OMITTED"
     monkeypatch.setattr(SymbolicPolicy, "check", lambda self, *args: (z3.unknown, None))
     assert diagnose_claim(snapshot, rules, claim, registry)["diagnostic_verdict"] == "ABSTAIN"
 

@@ -76,6 +76,8 @@ def analyze_rules(
             analysis["document_metadata_status"] = metadata["status"]
             analysis["source_documents"] = metadata["documents"]
             analysis["document_precedence"] = metadata["precedence"]
+            if metadata.get("effective_from") is not None:
+                analysis["effective_from"] = metadata["effective_from"]
         analyses.append(analysis)
 
     overlaps: list[dict[str, Any]] = []
@@ -95,7 +97,20 @@ def analyze_rules(
         overlap = {"rules": [left["rule_id"], right["rule_id"]],
                    "status": "OVERLAP" if result == z3.sat else "UNKNOWN", "links": links}
         left_metadata, right_metadata = metadata_by_rule.get(left["rule_id"]), metadata_by_rule.get(right["rule_id"])
-        if links:
+        left_overridden = right["rule_id"] in left["overridden_by"]
+        right_overridden = left["rule_id"] in right["overridden_by"]
+        if result == z3.sat and left_overridden and right_overridden:
+            overlap.update({"resolution_status": "AMBIGUOUS_OVERRIDE_CYCLE",
+                            "conflicting_rules": sorted([left["rule_id"], right["rule_id"]])})
+        elif result == z3.sat and left_overridden:
+            overlap.update({"resolution_status": "RESOLVED_BY_EXPLICIT_OVERRIDE",
+                            "higher_precedence_rule": right["rule_id"],
+                            "lower_precedence_rule": left["rule_id"]})
+        elif result == z3.sat and right_overridden:
+            overlap.update({"resolution_status": "RESOLVED_BY_EXPLICIT_OVERRIDE",
+                            "higher_precedence_rule": left["rule_id"],
+                            "lower_precedence_rule": right["rule_id"]})
+        elif links:
             overlap["resolution_status"] = "EXPLICIT_LINK_PRESENT"
         elif result == z3.sat:
             left_outside_right, _ = symbolic.check(left_expr, z3.Not(right_expr))
@@ -115,6 +130,15 @@ def analyze_rules(
                 else:
                     higher, lower = ((left, right) if left_metadata["precedence"] > right_metadata["precedence"] else (right, left))
                     overlap["resolution_status"] = "RESOLVED_BY_DOCUMENT_PRECEDENCE"
+                    overlap["higher_precedence_rule"] = higher["rule_id"]
+                    overlap["lower_precedence_rule"] = lower["rule_id"]
+            if overlap.get("resolution_status") == "UNRESOLVED_PRECEDENCE_TIE" or not links:
+                left_start = left.get("effective", {}).get("from") or (left_metadata or {}).get("effective_from")
+                right_start = right.get("effective", {}).get("from") or (right_metadata or {}).get("effective_from")
+                if (overlap.get("resolution_status") in {None, "UNRESOLVED_PRECEDENCE_TIE", "UNRESOLVED_PRECEDENCE"} and
+                    left_start is not None and right_start is not None and left_start != right_start):
+                    higher, lower = ((left, right) if left_start > right_start else (right, left))
+                    overlap["resolution_status"] = "RESOLVED_BY_LATER_EFFECTIVE_DATE"
                     overlap["higher_precedence_rule"] = higher["rule_id"]
                     overlap["lower_precedence_rule"] = lower["rule_id"]
             else:

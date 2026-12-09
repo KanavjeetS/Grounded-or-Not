@@ -67,11 +67,14 @@ def test_unlinked_overlap_is_ambiguous_instead_of_silently_resolved(refund_polic
     assert result["example"]["facts"]["item.category"] in {"clearance", "final_sale"}
 
 
-def test_unsupported_precedence_and_ungoverned_actions(refund_policy):
+def test_explicit_precedence_and_ungoverned_actions(refund_policy):
     snapshot, rules = refund_policy
     assert analyze_action(snapshot, rules, "customer", "repair", "item")["status"] == "UNGOVERNED"
+    rules["rules"][0]["exceptions"] = []
     rules["rules"][0]["overridden_by"] = ["refunds/R-4.3"]
-    assert analyze(snapshot, rules)["status"] == "UNSUPPORTED_RULESET"
+    result = analyze(snapshot, rules)
+    assert result["status"] == "DEPENDS_ON_CONTEXT"
+    assert result["rule_conflict_resolutions"][0]["resolution_basis"] == "EXPLICIT_OVERRIDE"
     with pytest.raises(ValueError, match="context"):
         analyze(snapshot, rules, {"days_since_delivery": True})
 
