@@ -276,8 +276,6 @@ def compile_text_policies(
     }
     if any(path.suffix.lower() == ".pdf" for path in files):
         snapshot["limitations"].append("PDF text extraction is not layout-aware; OCR and visual verification are not available")
-    if any(path.suffix.lower() == ".docx" for path in files):
-        snapshot["limitations"].append("DOCX extraction excludes comments, tracked revisions, text boxes and drawings")
     if any(path.suffix.lower() in {".html", ".htm"} for path in files):
         snapshot["limitations"].append("HTML extraction uses semantic text blocks; CSS layout, external resources, script-generated content and visual rendering are not evaluated")
     if metadata is None:

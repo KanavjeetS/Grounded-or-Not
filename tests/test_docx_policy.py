@@ -6,6 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import pytest
 from lxml import etree
 from docx import Document
+from docx.oxml import OxmlElement
 from typer.testing import CliRunner
 
 from grounded.action_reasoning import analyze_action
@@ -171,6 +172,63 @@ def test_docx_rejects_merged_cells_and_invalid_files(tmp_path):
         compile_text_policies(tmp_path, include_pdf=True)
     path.write_bytes(b"not a docx")
     with pytest.raises(ValueError, match="Unable to extract"):
+        compile_text_policies(tmp_path, include_pdf=True)
+
+
+@pytest.mark.parametrize("revision_tag", ["ins", "del"])
+def test_docx_rejects_tracked_revisions_instead_of_emitting_partial_snapshot(tmp_path, revision_tag):
+    doc = Document()
+    paragraph = doc.add_paragraph("Existing policy wording.")
+    revision = OxmlElement(f"w:{revision_tag}")
+    revision.set("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}id", "1")
+    revision.set("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}author", "Policy editor")
+    run = OxmlElement("w:r")
+    text = OxmlElement("w:t")
+    text.text = "Changed operative policy wording."
+    run.append(text)
+    revision.append(run)
+    paragraph._p.append(revision)
+    doc.save(tmp_path / "tracked.docx")
+
+    with pytest.raises(ValueError, match="tracked changes.*manual review"):
+        compile_text_policies(tmp_path, include_pdf=True)
+
+
+def test_docx_rejects_text_boxes_and_drawing_content(tmp_path):
+    doc = Document()
+    paragraph = doc.add_paragraph("Ordinary policy wording.")
+    drawing = OxmlElement("w:drawing")
+    text_box = OxmlElement("w:txbxContent")
+    text_box_paragraph = OxmlElement("w:p")
+    run = OxmlElement("w:r")
+    text = OxmlElement("w:t")
+    text.text = "Policy text hidden in a text box."
+    run.append(text)
+    text_box_paragraph.append(run)
+    text_box.append(text_box_paragraph)
+    drawing.append(text_box)
+    paragraph._p.append(drawing)
+    doc.save(tmp_path / "drawing.docx")
+
+    with pytest.raises(ValueError, match="drawings or embedded content.*manual review"):
+        compile_text_policies(tmp_path, include_pdf=True)
+
+
+def test_docx_rejects_comment_parts_instead_of_emitting_partial_snapshot(tmp_path):
+    doc = Document()
+    doc.add_paragraph("Ordinary policy wording.")
+    path = tmp_path / "commented.docx"
+    doc.save(path)
+    with ZipFile(path, "r") as source:
+        package_files = {name: source.read(name) for name in source.namelist()}
+    package_files["word/comments.xml"] = b'<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>'
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", ZIP_DEFLATED) as destination:
+        for name, content in package_files.items():
+            destination.writestr(name, content)
+    path.write_bytes(buffer.getvalue())
+
+    with pytest.raises(ValueError, match="comments requiring manual review"):
         compile_text_policies(tmp_path, include_pdf=True)
 
 

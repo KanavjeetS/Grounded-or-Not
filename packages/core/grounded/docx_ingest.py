@@ -14,6 +14,28 @@ from lxml import etree  # type: ignore[import-untyped]
 
 _WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _WORD_NAMESPACES = {"w": _WORD_NS}
+_TRACKED_CHANGE_TAGS = {
+    "ins", "del", "moveFrom", "moveTo", "rPrChange", "pPrChange", "tblPrChange", "trPrChange",
+    "tcPrChange", "sectPrChange", "numberingChange", "commentRangeStart", "commentRangeEnd",
+    "commentReference", "customXmlDelRangeStart", "customXmlDelRangeEnd", "customXmlInsRangeStart",
+    "customXmlInsRangeEnd",
+}
+_UNSUPPORTED_EMBEDDING_TAGS = {"drawing", "pict", "object", "oleObject", "altChunk", "txbxContent"}
+_UNSUPPORTED_TABLE_TAGS = {"gridSpan", "vMerge", "gridBefore", "gridAfter"}
+
+
+def _reject_unsupported_content(element: Any, name: str) -> None:
+    """Refuse DOCX story content that the text extractor cannot represent."""
+    tracked_tags = {f"{{{_WORD_NS}}}{tag}" for tag in _TRACKED_CHANGE_TAGS}
+    embedded_tags = {f"{{{_WORD_NS}}}{tag}" for tag in _UNSUPPORTED_EMBEDDING_TAGS}
+    table_tags = {f"{{{_WORD_NS}}}{tag}" for tag in _UNSUPPORTED_TABLE_TAGS}
+    for node in element.iter():
+        if node.tag in tracked_tags:
+            raise ValueError(f"DOCX contains tracked changes or comments requiring manual review: {name}")
+        if node.tag in embedded_tags:
+            raise ValueError(f"DOCX contains drawings or embedded content requiring manual review: {name}")
+        if node.tag in table_tags:
+            raise ValueError(f"DOCX tables with merged or omitted cells require manual review: {name}")
 
 
 def _footnote_items(
@@ -22,6 +44,8 @@ def _footnote_items(
     """Extract numbered footnote paragraphs from the package's notes part."""
     try:
         with ZipFile(BytesIO(source)) as package:
+            if any(part in package.namelist() for part in ("word/comments.xml", "word/commentsExtended.xml")):
+                raise ValueError(f"DOCX contains comments requiring manual review: {name}")
             try:
                 xml = package.read("word/footnotes.xml")
             except KeyError:
@@ -29,6 +53,7 @@ def _footnote_items(
                     raise ValueError(f"DOCX footnote references have no footnotes part: {name}")
                 return []
         root = etree.fromstring(xml, etree.XMLParser(resolve_entities=False, no_network=True))
+        _reject_unsupported_content(root, name)
     except (BadZipFile, XMLSyntaxError, OSError, EOFError) as error:
         raise ValueError(f"Unable to extract DOCX footnotes: {name}") from error
 
@@ -74,8 +99,7 @@ def extract_docx(source: bytes, name: str) -> tuple[str, list[dict[str, Any]]]:
     """Return extracted body text and zero-based structural paths for its blocks."""
     try:
         document = Document(BytesIO(source))
-        if document.element.body.xpath('.//w:gridSpan | .//w:vMerge | .//w:gridBefore | .//w:gridAfter'):
-            raise ValueError(f"DOCX tables with merged or omitted cells require manual review: {name}")
+        _reject_unsupported_content(document.element.body, name)
         items: list[tuple[list[int], str]] = []
 
         def walk(container: Any, path: list[int]) -> None:
@@ -99,6 +123,7 @@ def extract_docx(source: bytes, name: str) -> tuple[str, list[dict[str, Any]]]:
             stories = (section.header, section.first_page_header, section.even_page_header,
                        section.footer, section.first_page_footer, section.even_page_footer)
             for story_index, story in enumerate(stories):
+                _reject_unsupported_content(story._element, name)
                 part_name = str(story.part.partname)
                 if part_name in seen_story_parts:
                     continue
