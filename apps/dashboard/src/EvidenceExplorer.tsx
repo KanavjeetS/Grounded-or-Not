@@ -14,6 +14,7 @@ type Closure = {
 };
 
 type SearchSummary = {
+  retrieval: 'qdrant-edge-bm25' | 'sqlite-fts5-bm25';
   match_count: number;
   candidate_truncated: boolean;
   candidates: { clause: string; score: number }[];
@@ -97,7 +98,7 @@ export default function EvidenceExplorer({ answer }: { answer: string }) {
       {!searchMode && <><label htmlFor="clause">SEED CLAUSE ID (OPTIONAL)</label><input id="clause" value={clause} disabled={busy} onChange={event => { setClause(event.target.value); setResult(null); }} /></>}
       <button disabled={!snapshot || !rules || (searchMode ? !indexPath.trim() || !query.trim() : !action.trim() && !clause.trim()) || busy}>{busy ? 'Inspecting…' : 'Inspect evidence'}</button>
       {error && <p className="error" role="alert">{error}</p>}
-    </form><div aria-live="polite">{result ? <>{searchSummary && <><p className="sub">{searchSummary.match_count} lexical matches{searchSummary.candidate_truncated ? ' · candidate limit reached' : ''}. Results are candidates for review.</p><ol className="candidate-list">{searchSummary.candidates.map(item => <li key={item.clause}>{item.clause} · score {item.score.toFixed(6)}</li>)}</ol></>}<p className="label">{result.evidence.length} LINKED CLAUSES · {result.snapshot_status.toUpperCase()}</p>
+    </form><div aria-live="polite">{result ? <>{searchSummary && <><p className="sub">{searchSummary.match_count} lexical matches via {searchSummary.retrieval === 'sqlite-fts5-bm25' ? 'SQLite FTS5 BM25' : 'Qdrant Edge BM25'}{searchSummary.candidate_truncated ? ' · candidate limit reached' : ''}. Results are candidates for review.</p><ol className="candidate-list">{searchSummary.candidates.map(item => <li key={item.clause}>{item.clause} · score {item.score.toFixed(6)}</li>)}</ol></>}<p className="label">{result.evidence.length} LINKED CLAUSES · {result.snapshot_status.toUpperCase()}</p>
       {result.truncated && <p className="error">Some policy links extend beyond the traversal limit.</p>}
       {result.reference_analysis?.issues.map((issue, index) => <p className="error" key={`${issue.clause}-${issue.section}-${index}`}>Reference to section {issue.section} is {issue.status} in {issue.clause}.</p>)}
       {result.evidence.map(item => <div className="evidence" key={item.clause}><span>{item.document}{item.page != null && ` · page ${item.page}`}{item.source_path && ` · structural path ${item.source_path.join('/')}`} · {item.roles.join(', ')}</span><blockquote>{item.text}</blockquote><p className="foot">{item.clause}<br/>Characters {item.chars[0]}–{item.chars[1]}{item.rules.length > 0 && <> · {item.rules.join(', ')}</>}</p>{item.page != null && <button type="button" onClick={() => setPdfTarget({ document: item.document, page: item.page! })}>View source page</button>}</div>)}
