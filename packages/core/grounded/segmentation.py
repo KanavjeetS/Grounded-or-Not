@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 
-_BOUNDARY = re.compile(r"[.!?](?=\s+[A-Z])")
+_BOUNDARY = re.compile(r"[.!?](?=\s+[^\W\d_])")
 _ABBREVIATION = re.compile(r"(?:\b(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|e\.g|i\.e|no)|\b[A-Z])\.$", re.IGNORECASE)
 _DEPENDENT_START = re.compile(
     r"^(?:unless|if|provided|except|however|but|although|though|while|when|only|otherwise|"

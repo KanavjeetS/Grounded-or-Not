@@ -46,3 +46,23 @@ def test_abbreviations_and_limit_do_not_create_spurious_candidates():
     result = segment_answer(long_answer)
     assert result["method"] == "full_answer_fallback"
     assert result["spans"] == [[0, len(long_answer)]]
+
+
+def test_lowercase_and_unicode_sentence_starts_keep_exact_candidate_spans():
+    answer = "refunds are available. contact support. política aplicável."
+
+    result = segment_answer(answer)
+
+    assert result["method"] == "provisional_sentence_boundaries"
+    assert [answer[slice(*span)] for span in result["spans"]] == [
+        "refunds are available.", "contact support.", "política aplicável.",
+    ]
+
+
+def test_lowercase_dependent_sentence_still_falls_back_to_full_answer():
+    answer = "refunds are available. unless the item is clearance."
+
+    result = segment_answer(answer)
+
+    assert result["method"] == "full_answer_fallback"
+    assert result["spans"] == [[0, len(answer)]]
