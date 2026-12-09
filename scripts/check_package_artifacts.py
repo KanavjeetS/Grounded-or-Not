@@ -1,6 +1,7 @@
 """Build the wheel and verify the public CLI contract ships inside it."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -64,7 +65,7 @@ def main() -> int:
             "print('\\nImported grounded from: ' + sys.modules['grounded'].__file__, file=sys.stderr); "
             "raise SystemExit(result.exit_code)"
         )
-        environment = dict(__import__("os").environ)
+        environment = os.environ.copy()
         environment["PYTHONPATH"] = str(installed_site)
         result = subprocess.run(
             [sys.executable, "-c", probe],
@@ -74,7 +75,9 @@ def main() -> int:
             text=True,
             check=False,
         )
-        if result.returncode != 0 or result.stdout.rstrip("\r\n").encode("utf-8") != contract_bytes.rstrip(b"\r\n"):
+        actual_contract = result.stdout.replace("\r\n", "\n").rstrip("\n").encode("utf-8")
+        expected_contract = contract_bytes.replace(b"\r\n", b"\n").rstrip(b"\n")
+        if result.returncode != 0 or actual_contract != expected_contract:
             print("The installed wheel's grounded interface command does not return its packaged contract.", file=sys.stderr)
             print(f"Exit code: {result.returncode}; output bytes: {len(result.stdout.encode('utf-8'))}; contract bytes: {len(contract_bytes)}.", file=sys.stderr)
             print(result.stderr, end="", file=sys.stderr)

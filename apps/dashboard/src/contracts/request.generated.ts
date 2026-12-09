@@ -13,19 +13,16 @@ export interface GroundedVerificationRequest {
         {
           name: string;
           text: string;
-          [k: string]: unknown;
         },
         ...{
           name: string;
           text: string;
-          [k: string]: unknown;
         }[]
       ];
   question?: string;
   conversation?: {
     role: "user" | "assistant";
     content: string;
-    [k: string]: unknown;
   }[];
   customer_context?: {
     [k: string]: unknown;
@@ -33,5 +30,4 @@ export interface GroundedVerificationRequest {
   bot_context?: string[];
   as_of?: string;
   mode?: "audit" | "inline" | "ci";
-  [k: string]: unknown;
 }
