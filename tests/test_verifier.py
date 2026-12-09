@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
+import pytest
 from typer.testing import CliRunner
 
 from grounded.cli import app
@@ -54,6 +55,33 @@ def test_check_cli_context_changes_report_identity(tmp_path):
     assert without["report_id"] != with_context["report_id"]
     context.write_text("not json", encoding="utf-8")
     assert runner.invoke(app, args + ["--context", str(context)]).exit_code == 2
+
+
+@pytest.mark.parametrize(
+    "conversation",
+    [
+        [{"role": "tool", "content": "refund approved"}],
+        [{"role": "assistant"}],
+        [{"role": "user", "content": 42}],
+        ["not a conversation turn"],
+    ],
+)
+def test_check_cli_rejects_invalid_conversation_turns(tmp_path, conversation):
+    policy = tmp_path / "policy.txt"
+    answer = tmp_path / "answer.txt"
+    conversation_path = tmp_path / "conversation.json"
+    policy.write_text("A policy.", encoding="utf-8")
+    answer.write_text("An answer.", encoding="utf-8")
+    conversation_path.write_text(json.dumps(conversation), encoding="utf-8")
+
+    result = CliRunner().invoke(
+        app,
+        ["check", "--policy", str(policy), "--answer", str(answer), "--conversation", str(conversation_path)],
+    )
+
+    assert result.exit_code == 2
+    assert "Invalid verification request" in result.stderr
+    assert "Traceback" not in result.stderr
 
 
 def test_cli_preserves_original_line_endings_for_offsets(tmp_path):

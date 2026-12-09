@@ -13,7 +13,7 @@ from grounded.policy import text_paragraphs
 from grounded.replay import report_hash
 from grounded.aggregation import aggregate_answer
 from grounded.segmentation import segment_answer
-from grounded.contracts import validate_report
+from grounded.contracts import validate_report, validate_request
 
 PIPELINE_VERSION = "0.6.0-review-only"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
@@ -31,6 +31,13 @@ def verify(answer: str, policy: str, question: str = "", *,
         raise ValueError("Customer context must be an object.")
     if conversation is not None and not isinstance(conversation, list):
         raise ValueError("Conversation must be an array.")
+
+    request: dict[str, object] = {"answer": answer, "policy_set": policy, "question": question}
+    if customer_context is not None:
+        request["customer_context"] = customer_context
+    if conversation is not None:
+        request["conversation"] = conversation
+    validate_request(request)
 
     # Include all inputs in the report identity, including the question even though
     # the initial verifier cannot yet use it to determine intent.
