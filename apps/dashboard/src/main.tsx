@@ -50,7 +50,12 @@ function App() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(apiRequest),
       });
-      if (!response.ok) throw new Error(`Verification request failed (${response.status}).`);
+      if (!response.ok) {
+        const body: unknown = await response.json().catch(() => null);
+        const detail = typeof body === 'object' && body !== null && 'detail' in body && typeof body.detail === 'string'
+          ? body.detail : `Verification request failed (${response.status}).`;
+        throw new Error(detail);
+      }
       const body: unknown = await response.json();
       if (modelReview) {
         if (!isModelReview(body)) throw new Error('The model-review service returned an invalid response.');
@@ -62,7 +67,10 @@ function App() {
       setLastRequest(request);
       setIsSample(false);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to reach the local verification service.');
+      const message = cause instanceof TypeError
+        ? 'Unable to reach the local verification API. Start it using the README instructions.'
+        : cause instanceof Error ? cause.message : 'Unable to complete the verification request.';
+      setError(message);
     } finally {
       setBusy(false);
     }
@@ -90,7 +98,7 @@ function App() {
     <section className="intro"><p className="eyebrow">VERIFICATION WORKSPACE</p><h1>Evidence you can follow.</h1><p>Explore how a customer support answer compares with its governing policy.</p></section>
     <div className="layout"><section className="card"><div className="cardhead"><div><p className="eyebrow">PLAYGROUND</p><h2>Check an answer</h2></div></div>
       <form onSubmit={check}><label htmlFor="policy">POLICY TEXT</label><textarea id="policy" required value={policy} onChange={event => setPolicy(event.target.value)} rows={5}/><label htmlFor="question">CUSTOMER QUESTION</label><textarea id="question" value={question} onChange={event => setQuestion(event.target.value)} rows={2}/><label htmlFor="answer">ASSISTANT ANSWER</label><textarea id="answer" required value={answer} onChange={event => setAnswer(event.target.value)} rows={3}/><label><input type="checkbox" checked={modelReview} disabled={busy} onChange={event => setModelReview(event.target.checked)} /> Include experimental model observations</label><button disabled={busy}>{busy ? 'Checking…' : 'Check answer'}</button></form>
-      {error && <p className="error" role="alert">{error} Start the local API using the README instructions.</p>}
+      {error && <p className="error" role="alert">{error}</p>}
     </section>
     <aside className="card" aria-live="polite"><div className="cardhead"><div><p className="eyebrow">VERIFICATION REPORT</p><h2>{isSample ? 'Example result' : 'Review result'}</h2></div><span className="badge">{label(report.answer_verdict)}</span></div>
       <p className="label">ANSWER REVIEWED</p><div className="answer">{report.answer}</div>
