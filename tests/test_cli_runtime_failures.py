@@ -1,4 +1,6 @@
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
@@ -66,6 +68,27 @@ def test_search_runtime_failure_exits_three(tmp_path, monkeypatch):
     result = CliRunner().invoke(app, ["search", "--snapshot", str(snapshot), "--index", str(index), "--query", "refund"])
 
     assert_runtime_exit(result, "Search runtime failed:")
+
+
+def test_serve_runtime_failure_exits_three(monkeypatch):
+    monkeypatch.setattr(cli, "_run_local_api", fail_runtime)
+
+    result = CliRunner().invoke(app, ["serve", "--host", "127.0.0.1", "--port", "18092"])
+
+    assert_runtime_exit(result, "Unable to start the local API:")
+
+
+def test_serve_starts_the_api_on_the_requested_interface(monkeypatch):
+    calls = []
+    monkeypatch.setitem(sys.modules, "uvicorn", SimpleNamespace(run=lambda *args, **kwargs: calls.append((args, kwargs))))
+
+    result = CliRunner().invoke(app, ["serve", "--host", "127.0.0.1", "--port", "18092"])
+
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+    (api_app,), options = calls[0]
+    assert api_app.title == "Grounded local development API"
+    assert options == {"host": "127.0.0.1", "port": 18092, "log_level": "info"}
 
 
 def test_score_ensemble_runtime_failure_exits_three(tmp_path, monkeypatch):

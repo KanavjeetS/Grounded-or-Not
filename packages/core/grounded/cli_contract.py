@@ -23,6 +23,7 @@ PACKAGE_SCHEMA_OUTPUT = Path(__file__).with_name("cli-interface.schema.json")
 COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "sample": {"success": 0},
     "interface": {"success": 0, "runtime_failure": 3},
+    "serve": {"success": 0, "runtime_failure": 3},
     "check": {**EXIT_CODES, "invalid_input": 2},
     "review-snapshot": {"needs_review": 30, "invalid_input": 2, "runtime_failure": 3},
     "review-models": {"needs_review": 30, "invalid_input": 2},
@@ -130,7 +131,7 @@ def build_contract() -> dict[str, Any]:
             "exit_codes": COMMAND_EXIT_CODES[name],
         })
     return {
-        "spec_version": "1.3.0",
+        "spec_version": "1.4.0",
         "program": "grounded",
         "global_parameters": [_parameter_contract("global", parameter) for parameter in command_group.params],
         "help_flags": ["--help"],

@@ -84,6 +84,29 @@ def interface() -> None:
     typer.echo(contract, nl=False)
 
 
+def _run_local_api(host: str, port: int) -> None:
+    """Start the optional local FastAPI service with Uvicorn."""
+    try:
+        import uvicorn
+        from grounded.api import app as api_app
+    except ImportError as error:
+        raise RuntimeError("Install the server extra to run the local API: uv sync --extra server.") from error
+    uvicorn.run(api_app, host=host, port=port, log_level="info")
+
+
+@app.command()
+def serve(
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind address. Defaults to loopback."),
+    port: int = typer.Option(18091, "--port", min=1, max=65535, help="TCP port for the local API."),
+) -> None:
+    """Run the local development API for the dashboard and clients."""
+    try:
+        _run_local_api(host, port)
+    except (OSError, RuntimeError) as error:
+        typer.echo(f"Unable to start the local API: {error}", err=True)
+        raise typer.Exit(3) from error
+
+
 @app.command()
 def check(
     policy: Path = typer.Option(..., exists=True, dir_okay=False, readable=True, help="UTF-8 policy text file."),
