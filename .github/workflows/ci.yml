@@ -27,6 +27,8 @@ jobs:
         run: uv run --locked --extra dev --extra server mypy --strict packages/core/grounded
       - name: Check CLI interface contract
         run: uv run --locked --extra dev --extra server python scripts/generate_cli_contract.py --check
+      - name: Check wheel package artifacts
+        run: uv run --locked --extra dev --extra server python scripts/check_package_artifacts.py
       - name: Run Python tests with PowerShell
         if: runner.os == 'Windows'
         shell: pwsh

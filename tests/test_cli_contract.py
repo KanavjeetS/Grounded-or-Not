@@ -1,5 +1,6 @@
 import json
 from importlib.metadata import version
+from importlib.resources import files
 
 from jsonschema import Draft202012Validator
 from typer.testing import CliRunner
@@ -20,7 +21,7 @@ def test_cli_contract_matches_registered_commands_and_schema():
     assert committed == contract
     names = [command["name"] for command in contract["commands"]]
     assert len(names) == len(set(names))
-    assert contract["spec_version"] == "1.2.0"
+    assert contract["spec_version"] == "1.3.0"
     assert "--version" in [
         flag for parameter in contract["global_parameters"] for flag in parameter["flags"]
     ]
@@ -55,3 +56,12 @@ def test_cli_version_flag_prints_installed_package_version():
 
     assert result.exit_code == 0
     assert result.stdout == f"grounded-or-not {version('grounded-or-not')}\n"
+
+
+def test_interface_command_prints_the_packaged_cli_contract():
+    package_contract = files("grounded").joinpath("cli-interface.json").read_text(encoding="utf-8")
+    result = CliRunner().invoke(app, ["interface"])
+
+    assert result.exit_code == 0
+    assert result.stdout == package_contract
+    assert json.loads(result.stdout) == build_contract()

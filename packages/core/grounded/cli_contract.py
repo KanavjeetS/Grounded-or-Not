@@ -16,9 +16,13 @@ from grounded.cli import app
 
 ROOT = Path(__file__).resolve().parents[3]
 OUTPUT = ROOT / "schemas" / "cli-interface.json"
+PACKAGE_OUTPUT = Path(__file__).with_name("cli-interface.json")
+SCHEMA_OUTPUT = ROOT / "schemas" / "cli-interface.schema.json"
+PACKAGE_SCHEMA_OUTPUT = Path(__file__).with_name("cli-interface.schema.json")
 
 COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "sample": {"success": 0},
+    "interface": {"success": 0, "runtime_failure": 3},
     "check": {**EXIT_CODES, "invalid_input": 2},
     "review-snapshot": {"needs_review": 30, "invalid_input": 2, "runtime_failure": 3},
     "review-models": {"needs_review": 30, "invalid_input": 2},
@@ -126,7 +130,7 @@ def build_contract() -> dict[str, Any]:
             "exit_codes": COMMAND_EXIT_CODES[name],
         })
     return {
-        "spec_version": "1.2.0",
+        "spec_version": "1.3.0",
         "program": "grounded",
         "global_parameters": [_parameter_contract("global", parameter) for parameter in command_group.params],
         "help_flags": ["--help"],
@@ -142,9 +146,16 @@ def main() -> int:
     args = parser.parse_args()
     rendered = json.dumps(build_contract(), ensure_ascii=False, indent=2, sort_keys=False) + "\n"
     if args.check:
-        if not OUTPUT.is_file() or OUTPUT.read_text(encoding="utf-8") != rendered:
-            print(f"{OUTPUT.relative_to(ROOT)} is stale; run python scripts/generate_cli_contract.py")
+        contract_files = (OUTPUT, PACKAGE_OUTPUT)
+        schema_matches = (
+            SCHEMA_OUTPUT.is_file()
+            and PACKAGE_SCHEMA_OUTPUT.is_file()
+            and SCHEMA_OUTPUT.read_bytes() == PACKAGE_SCHEMA_OUTPUT.read_bytes()
+        )
+        if any(not path.is_file() or path.read_text(encoding="utf-8") != rendered for path in contract_files) or not schema_matches:
+            print("CLI interface artifacts are stale; run python scripts/generate_cli_contract.py")
             return 1
         return 0
-    OUTPUT.write_text(rendered, encoding="utf-8", newline="\n")
+    for path in (OUTPUT, PACKAGE_OUTPUT):
+        path.write_text(rendered, encoding="utf-8", newline="\n")
     return 0

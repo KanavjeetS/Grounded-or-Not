@@ -1,0 +1,2215 @@
+{
+  "spec_version": "1.3.0",
+  "program": "grounded",
+  "global_parameters": [
+    {
+      "name": "version",
+      "kind": "option",
+      "flags": [
+        "--version"
+      ],
+      "python_types": [
+        "boolean"
+      ],
+      "required": false,
+      "multiple": false,
+      "help": "Show the installed version and exit.",
+      "default": false
+    },
+    {
+      "name": "install_completion",
+      "kind": "option",
+      "flags": [
+        "--install-completion"
+      ],
+      "python_types": [
+        "boolean"
+      ],
+      "required": false,
+      "multiple": false,
+      "help": "Install completion for the current shell.",
+      "default": null
+    },
+    {
+      "name": "show_completion",
+      "kind": "option",
+      "flags": [
+        "--show-completion"
+      ],
+      "python_types": [
+        "boolean"
+      ],
+      "required": false,
+      "multiple": false,
+      "help": "Show completion for the current shell, to copy it or customize the installation.",
+      "default": null
+    }
+  ],
+  "help_flags": [
+    "--help"
+  ],
+  "shared_exit_codes": {
+    "usage_or_input_error": 2,
+    "runtime_or_dependency_error": 3
+  },
+  "verdict_exit_codes": {
+    "GROUNDED": 0,
+    "PARTIALLY_GROUNDED": 10,
+    "POLICY_VIOLATION": 20,
+    "NEEDS_REVIEW": 30
+  },
+  "commands": [
+    {
+      "name": "sample",
+      "help": "Print the example clearance-item report as JSON.",
+      "parameters": [],
+      "exit_codes": {
+        "success": 0
+      }
+    },
+    {
+      "name": "interface",
+      "help": "Print the installed machine-readable CLI contract as JSON.",
+      "parameters": [],
+      "exit_codes": {
+        "success": 0,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "check",
+      "help": "Check an answer and return a review report.",
+      "parameters": [
+        {
+          "name": "policy",
+          "kind": "option",
+          "flags": [
+            "--policy"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "UTF-8 policy text file.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "answer",
+          "kind": "option",
+          "flags": [
+            "--answer"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "UTF-8 answer text file.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "question",
+          "kind": "option",
+          "flags": [
+            "--question"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Optional UTF-8 question text file.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "context",
+          "kind": "option",
+          "flags": [
+            "--context"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Optional customer context JSON file.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "conversation",
+          "kind": "option",
+          "flags": [
+            "--conversation"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Optional conversation JSON file.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "format",
+          "kind": "option",
+          "flags": [
+            "--format"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Output format: json, table, junit, or sarif.",
+          "constraints": {
+            "choices": [
+              "json",
+              "table",
+              "junit",
+              "sarif"
+            ]
+          },
+          "default": "json"
+        },
+        {
+          "name": "fail_on",
+          "kind": "option",
+          "flags": [
+            "--fail-on"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "CI gate: violation, partial, or review.",
+          "constraints": {
+            "choices": [
+              "violation",
+              "partial",
+              "review"
+            ]
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "GROUNDED": 0,
+        "PARTIALLY_GROUNDED": 10,
+        "POLICY_VIOLATION": 20,
+        "NEEDS_REVIEW": 30,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "review-snapshot",
+      "help": "Inspect draft snapshot evidence for provisional claims.",
+      "parameters": [
+        {
+          "name": "snapshot",
+          "kind": "option",
+          "flags": [
+            "--snapshot"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "rules",
+          "kind": "option",
+          "flags": [
+            "--rules"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "answer",
+          "kind": "option",
+          "flags": [
+            "--answer"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "action",
+          "kind": "option",
+          "flags": [
+            "--action"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Caller-selected policy action.",
+          "default": null
+        },
+        {
+          "name": "index",
+          "kind": "option",
+          "flags": [
+            "--index"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "support_model",
+          "kind": "option",
+          "flags": [
+            "--support-model"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "nli_model",
+          "kind": "option",
+          "flags": [
+            "--nli-model"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "bindings",
+          "kind": "option",
+          "flags": [
+            "--bindings"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "context",
+          "kind": "option",
+          "flags": [
+            "--context"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "as_of",
+          "kind": "option",
+          "flags": [
+            "--as-of"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Policy date in YYYY-MM-DD format.",
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "needs_review": 30,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "review-models",
+      "help": "Review an answer with separate, uncalibrated local model observations.",
+      "parameters": [
+        {
+          "name": "policy",
+          "kind": "option",
+          "flags": [
+            "--policy"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "answer",
+          "kind": "option",
+          "flags": [
+            "--answer"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "support_model",
+          "kind": "option",
+          "flags": [
+            "--support-model"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "nli_model",
+          "kind": "option",
+          "flags": [
+            "--nli-model"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "question",
+          "kind": "option",
+          "flags": [
+            "--question"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "context",
+          "kind": "option",
+          "flags": [
+            "--context"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "conversation",
+          "kind": "option",
+          "flags": [
+            "--conversation"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "needs_review": 30,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "replay",
+      "help": "Rerun a report with explicitly supplied inputs on the current local pipeline.",
+      "parameters": [
+        {
+          "name": "report",
+          "kind": "argument",
+          "flags": [
+            "report"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "request",
+          "kind": "option",
+          "flags": [
+            "--request"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Original local request JSON, including answer and policy.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "matched": 0,
+        "mismatch": 10,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "compile",
+      "help": "Compile text, text-based PDF, DOCX, and HTML policies into an unapproved draft snapshot.",
+      "parameters": [
+        {
+          "name": "directory",
+          "kind": "argument",
+          "flags": [
+            "directory"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "out",
+          "kind": "option",
+          "flags": [
+            "--out"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "New snapshot JSON file.",
+          "constraints": {
+            "path": {
+              "exists": false,
+              "file_okay": true,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "kind": "option",
+          "flags": [
+            "--metadata"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "JSON manifest with ownership, effective dates, and precedence for every source.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "no_rules",
+          "kind": "option",
+          "flags": [
+            "--no-rules"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Create an unapproved draft without extracted rules.",
+          "default": false
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "diff",
+      "help": "Compare two draft policy snapshots by exact source text.",
+      "parameters": [
+        {
+          "name": "before",
+          "kind": "argument",
+          "flags": [
+            "before"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "after",
+          "kind": "argument",
+          "flags": [
+            "after"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "format",
+          "kind": "option",
+          "flags": [
+            "--format"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Output format: json or table.",
+          "constraints": {
+            "choices": [
+              "json",
+              "table"
+            ]
+          },
+          "default": "json"
+        },
+        {
+          "name": "before_rules",
+          "kind": "option",
+          "flags": [
+            "--before-rules"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "after_rules",
+          "kind": "option",
+          "flags": [
+            "--after-rules"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "validate-rules",
+      "help": "Validate proposed Policy IR against a draft snapshot.",
+      "parameters": [
+        {
+          "name": "rules",
+          "kind": "argument",
+          "flags": [
+            "rules"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "snapshot",
+          "kind": "option",
+          "flags": [
+            "--snapshot"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "valid": 0,
+        "invalid": 2
+      }
+    },
+    {
+      "name": "analyze-rules",
+      "help": "Analyze proposed rules for applicability and conflicting overlaps.",
+      "parameters": [
+        {
+          "name": "rules",
+          "kind": "argument",
+          "flags": [
+            "rules"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "snapshot",
+          "kind": "option",
+          "flags": [
+            "--snapshot"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "context",
+          "kind": "option",
+          "flags": [
+            "--context"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "as_of",
+          "kind": "option",
+          "flags": [
+            "--as-of"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Policy date in YYYY-MM-DD format.",
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "inspect-evidence",
+      "help": "Show draft evidence closure for seed clauses or an action.",
+      "parameters": [
+        {
+          "name": "rules",
+          "kind": "argument",
+          "flags": [
+            "rules"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "snapshot",
+          "kind": "option",
+          "flags": [
+            "--snapshot"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "clause",
+          "kind": "option",
+          "flags": [
+            "--clause"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": true,
+          "help": "Seed clause ID; may be repeated.",
+          "default": null
+        },
+        {
+          "name": "action",
+          "kind": "option",
+          "flags": [
+            "--action"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Ontology action whose rules should be included.",
+          "default": null
+        },
+        {
+          "name": "depth",
+          "kind": "option",
+          "flags": [
+            "--depth"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Maximum rule-link traversal depth.",
+          "constraints": {
+            "minimum": 0,
+            "maximum": 10
+          },
+          "default": 2
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "index",
+      "help": "Build a draft snapshot's local lexical index.",
+      "parameters": [
+        {
+          "name": "snapshot",
+          "kind": "argument",
+          "flags": [
+            "snapshot"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "out",
+          "kind": "option",
+          "flags": [
+            "--out"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "New local index directory.",
+          "constraints": {
+            "path": {
+              "exists": false,
+              "file_okay": true,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "search",
+      "help": "Find draft policy candidates and optionally close over linked rules.",
+      "parameters": [
+        {
+          "name": "snapshot",
+          "kind": "option",
+          "flags": [
+            "--snapshot"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "index",
+          "kind": "option",
+          "flags": [
+            "--index"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "query",
+          "kind": "option",
+          "flags": [
+            "--query"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Text to search for.",
+          "default": null
+        },
+        {
+          "name": "rules",
+          "kind": "option",
+          "flags": [
+            "--rules"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "action",
+          "kind": "option",
+          "flags": [
+            "--action"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Optional ontology action for closure.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "kind": "option",
+          "flags": [
+            "--limit"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "default": 50
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "analyze-action",
+      "help": "Analyze a structured action using draft policy rules.",
+      "parameters": [
+        {
+          "name": "rules",
+          "kind": "argument",
+          "flags": [
+            "rules"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "snapshot",
+          "kind": "option",
+          "flags": [
+            "--snapshot"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "subject",
+          "kind": "option",
+          "flags": [
+            "--subject"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "default": null
+        },
+        {
+          "name": "action",
+          "kind": "option",
+          "flags": [
+            "--action"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "default": null
+        },
+        {
+          "name": "object_name",
+          "kind": "option",
+          "flags": [
+            "--object"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "default": null
+        },
+        {
+          "name": "context",
+          "kind": "option",
+          "flags": [
+            "--context"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "as_of",
+          "kind": "option",
+          "flags": [
+            "--as-of"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Policy date in YYYY-MM-DD format.",
+          "default": null
+        },
+        {
+          "name": "assumptions",
+          "kind": "option",
+          "flags": [
+            "--assumptions"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "JSON array of typed predicate constraints.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "diagnose-claim",
+      "help": "Diagnose a caller-structured permission claim against draft rules.",
+      "parameters": [
+        {
+          "name": "rules",
+          "kind": "argument",
+          "flags": [
+            "rules"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "snapshot",
+          "kind": "option",
+          "flags": [
+            "--snapshot"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "claim",
+          "kind": "option",
+          "flags": [
+            "--claim"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "registry",
+          "kind": "option",
+          "flags": [
+            "--registry"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "context",
+          "kind": "option",
+          "flags": [
+            "--context"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "as_of",
+          "kind": "option",
+          "flags": [
+            "--as-of"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Policy date in YYYY-MM-DD format.",
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "score-ensemble",
+      "help": "Show independent, uncalibrated support and NLI signals for a selected pair.",
+      "parameters": [
+        {
+          "name": "evidence",
+          "kind": "option",
+          "flags": [
+            "--evidence"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "claim",
+          "kind": "option",
+          "flags": [
+            "--claim"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "support_model",
+          "kind": "option",
+          "flags": [
+            "--support-model"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "nli_model",
+          "kind": "option",
+          "flags": [
+            "--nli-model"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "chunked",
+          "kind": "option",
+          "flags": [
+            "--chunked"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Score support on bounded evidence chunks.",
+          "default": false
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "compare-duration",
+      "help": "Compare two caller-bound whole-day predicates without inferring a verdict.",
+      "parameters": [
+        {
+          "name": "claim",
+          "kind": "option",
+          "flags": [
+            "--claim"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "policy",
+          "kind": "option",
+          "flags": [
+            "--policy"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "score-support",
+      "help": "Score a selected evidence/claim pair with local, uncalibrated FactCG.",
+      "parameters": [
+        {
+          "name": "evidence",
+          "kind": "option",
+          "flags": [
+            "--evidence"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "claim",
+          "kind": "option",
+          "flags": [
+            "--claim"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "model_dir",
+          "kind": "option",
+          "flags": [
+            "--model-dir"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "chunked",
+          "kind": "option",
+          "flags": [
+            "--chunked"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Score bounded evidence chunks and return their maximum.",
+          "default": false
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "benchmark-nli",
+      "help": "Run an opt-in local ModernBERT NLI benchmark; never assigns verdicts.",
+      "parameters": [
+        {
+          "name": "suite",
+          "kind": "argument",
+          "flags": [
+            "suite"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "model_dir",
+          "kind": "option",
+          "flags": [
+            "--model-dir"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "benchmark-factcg",
+      "help": "Run an opt-in local FactCG support benchmark; never assigns verdicts.",
+      "parameters": [
+        {
+          "name": "suite",
+          "kind": "argument",
+          "flags": [
+            "suite"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "model_dir",
+          "kind": "option",
+          "flags": [
+            "--model-dir"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "threshold",
+          "kind": "option",
+          "flags": [
+            "--threshold"
+          ],
+          "python_types": [
+            "number"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Uncalibrated benchmark threshold.",
+          "constraints": {
+            "minimum": 0,
+            "maximum": 1
+          },
+          "default": 0.5
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "compare-reviews",
+      "help": "Compare two claim-label sets and identify items for adjudication.",
+      "parameters": [
+        {
+          "name": "left",
+          "kind": "argument",
+          "flags": [
+            "left"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "right",
+          "kind": "argument",
+          "flags": [
+            "right"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "eval",
+      "help": "Run labelled cases and optional metric gates against the current verifier.",
+      "parameters": [
+        {
+          "name": "suite",
+          "kind": "argument",
+          "flags": [
+            "suite"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "gates",
+          "kind": "option",
+          "flags": [
+            "--gates"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "format",
+          "kind": "option",
+          "flags": [
+            "--format"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Output format: json, table, or junit.",
+          "constraints": {
+            "choices": [
+              "json",
+              "table",
+              "junit"
+            ]
+          },
+          "default": "json"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "failed_or_skipped_cases": 10
+      }
+    },
+    {
+      "name": "validate",
+      "help": "Validate a saved report against the version 2.0 contract.",
+      "parameters": [
+        {
+          "name": "path",
+          "kind": "argument",
+          "flags": [
+            "path"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "valid": 0,
+        "invalid": 2
+      }
+    }
+  ]
+}

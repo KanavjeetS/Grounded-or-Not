@@ -67,6 +67,17 @@ def sample() -> None:
 
 
 @app.command()
+def interface() -> None:
+    """Print the installed machine-readable CLI contract as JSON."""
+    try:
+        contract = files("grounded").joinpath("cli-interface.json").read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        typer.echo(f"Unable to read the installed CLI interface contract: {error}", err=True)
+        raise typer.Exit(3) from error
+    typer.echo(contract, nl=False)
+
+
+@app.command()
 def check(
     policy: Path = typer.Option(..., exists=True, dir_okay=False, readable=True, help="UTF-8 policy text file."),
     answer: Path = typer.Option(..., exists=True, dir_okay=False, readable=True, help="UTF-8 answer text file."),

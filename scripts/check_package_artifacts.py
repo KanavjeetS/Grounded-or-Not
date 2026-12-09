@@ -1,0 +1,62 @@
+"""Build the wheel and verify the public CLI contract ships inside it."""
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+from jsonschema import Draft202012Validator
+
+
+ROOT = Path(__file__).resolve().parents[1]
+REQUIRED_FILES = {"grounded/cli-interface.json", "grounded/cli-interface.schema.json"}
+
+
+def main() -> int:
+    uv = shutil.which("uv")
+    if uv is None:
+        print("uv is required to build and inspect the project wheel.", file=sys.stderr)
+        return 1
+    with TemporaryDirectory(prefix="grounded-wheel-") as destination:
+        result = subprocess.run(
+            [uv, "build", "--wheel", "--out-dir", destination],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode:
+            print(result.stdout, end="", file=sys.stderr)
+            print(result.stderr, end="", file=sys.stderr)
+            return result.returncode
+        wheels = list(Path(destination).glob("*.whl"))
+        if len(wheels) != 1:
+            print(f"Expected one wheel, found {len(wheels)}.", file=sys.stderr)
+            return 1
+        with ZipFile(wheels[0]) as wheel:
+            names = set(wheel.namelist())
+            missing = sorted(REQUIRED_FILES - names)
+            if missing:
+                print(f"Wheel is missing required CLI artifacts: {', '.join(missing)}", file=sys.stderr)
+                return 1
+            contract_bytes = wheel.read("grounded/cli-interface.json")
+            schema_bytes = wheel.read("grounded/cli-interface.schema.json")
+
+    contract = json.loads(contract_bytes)
+    schema = json.loads(schema_bytes)
+    Draft202012Validator.check_schema(schema)
+    Draft202012Validator(schema).validate(contract)
+    repository_contract = (ROOT / "schemas" / "cli-interface.json").read_bytes()
+    repository_schema = (ROOT / "schemas" / "cli-interface.schema.json").read_bytes()
+    if contract_bytes != repository_contract or schema_bytes != repository_schema:
+        print("The packaged CLI interface artifacts differ from the repository contracts.", file=sys.stderr)
+        return 1
+    print(f"{wheels[0].name} contains the validated CLI contract and schema.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

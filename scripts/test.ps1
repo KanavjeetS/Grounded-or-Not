@@ -33,6 +33,7 @@ try {
     Invoke-CheckedStep 'Python lint' { & $pythonCommand -m ruff check . }
     Invoke-CheckedStep 'Python core types' { & $pythonCommand -m mypy --strict packages/core/grounded }
     Invoke-CheckedStep 'CLI interface contract' { & $pythonCommand scripts/generate_cli_contract.py --check }
+    Invoke-CheckedStep 'Wheel package artifacts' { & $pythonCommand scripts/check_package_artifacts.py }
     Invoke-CheckedStep 'Python tests' { & $pythonCommand -m pytest }
 
     if (-not $PythonOnly) {
