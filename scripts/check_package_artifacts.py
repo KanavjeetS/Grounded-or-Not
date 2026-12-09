@@ -13,6 +13,8 @@ from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_FILES = {"grounded/cli-interface.json", "grounded/cli-interface.schema.json"}
+EXPECTED_SUMMARY = "Conservative policy checks for customer-support AI answers."
+REPOSITORY_URL = "https://github.com/KanavjeetS/Grounded-or-Not"
 
 
 def main() -> int:
@@ -44,6 +46,22 @@ def main() -> int:
                 return 1
             contract_bytes = wheel.read("grounded/cli-interface.json")
             schema_bytes = wheel.read("grounded/cli-interface.schema.json")
+            metadata_paths = [name for name in names if name.endswith(".dist-info/METADATA")]
+            if len(metadata_paths) != 1:
+                print(f"Expected one wheel metadata file, found {len(metadata_paths)}.", file=sys.stderr)
+                return 1
+            metadata = wheel.read(metadata_paths[0]).decode("utf-8")
+
+    required_metadata = (
+        f"Summary: {EXPECTED_SUMMARY}",
+        "Description-Content-Type: text/markdown",
+        f"Project-URL: Repository, {REPOSITORY_URL}",
+        "# Grounded or Not",
+    )
+    missing_metadata = [value for value in required_metadata if value not in metadata]
+    if missing_metadata:
+        print(f"Wheel metadata is missing expected content: {missing_metadata}", file=sys.stderr)
+        return 1
 
     contract = json.loads(contract_bytes)
     schema = json.loads(schema_bytes)
