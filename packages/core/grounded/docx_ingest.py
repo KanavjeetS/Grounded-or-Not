@@ -1,14 +1,73 @@
-"""Extract ordered body paragraphs from a DOCX, including nested table cells."""
+"""Extract body and footnote paragraphs from a DOCX with source paths."""
 
 from io import BytesIO
 from typing import Any
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZipFile
 
 from docx import Document
 from docx.opc.exceptions import PackageNotFoundError
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 from lxml.etree import XMLSyntaxError  # type: ignore[import-untyped]
+
+from lxml import etree  # type: ignore[import-untyped]
+
+_WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_WORD_NAMESPACES = {"w": _WORD_NS}
+
+
+def _footnote_items(
+    source: bytes, name: str, body_block_count: int, referenced_ids: set[int]
+) -> list[tuple[list[int], str]]:
+    """Extract numbered footnote paragraphs from the package's notes part."""
+    try:
+        with ZipFile(BytesIO(source)) as package:
+            try:
+                xml = package.read("word/footnotes.xml")
+            except KeyError:
+                if referenced_ids:
+                    raise ValueError(f"DOCX footnote references have no footnotes part: {name}")
+                return []
+        root = etree.fromstring(xml, etree.XMLParser(resolve_entities=False, no_network=True))
+    except (BadZipFile, XMLSyntaxError, OSError, EOFError) as error:
+        raise ValueError(f"Unable to extract DOCX footnotes: {name}") from error
+
+    result: list[tuple[list[int], str]] = []
+    seen_ids: set[int] = set()
+    for footnote in root.xpath("./w:footnote", namespaces=_WORD_NAMESPACES):
+        note_type = footnote.get(f"{{{_WORD_NS}}}type")
+        raw_id = footnote.get(f"{{{_WORD_NS}}}id")
+        try:
+            footnote_id = int(raw_id) if raw_id is not None else 0
+        except ValueError as error:
+            raise ValueError(f"DOCX contains a footnote with an invalid ID: {name}") from error
+        # Word reserves zero and negative IDs for separator and continuation records.
+        if note_type is not None or footnote_id <= 0:
+            continue
+        if footnote_id in seen_ids:
+            raise ValueError(f"DOCX contains duplicate footnote IDs: {name}")
+        seen_ids.add(footnote_id)
+        if footnote_id not in referenced_ids:
+            continue
+        paragraphs = footnote.xpath("./w:p", namespaces=_WORD_NAMESPACES)
+        for paragraph_index, element in enumerate(paragraphs):
+            text_parts: list[str] = []
+            for child in element.iter():
+                if child.tag == f"{{{_WORD_NS}}}t":
+                    text_parts.append(child.text or "")
+                elif child.tag == f"{{{_WORD_NS}}}tab":
+                    text_parts.append("\t")
+                elif child.tag in {f"{{{_WORD_NS}}}br", f"{{{_WORD_NS}}}cr"}:
+                    text_parts.append("\n")
+            text = "".join(text_parts)
+            if text.strip():
+                # The first index is a sentinel just beyond the body's top-level blocks.
+                # The following indexes identify the Word footnote ID and its paragraph.
+                result.append(([body_block_count, footnote_id, 0, paragraph_index], text))
+    missing_ids = referenced_ids - seen_ids
+    if missing_ids:
+        raise ValueError(f"DOCX references missing footnote IDs {sorted(missing_ids)}: {name}")
+    return result
 
 
 def extract_docx(source: bytes, name: str) -> tuple[str, list[dict[str, Any]]]:
@@ -30,6 +89,15 @@ def extract_docx(source: bytes, name: str) -> tuple[str, list[dict[str, Any]]]:
                         for column_index, cell in enumerate(row.cells):
                             walk(cell, location + [row_index, column_index])
         walk(document, [])
+        body_block_count = sum(1 for _ in document.iter_inner_content())
+        try:
+            referenced_ids = {
+                int(value)
+                for value in document.element.body.xpath('.//w:footnoteReference/@w:id')
+            }
+        except ValueError as error:
+            raise ValueError(f"DOCX contains a footnote reference with an invalid ID: {name}") from error
+        items.extend(_footnote_items(source, name, body_block_count, referenced_ids))
     except (PackageNotFoundError, BadZipFile, XMLSyntaxError, KeyError, OSError, EOFError) as error:
         raise ValueError(f"Unable to extract DOCX body text: {name}") from error
     if not items:

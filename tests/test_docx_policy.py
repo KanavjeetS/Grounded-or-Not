@@ -1,7 +1,10 @@
 import json
 from hashlib import sha256
+from io import BytesIO
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
+from lxml import etree
 from docx import Document
 from typer.testing import CliRunner
 
@@ -11,6 +14,56 @@ from grounded.evidence import close_evidence
 from grounded.policy import compile_text_policies, validate_draft_snapshot
 from grounded.policy_diff import compare_snapshots
 from grounded.retrieval import build_index, search_index
+
+
+def _add_footnote(path, footnote_id: int, text: str | list[str]) -> None:
+    word_ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    rel_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+    content_ns = "http://schemas.openxmlformats.org/package/2006/content-types"
+    relationship_type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes"
+    with ZipFile(path, "r") as source:
+        files = {name: source.read(name) for name in source.namelist()}
+
+    document = etree.fromstring(files["word/document.xml"])
+    paragraph = document.xpath(".//w:body/w:p", namespaces={"w": word_ns})[0]
+    run = etree.SubElement(paragraph, f"{{{word_ns}}}r")
+    reference = etree.SubElement(run, f"{{{word_ns}}}footnoteReference")
+    reference.set(f"{{{word_ns}}}id", str(footnote_id))
+    files["word/document.xml"] = etree.tostring(document, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+    footnotes = etree.Element(f"{{{word_ns}}}footnotes", nsmap={"w": word_ns})
+    for reserved_id, note_type in ((-1, "separator"), (0, "continuationSeparator")):
+        note = etree.SubElement(footnotes, f"{{{word_ns}}}footnote")
+        note.set(f"{{{word_ns}}}type", note_type)
+        note.set(f"{{{word_ns}}}id", str(reserved_id))
+        etree.SubElement(etree.SubElement(note, f"{{{word_ns}}}p"), f"{{{word_ns}}}r")
+    note = etree.SubElement(footnotes, f"{{{word_ns}}}footnote")
+    note.set(f"{{{word_ns}}}id", str(footnote_id))
+    for paragraph_text in [text] if isinstance(text, str) else text:
+        paragraph = etree.SubElement(note, f"{{{word_ns}}}p")
+        run = etree.SubElement(paragraph, f"{{{word_ns}}}r")
+        etree.SubElement(run, f"{{{word_ns}}}t").text = paragraph_text
+    files["word/footnotes.xml"] = etree.tostring(footnotes, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+    rel_path = "word/_rels/document.xml.rels"
+    relationships = etree.fromstring(files[rel_path])
+    relation = etree.SubElement(relationships, f"{{{rel_ns}}}Relationship")
+    relation.set("Id", "rIdFootnotes")
+    relation.set("Type", relationship_type)
+    relation.set("Target", "footnotes.xml")
+    files[rel_path] = etree.tostring(relationships, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+    content_types = etree.fromstring(files["[Content_Types].xml"])
+    override = etree.SubElement(content_types, f"{{{content_ns}}}Override")
+    override.set("PartName", "/word/footnotes.xml")
+    override.set("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml")
+    files["[Content_Types].xml"] = etree.tostring(content_types, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", ZIP_DEFLATED) as destination:
+        for name, data in files.items():
+            destination.writestr(name, data)
+    path.write_bytes(buffer.getvalue())
 
 
 def test_docx_preserves_body_order_table_paths_and_evidence(tmp_path):
@@ -25,7 +78,7 @@ def test_docx_preserves_body_order_table_paths_and_evidence(tmp_path):
     snapshot = compile_text_policies(tmp_path, include_pdf=True)
     assert snapshot == compile_text_policies(tmp_path, include_pdf=True)
     assert validate_draft_snapshot(snapshot) == snapshot
-    assert snapshot["compiler"] == "docx-clauses-0.1"
+    assert snapshot["compiler"] == "docx-clauses-0.2"
     assert snapshot["documents"][0]["source_sha256"] == sha256(policy.read_bytes()).hexdigest()
     clauses = snapshot["clauses"]
     assert [clause["source_path"] for clause in clauses] == [[0], [1, 0, 0, 0], [1, 0, 1, 0], [2]]
@@ -64,6 +117,25 @@ def test_nested_table_paragraphs_preserve_structural_path(tmp_path):
     snapshot = compile_text_policies(tmp_path, include_pdf=True)
     assert [clause["source_path"] for clause in snapshot["clauses"]] == [[0, 0, 0, 0], [0, 0, 0, 1, 0, 0, 0]]
     assert validate_draft_snapshot(snapshot) == snapshot
+
+
+def test_docx_extracts_footnotes_with_recoverable_source_paths(tmp_path):
+    policy = tmp_path / "policy.docx"
+    doc = Document()
+    doc.add_paragraph("Refunds follow the main rule.")
+    doc.save(policy)
+    _add_footnote(policy, 4, ["Clearance items are excluded.", "See the return exceptions."])
+
+    snapshot = compile_text_policies(tmp_path, include_pdf=True)
+
+    assert snapshot["compiler"] == "docx-clauses-0.2"
+    assert snapshot["documents"][0]["text"] == "Refunds follow the main rule.\n\nClearance items are excluded.\n\nSee the return exceptions."
+    assert [item["source_path"] for item in snapshot["clauses"]] == [[0], [1, 4, 0, 0], [1, 4, 0, 1]]
+    assert "footnotes" not in " ".join(snapshot["limitations"])
+    assert validate_draft_snapshot(snapshot) == snapshot
+    closure = close_evidence(snapshot, {"schema_version": "0.1", "ontology": {}, "rules": []},
+                             [snapshot["clauses"][1]["clause_id"]])
+    assert closure["evidence"][0]["source_path"] == [1, 4, 0, 0]
 
 
 def test_docx_rejects_merged_cells_and_invalid_files(tmp_path):
