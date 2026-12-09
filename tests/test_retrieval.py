@@ -52,6 +52,14 @@ def test_search_rejects_mismatched_snapshot_and_mutated_index(indexed_refunds, t
         search_index(snapshot, index, "unused", rule_set=rules)
 
 
+def test_search_rejects_duplicate_keys_in_index_manifest(indexed_refunds):
+    snapshot, _, index = indexed_refunds
+    (index / "manifest.json").write_text('{"index_version":"1","index_version":"1"}', encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Duplicate JSON object key: 'index_version'"):
+        search_index(snapshot, index, "unused")
+
+
 def test_search_rejects_text_index_with_different_configuration(indexed_refunds):
     snapshot, _, index = indexed_refunds
     shard = EdgeShard.load(str(index / "shard"))

@@ -18,6 +18,8 @@ from typing import Any, cast
 
 from jsonschema import Draft202012Validator, FormatChecker
 
+from grounded.serialization import load_json
+
 
 def _hash(text: str) -> str:
     return sha256(text.encode("utf-8")).hexdigest()
@@ -441,4 +443,7 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
 
 def read_draft_snapshot(path: Path) -> dict[str, Any]:
     """Read a local draft snapshot and check integrity."""
-    return validate_draft_snapshot(json.loads(path.read_text(encoding="utf-8")))
+    value = load_json(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError("Draft snapshot root must be a JSON object.")
+    return validate_draft_snapshot(value)

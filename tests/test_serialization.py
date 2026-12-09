@@ -7,7 +7,18 @@ from typer.testing import CliRunner
 
 from grounded.api import app as api_app
 from grounded.cli import app as cli_app
-from grounded.serialization import load_yaml
+from grounded.serialization import load_json, load_yaml
+
+
+@pytest.mark.parametrize("document", [
+    '{"answer":1,"answer":2}',
+    '{"nested":{"answer":1,"answer":2}}',
+    '{"answer":NaN}',
+    '{"answer":Infinity}',
+])
+def test_load_json_rejects_duplicate_keys_and_nonstandard_constants(document):
+    with pytest.raises(ValueError):
+        load_json(document)
 
 
 def test_yaml_rejects_duplicate_keys_at_nested_mapping_depths():

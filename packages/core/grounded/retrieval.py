@@ -17,6 +17,7 @@ from qdrant_edge import (
 
 from grounded.evidence import close_evidence
 from grounded.policy import validate_draft_snapshot
+from grounded.serialization import load_json
 
 
 INDEX_VERSION = "0.1"
@@ -68,7 +69,7 @@ def search_index(
         raise ValueError("Search query must not be empty.")
     if type(limit) is not int or not 1 <= limit <= 1000:
         raise ValueError("Search limit must be between 1 and 1000.")
-    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    manifest = load_json((directory / "manifest.json").read_text(encoding="utf-8"))
     clauses = _clauses(snapshot)
     expected = {"index_version": INDEX_VERSION, "engine": "qdrant-edge-bm25", "engine_version": EDGE_VERSION,
                 "snapshot_id": snapshot["snapshot_id"], "clause_count": len(clauses)}

@@ -40,6 +40,17 @@ def test_compile_rejects_non_object_metadata_json(tmp_path):
     assert "Traceback" not in result.stderr
 
 
+def test_index_rejects_duplicate_keys_in_snapshot_json(tmp_path):
+    snapshot = tmp_path / "snapshot.json"
+    snapshot.write_text('{"status":"draft","status":"published"}', encoding="utf-8")
+
+    result = CliRunner().invoke(app, ["index", str(snapshot), "--out", str(tmp_path / "index")])
+
+    assert result.exit_code == 2
+    assert "Duplicate JSON object key: 'status'." in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 def test_eval_rejects_wrong_yaml_root(tmp_path):
     suite = tmp_path / "suite.yaml"
     suite.write_text("- not-a-suite\n", encoding="utf-8")

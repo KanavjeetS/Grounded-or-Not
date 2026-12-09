@@ -31,33 +31,14 @@ from grounded.grounding_diagnostic import LocalGroundingService
 from grounded.model_review import review_with_models
 from grounded.snapshot_review import review_snapshot
 from grounded.ci_output import check_exit_code, check_junit, check_sarif
-from grounded.serialization import load_yaml
+from grounded.serialization import load_json, load_yaml
 
 app = typer.Typer(no_args_is_help=True)
 
 
-def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    """Reject duplicate object keys instead of silently keeping the last value."""
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate JSON object key: {key!r}.")
-        result[key] = value
-    return result
-
-
-def _reject_json_constant(value: str) -> None:
-    """Reject NaN and Infinity, which are outside the JSON data model."""
-    raise ValueError(f"Invalid JSON numeric constant: {value}.")
-
-
 def _read_json(path: Path) -> Any:
     """Load strict UTF-8 JSON from a user-provided CLI file."""
-    return json.loads(
-        path.read_text(encoding="utf-8"),
-        object_pairs_hook=_unique_json_object,
-        parse_constant=_reject_json_constant,
-    )
+    return load_json(path.read_text(encoding="utf-8"))
 
 
 @app.callback()
