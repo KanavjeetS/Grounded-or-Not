@@ -2,6 +2,23 @@
 
 Grounded or Not is a policy verification project for customer support AI. This repository contains an early CLI, local API, dashboard, draft-policy tools, and experimental model diagnostics. The live verifier currently routes answers to review; the production roadmap and release gates are in [BUILD_PLAN.md](BUILD_PLAN.md).
 
+## Review the project in five minutes
+
+1. Open the [synthetic sample report](packages/core/grounded/sample_report.json) to see the structured output.
+2. Read the [labeled refund cases](eval/suites/refunds-canonical.yaml). They cover an invented shipping benefit, a dropped condition, and an incorrect deadline.
+3. Compare the labeled expectations to the verifier's actual verdicts. The current pipeline abstains on candidate claims and routes to human review. A failing synthetic gate is a visible limitation, not a production accuracy result.
+
+**Try the local CLI** with Python 3.12 and [uv](https://docs.astral.sh/uv/getting-started/installation/):
+
+```bash
+uv sync --locked
+uv run --locked grounded sample
+uv run --locked grounded validate packages/core/grounded/sample_report.json
+uv run --locked grounded eval eval/suites/refunds-canonical.yaml --format table
+```
+
+The evaluation command can exit nonzero when a labeled case fails. Read the output to inspect the gap instead of treating the suite as a passing benchmark. Use synthetic policy and customer data when testing the local dashboard.
+
 ## Run the project checks
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Node.js 22.19 or later. Run `uv sync --extra dev --extra server` to install the Python 3.12 environment from `uv.lock`. From the repository root, run `make test` to execute the Python suite, install the locked dashboard dependencies, check generated request/report types, build the dashboard, install Playwright Chromium, and run its browser tests. On Windows PowerShell, use `./scripts/test.ps1` for the same checks; `./scripts/test.ps1 -PythonOnly` is the Windows CI entry point because browser checks run in the separate dashboard CI job. Node.js 22.19+ and GNU Make are needed for `make test`; the PowerShell script needs Python 3.12, Node.js, and the project dependencies.
