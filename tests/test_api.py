@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 from pathlib import Path
 import json
+import pytest
 
 from grounded.api import app
 from grounded.verifier import verify
@@ -30,6 +31,18 @@ def test_api_uses_same_core_and_validates_input():
     assert client.post("/v1/verify", json={**payload, "as_of": "2026-12-08T12:00:00Z"}).status_code == 501
     assert client.post("/v1/verify", json={**payload, "mode": "inline"}).status_code == 501
     assert client.post("/v1/verify", json={**payload, "bot_context": ["Retrieved text"]}).status_code == 501
+
+
+@pytest.mark.parametrize("body", [
+    '{"policy_set":"Policy text","answer":"safe","answer":"unsafe"}',
+    '{"policy_set":"Policy text","answer":"safe","customer_context":{"plan":"basic","plan":"premium"}}',
+    '{"policy_set":"Policy text","answer":"safe","customer_context":{"score":NaN}}',
+])
+def test_api_rejects_ambiguous_or_nonstandard_json_request_bodies(body):
+    response = TestClient(app).post("/v1/verify", content=body, headers={"content-type": "application/json"})
+
+    assert response.status_code == 422
+    assert "Invalid JSON request body" in response.json()["detail"]
 
 
 def test_evidence_api_uses_shared_closure_and_checks_integrity():

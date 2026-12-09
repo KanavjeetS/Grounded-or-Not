@@ -1,7 +1,10 @@
 """Local development API for the shared verification pipeline."""
 
-from fastapi import FastAPI, HTTPException
+from collections.abc import Callable, Coroutine
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.responses import Response
 import os
 from typing import Any
 import yaml
@@ -22,7 +25,7 @@ from grounded.model_review import review_with_models
 from grounded.snapshot_review import review_snapshot
 from grounded.review_agreement import compare_reviews
 from grounded.contracts import GroundedVerificationRequest, validate_request
-from grounded.serialization import load_yaml
+from grounded.serialization import load_json, load_yaml
 from pathlib import Path
 
 
@@ -116,7 +119,26 @@ class ClaimDiagnosticRequest(BaseModel):
     as_of: str | None = Field(default=None, max_length=10)
 
 
+class StrictJSONRoute(APIRoute):
+    """Reject ambiguous JSON before FastAPI's typed request decoding."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        original_handler = super().get_route_handler()
+
+        async def strict_handler(request: Request) -> Response:
+            body = await request.body()
+            if body:
+                try:
+                    load_json(body)
+                except (UnicodeError, ValueError) as error:
+                    raise HTTPException(status_code=422, detail=f"Invalid JSON request body: {error}") from error
+            return await original_handler(request)
+
+        return strict_handler
+
+
 app = FastAPI(title="Grounded local development API", version="0.1.0")
+app.router.route_class = StrictJSONRoute
 grounding_service = LocalGroundingService(os.environ.get("GROUNDED_FACTCG_MODEL_DIR"))
 nli_service = LocalNliService(os.environ.get("GROUNDED_NLI_MODEL_DIR"))
 
