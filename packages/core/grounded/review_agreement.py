@@ -2,10 +2,13 @@
 
 from collections import Counter
 from hashlib import sha256
+from importlib.resources import files
+import json
 import re
-from typing import Any
+from typing import Any, cast
 
 import rfc8785
+from jsonschema import Draft202012Validator
 
 from grounded.evaluation import CLAIM_VERDICTS
 
@@ -174,12 +177,60 @@ def verify_adjudication_artifact(artifact: object) -> dict[str, Any]:
     This is an unkeyed integrity check; it does not establish who created or
     endorsed the artifact.
     """
-    if not isinstance(artifact, dict) or artifact.get("schema_version") != "1.0":
-        raise ValueError("Expected a schema version 1.0 adjudication artifact object.")
-    claimed_hash = artifact.get("artifact_sha256")
-    if not isinstance(claimed_hash, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", claimed_hash):
-        raise ValueError("Adjudication artifact has an invalid SHA-256 digest.")
-    unhashed = {key: value for key, value in artifact.items() if key != "artifact_sha256"}
+    schema = cast(dict[str, Any], json.loads(
+        files("grounded").joinpath("review-adjudication.schema.json").read_text(encoding="utf-8")))
+    errors = list(Draft202012Validator(schema).iter_errors(artifact))
+    if errors:
+        error = sorted(errors, key=lambda item: list(map(str, item.absolute_path)))[0]
+        location = ".".join(map(str, error.absolute_path)) or "root"
+        raise ValueError(f"Invalid adjudication artifact at {location}: {error.message}")
+    checked = cast(dict[str, Any], artifact)
+    reviewers = checked["reviewer_ids"]
+    if checked["adjudicator_id"] in reviewers:
+        raise ValueError("Adjudication artifact identity fields are inconsistent: adjudicator is a reviewer.")
+    reviewed: dict[tuple[str, str], dict[str, Any]] = {}
+    for item in checked["reviewed_claims"]:
+        key = (item["case_id"], item["claim_id"])
+        if key in reviewed:
+            raise ValueError(f"Adjudication artifact contains duplicate reviewed claim {key[0]}/{key[1]}.")
+        if set(item["reviewer_labels"]) != set(reviewers):
+            raise ValueError(f"Adjudication artifact reviewer labels do not match reviewer IDs for {key[0]}/{key[1]}.")
+        reviewed[key] = item
+    finals: dict[tuple[str, str], dict[str, Any]] = {}
+    for item in checked["final_labels"]:
+        key = (item["case_id"], item["claim_id"])
+        if key in finals:
+            raise ValueError(f"Adjudication artifact contains duplicate final label {key[0]}/{key[1]}.")
+        finals[key] = item
+    decisions: dict[tuple[str, str], dict[str, Any]] = {}
+    for item in checked["adjudications"]:
+        key = (item["case_id"], item["claim_id"])
+        if key in decisions:
+            raise ValueError(f"Adjudication artifact contains duplicate decision {key[0]}/{key[1]}.")
+        decisions[key] = item
+    if set(reviewed) != set(finals):
+        raise ValueError("Adjudication artifact reviewed claims and final labels have different coverage.")
+    expected_decisions: set[tuple[str, str]] = set()
+    for key, item in reviewed.items():
+        final = finals[key]
+        labels = [item["reviewer_labels"][reviewers[0]], item["reviewer_labels"][reviewers[1]]]
+        conflict = labels[0] != labels[1]
+        if item["claim_sha256"] != final["claim_sha256"] or item["final_label"] != final["label"]:
+            raise ValueError(f"Adjudication artifact final label disagrees with review record for {key[0]}/{key[1]}.")
+        if conflict != (item["resolution"] == "adjudicated"):
+            raise ValueError(f"Adjudication artifact resolution disagrees with reviewer labels for {key[0]}/{key[1]}.")
+        if not conflict and final["label"] != labels[0]:
+            raise ValueError(f"Adjudication artifact consensus label disagrees with reviewer labels for {key[0]}/{key[1]}.")
+        if conflict:
+            expected_decisions.add(key)
+            decision = decisions.get(key)
+            if (decision is None or decision["claim_sha256"] != item["claim_sha256"]
+                    or decision["reviewer_labels"] != labels or decision["adjudicated_label"] != final["label"]):
+                raise ValueError(f"Adjudication artifact decision disagrees with review record for {key[0]}/{key[1]}.")
+    if set(decisions) != expected_decisions:
+        raise ValueError("Adjudication artifact decisions do not exactly cover the reviewer disagreements.")
+    claimed_hash = checked["artifact_sha256"]
+    unhashed = {key: value for key, value in checked.items() if key != "artifact_sha256"}
     try:
         actual_hash = "sha256:" + sha256(rfc8785.dumps(unhashed)).hexdigest()
     except (rfc8785.CanonicalizationError, TypeError, ValueError) as error:
@@ -187,6 +238,6 @@ def verify_adjudication_artifact(artifact: object) -> dict[str, Any]:
     if actual_hash != claimed_hash:
         raise ValueError("Adjudication artifact integrity check failed.")
     return {"schema_version": "1.0", "valid": True, "artifact_sha256": actual_hash,
-            "reviewed_claims": len(artifact.get("final_labels", [])),
-            "adjudicated_claims": len(artifact.get("adjudications", [])),
+            "reviewed_claims": len(checked["final_labels"]),
+            "adjudicated_claims": len(checked["adjudications"]),
             "authenticity_verified": False}

@@ -1,7 +1,12 @@
 import json
+from hashlib import sha256
+from importlib.resources import files
+from pathlib import Path
 
 import pytest
+import rfc8785
 from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
 from typer.testing import CliRunner
 
 from grounded.api import app as api
@@ -149,3 +154,23 @@ def test_adjudication_artifact_integrity_is_verifiable_across_cli_and_api(tmp_pa
     path.write_text(json.dumps(modified), encoding="utf-8")
     cli = CliRunner().invoke(app, ["verify-adjudication", str(path)])
     assert cli.exit_code == 2
+
+
+def test_adjudication_artifact_schema_and_cross_field_consistency():
+    left = labels("reviewer-a", ["SUPPORTED", "ABSTAIN"])
+    right = labels("reviewer-b", ["SUPPORTED", "CONTRADICTED"])
+    decision = {"case_id": "case", "claim_id": "c2", "claim_sha256": f"{2:064x}",
+                "label": "CONDITION_OMITTED", "rationale": "An eligibility condition is missing."}
+    artifact = adjudicate_reviews(left, right, "adjudicator-c", [decision])
+    schema = json.loads(files("grounded").joinpath("review-adjudication.schema.json").read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    Draft202012Validator(schema).validate(artifact)
+    assert json.loads(Path("schemas/review-adjudication.schema.json").read_text(encoding="utf-8")) == schema
+
+    forged = json.loads(json.dumps(artifact))
+    forged["reviewed_claims"][0]["final_label"] = "ABSTAIN"
+    forged["final_labels"][0]["label"] = "ABSTAIN"
+    unhashed = {key: value for key, value in forged.items() if key != "artifact_sha256"}
+    forged["artifact_sha256"] = "sha256:" + sha256(rfc8785.dumps(unhashed)).hexdigest()
+    with pytest.raises(ValueError, match="consensus label disagrees"):
+        verify_adjudication_artifact(forged)
