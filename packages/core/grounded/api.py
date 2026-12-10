@@ -24,6 +24,7 @@ from grounded.slot_validation import compare_durations
 from grounded.ensemble_diagnostic import LocalNliService, diagnose_ensemble
 from grounded.model_review import review_with_models
 from grounded.snapshot_review import review_snapshot
+from grounded.policy_signing import prepare_approval, create_publication, verify_publication
 from grounded.review_agreement import compare_reviews
 from grounded.contracts import GroundedVerificationRequest, validate_request
 from grounded.serialization import load_json, load_yaml
@@ -115,6 +116,24 @@ class PublicationReadinessRequest(BaseModel):
     snapshot: dict[str, Any]
     rules: dict[str, Any]
     as_of: str | None = Field(default=None, max_length=10)
+
+
+class ApprovalMessageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    snapshot: dict[str, Any]
+    rules: dict[str, Any]
+    as_of: str | None = Field(default=None, max_length=10)
+
+
+class PolicyPublicationRequest(ApprovalMessageRequest):
+    approvals: dict[str, Any]
+    keyring: dict[str, Any]
+
+
+class VerifyPublicationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    publication: dict[str, Any]
+    keyring: dict[str, Any]
 
 
 class EvidenceRequest(BaseModel):
@@ -309,6 +328,33 @@ def publication_readiness(request: PublicationReadinessRequest) -> dict[str, Any
             "reviewer_identities_authenticated": False,
             "signed_snapshot_published": False,
         }
+    except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/approval-message")
+def policy_approval_message(request: ApprovalMessageRequest) -> dict[str, str]:
+    """Prepare canonical policy bytes for signing by external reviewer tools."""
+    try:
+        return prepare_approval(request.snapshot, request.rules, request.as_of)
+    except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-publication")
+def create_policy_publication(request: PolicyPublicationRequest) -> dict[str, Any]:
+    """Create a verifiable envelope; this endpoint does not persist or deploy it."""
+    try:
+        return create_publication(request.snapshot, request.rules, request.approvals, request.keyring, request.as_of)
+    except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-publication/verify")
+def verify_policy_publication(request: VerifyPublicationRequest) -> dict[str, Any]:
+    """Verify a signed envelope against the caller-supplied trusted keyring."""
+    try:
+        return verify_publication(request.publication, request.keyring)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
