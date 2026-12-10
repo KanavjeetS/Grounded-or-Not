@@ -9,6 +9,7 @@ from grounded.evidence import close_evidence
 from grounded.policy import compile_text_policies
 from grounded.evaluation import evaluate_suite
 from grounded.retrieval import build_index, search_index
+from grounded.runtime_health import runtime_health
 import yaml
 
 
@@ -94,3 +95,18 @@ def test_search_api_uses_sqlite_index_for_dashboard_local_search(tmp_path):
     assert response.status_code == 200
     assert response.json()["retrieval"] == "sqlite-fts5-bm25"
     assert response.json() == search_index(snapshot, index, "unused", rule_set=rules)
+def test_health_endpoints_disclose_runtime_and_verifier_readiness():
+    client = TestClient(app)
+
+    live = client.get("/health/live")
+    ready = client.get("/health/ready")
+
+    assert live.status_code == 200
+    assert live.json() == {"status": "alive", "service": "grounded-local-api"}
+    assert ready.status_code == 200
+    body = ready.json()
+    assert body["status"] == "ready"
+    assert body["production_ready"] is False
+    assert body["verification"]["automatic_verdicts"] is False
+    assert body["checks"] == {"request": {"status": "ready"}, "report": {"status": "ready"}}
+    assert body == runtime_health()

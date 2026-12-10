@@ -22,6 +22,7 @@ PACKAGE_SCHEMA_OUTPUT = Path(__file__).with_name("cli-interface.schema.json")
 
 COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "sample": {"success": 0},
+    "doctor": {"ready": 0, "runtime_failure": 3},
     "interface": {"success": 0, "runtime_failure": 3},
     "serve": {"success": 0, "runtime_failure": 3},
     "check": {**EXIT_CODES, "invalid_input": 2},

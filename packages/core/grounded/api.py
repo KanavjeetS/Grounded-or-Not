@@ -4,7 +4,7 @@ from collections.abc import Callable, Coroutine
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 import os
 from typing import Annotated, Any, Literal
 import yaml
@@ -30,6 +30,7 @@ from grounded.policy_store import activate_publication, install_publication, ins
 from grounded.review_agreement import compare_reviews
 from grounded.contracts import GroundedVerificationRequest, validate_request
 from grounded.serialization import load_json, load_yaml
+from grounded.runtime_health import runtime_health
 from pathlib import Path
 
 
@@ -251,6 +252,21 @@ app = FastAPI(title="Grounded local development API", version="0.1.0")
 app.router.route_class = StrictJSONRoute
 grounding_service = LocalGroundingService(os.environ.get("GROUNDED_FACTCG_MODEL_DIR"))
 nli_service = LocalNliService(os.environ.get("GROUNDED_NLI_MODEL_DIR"))
+
+
+@app.get("/health/live")
+def health_live() -> dict[str, str]:
+    """Report that the API process can answer requests."""
+    return {"status": "alive", "service": "grounded-local-api"}
+
+
+@app.get("/health/ready")
+def health_ready() -> JSONResponse:
+    """Report core contract readiness and explicitly disclose verifier limits."""
+    result = runtime_health()
+    if result["status"] != "ready":
+        return JSONResponse(status_code=503, content=result)
+    return JSONResponse(status_code=200, content=result)
 
 
 def _policy_store_root() -> Path:

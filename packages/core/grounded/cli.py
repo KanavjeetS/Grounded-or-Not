@@ -38,6 +38,7 @@ from grounded.model_review import review_with_models
 from grounded.snapshot_review import review_snapshot
 from grounded.ci_output import check_exit_code, check_junit, check_sarif
 from grounded.serialization import load_json, load_yaml
+from grounded.runtime_health import runtime_health
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -77,6 +78,15 @@ def sample() -> None:
     """Print the example clearance-item report as JSON."""
     report = json.loads(files("grounded").joinpath("sample_report.json").read_text(encoding="utf-8"))
     typer.echo(json.dumps(report, indent=2))
+
+
+@app.command()
+def doctor() -> None:
+    """Inspect local service contracts and optional runtime integrations."""
+    result = runtime_health()
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    if result["status"] != "ready":
+        raise typer.Exit(3)
 
 
 @app.command()

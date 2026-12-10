@@ -68,6 +68,15 @@
       }
     },
     {
+      "name": "doctor",
+      "help": "Inspect local service contracts and optional runtime integrations.",
+      "parameters": [],
+      "exit_codes": {
+        "ready": 0,
+        "runtime_failure": 3
+      }
+    },
+    {
       "name": "interface",
       "help": "Print the installed machine-readable CLI contract as JSON.",
       "parameters": [],

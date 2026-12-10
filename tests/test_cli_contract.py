@@ -68,3 +68,13 @@ def test_interface_command_prints_the_packaged_cli_contract():
     assert result.exit_code == 0
     assert result.stdout == package_contract
     assert json.loads(result.stdout) == build_contract()
+
+
+def test_doctor_command_reports_readiness_without_loading_optional_models():
+    result = CliRunner().invoke(app, ["doctor"])
+
+    assert result.exit_code == 0
+    body = json.loads(result.stdout)
+    assert body["status"] == "ready"
+    assert body["production_ready"] is False
+    assert body["verification"]["automatic_verdicts"] is False

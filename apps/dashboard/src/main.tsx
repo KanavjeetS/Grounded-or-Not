@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import sample from '../../../packages/core/grounded/sample_report.json';
 import { parseReport } from './contracts/report';
@@ -15,6 +15,7 @@ import './style.css';
 import AnswerHighlights from './AnswerHighlights';
 
 type ModelObservation = { claim_id: string; status: string; reason?: string; signals?: { support: { score: number }; nli: { scores: Record<string, number> } } };
+type ServiceReadiness = { status: string; production_ready: boolean; verification?: { reason: string } };
 
 function isModelReview(value: unknown): value is { report: unknown; model_analysis: { observations: ModelObservation[] } } {
   if (typeof value !== 'object' || value === null || !('report' in value) || !('model_analysis' in value)) return false;
@@ -43,6 +44,22 @@ function App() {
   const [modelReview, setModelReview] = useState(false);
   const [tierADecomposer, setTierADecomposer] = useState(false);
   const [observations, setObservations] = useState<ModelObservation[]>([]);
+  const [serviceReadiness, setServiceReadiness] = useState<ServiceReadiness | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/health/ready', { signal: controller.signal })
+      .then(async response => {
+        const body: unknown = await response.json();
+        if (typeof body !== 'object' || body === null || !('status' in body)) throw new Error('Invalid readiness response.');
+        setServiceReadiness(body as ServiceReadiness);
+      })
+      .catch(cause => {
+        if (cause instanceof DOMException && cause.name === 'AbortError') return;
+        setServiceReadiness({ status: 'unavailable', production_ready: false });
+      });
+    return () => controller.abort();
+  }, []);
 
   async function check(event: React.FormEvent) {
     event.preventDefault();
@@ -102,7 +119,8 @@ function App() {
     }
   }
 
-  return <main><header><div className="brand"><span className="mark">G</span> Grounded <span className="muted">or Not</span></div><span className="sample">{isSample ? 'SAMPLE REPORT' : 'LOCAL REVIEW'}</span></header>
+  return <main><header><div className="brand"><span className="mark">G</span> Grounded <span className="muted">or Not</span></div><div className="header-status"><span className={`service-status ${serviceReadiness?.status === 'ready' ? 'service-ready' : 'service-down'}`} aria-live="polite" aria-label="Local API readiness">{serviceReadiness?.status === 'ready' ? 'LOCAL API READY' : serviceReadiness ? 'LOCAL API UNAVAILABLE' : 'CONNECTING TO API'}</span><span className="sample">{isSample ? 'SAMPLE REPORT' : 'LOCAL REVIEW'}</span></div></header>
+    {serviceReadiness?.verification && <p className="service-note">{serviceReadiness.verification.reason}</p>}
     <section className="intro"><p className="eyebrow">VERIFICATION WORKSPACE</p><h1>Evidence you can follow.</h1><p>Explore how a customer support answer compares with its governing policy.</p></section>
     <div className="layout"><section className="card"><div className="cardhead"><div><p className="eyebrow">PLAYGROUND</p><h2>Check an answer</h2></div></div>
       <form onSubmit={check}><label htmlFor="policy">POLICY TEXT</label><textarea id="policy" required value={policy} onChange={event => setPolicy(event.target.value)} rows={5}/><label htmlFor="question">CUSTOMER QUESTION</label><textarea id="question" value={question} onChange={event => setQuestion(event.target.value)} rows={2}/><label htmlFor="answer">ASSISTANT ANSWER</label><textarea id="answer" required value={answer} onChange={event => setAnswer(event.target.value)} rows={3}/><label><input type="checkbox" checked={tierADecomposer} disabled={busy} onChange={event => setTierADecomposer(event.target.checked)} /> Use Tier A clause parser (requires the decomposer extra on the API)</label><label><input type="checkbox" checked={modelReview} disabled={busy} onChange={event => setModelReview(event.target.checked)} /> Include experimental model observations</label><button disabled={busy}>{busy ? 'Checking…' : 'Check answer'}</button></form>
