@@ -6,7 +6,13 @@ from typing import Any
 
 
 _HEADING = re.compile(r"^\s*(?:(?:section|clause)\s+|§\s*)(\d+(?:\.\d+)*)\b|^\s*(\d+\.\d+(?:\.\d+)*)(?=[.)\s:]|$)|^\s*(\d+)\.(?=\s)", re.IGNORECASE)
-_REFERENCE = re.compile(r"\b(?:section|clause)\s+(\d+(?:\.\d+)*)\b|§\s*(\d+(?:\.\d+)*)\b", re.IGNORECASE)
+_SECTION_NUMBER = r"\d+(?:\.\d+)*"
+_SECTION_LIST = rf"{_SECTION_NUMBER}(?:\s*(?:(?:,\s*(?:and\s+|or\s+)?)|(?:and|or)\s+){_SECTION_NUMBER})*"
+_REFERENCE = re.compile(
+    rf"\b(?:sections?|clauses?)\s+(?P<words>{_SECTION_LIST})|§{{1,2}}\s*(?P<symbols>{_SECTION_LIST})",
+    re.IGNORECASE,
+)
+_REFERENCE_NUMBER = re.compile(_SECTION_NUMBER)
 
 
 def propose_crossrefs(
@@ -32,12 +38,17 @@ def propose_crossrefs(
         for match in _REFERENCE.finditer(clause["text"]):
             if source in heading_spans and match.start() < heading_spans[source][1]:
                 continue
-            number = match.group(1) or match.group(2)
-            targets = sorted(headings[(clause["document_id"], number)])
-            span = [clause["chars"][0] + match.start(), clause["chars"][0] + match.end()]
-            if len(targets) == 1:
-                edges[source].append({"target": targets[0], "section": number, "chars": span})
-            else:
-                issues[source].append({"section": number, "chars": span,
-                                       "status": "missing" if not targets else "ambiguous", "candidates": targets})
+            numbers = match.group("words") or match.group("symbols")
+            for number_match in _REFERENCE_NUMBER.finditer(numbers):
+                number = number_match.group()
+                group = "words" if match.group("words") is not None else "symbols"
+                number_start = match.start(group) + number_match.start()
+                number_end = match.start(group) + number_match.end()
+                targets = sorted(headings[(clause["document_id"], number)])
+                span = [clause["chars"][0] + number_start, clause["chars"][0] + number_end]
+                if len(targets) == 1:
+                    edges[source].append({"target": targets[0], "section": number, "chars": span})
+                else:
+                    issues[source].append({"section": number, "chars": span,
+                                           "status": "missing" if not targets else "ambiguous", "candidates": targets})
     return edges, issues
