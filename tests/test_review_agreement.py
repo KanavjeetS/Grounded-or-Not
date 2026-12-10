@@ -6,7 +6,7 @@ from typer.testing import CliRunner
 
 from grounded.api import app as api
 from grounded.cli import app
-from grounded.review_agreement import adjudicate_reviews, compare_reviews
+from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
 
 
 def labels(reviewer, verdicts):
@@ -123,3 +123,29 @@ def test_adjudication_api_and_cli_write_the_same_immutable_artifact(tmp_path):
                                          "--out", str(output)])
     assert duplicate.exit_code == 2
     assert output.read_bytes() == before
+
+
+def test_adjudication_artifact_integrity_is_verifiable_across_cli_and_api(tmp_path):
+    left = labels("reviewer-a", ["SUPPORTED", "ABSTAIN"])
+    right = labels("reviewer-b", ["SUPPORTED", "CONTRADICTED"])
+    decision = {"case_id": "case", "claim_id": "c2", "claim_sha256": f"{2:064x}",
+                "label": "CONDITION_OMITTED", "rationale": "An eligibility condition is missing."}
+    artifact = adjudicate_reviews(left, right, "adjudicator-c", [decision])
+    expected = {"schema_version": "1.0", "valid": True, "artifact_sha256": artifact["artifact_sha256"],
+                "reviewed_claims": 2, "adjudicated_claims": 1, "authenticity_verified": False}
+    assert verify_adjudication_artifact(artifact) == expected
+    assert TestClient(api).post("/v1/review-adjudication/verify", json={"artifact": artifact}).json() == expected
+
+    path = tmp_path / "adjudicated.json"
+    path.write_text(json.dumps(artifact), encoding="utf-8")
+    cli = CliRunner().invoke(app, ["verify-adjudication", str(path)])
+    assert cli.exit_code == 0 and json.loads(cli.stdout) == expected
+
+    modified = {**artifact, "adjudicator_id": "changed"}
+    with pytest.raises(ValueError, match="integrity check failed"):
+        verify_adjudication_artifact(modified)
+    response = TestClient(api).post("/v1/review-adjudication/verify", json={"artifact": modified})
+    assert response.status_code == 422
+    path.write_text(json.dumps(modified), encoding="utf-8")
+    cli = CliRunner().invoke(app, ["verify-adjudication", str(path)])
+    assert cli.exit_code == 2

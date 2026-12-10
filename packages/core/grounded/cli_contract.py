@@ -56,6 +56,7 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "benchmark-factcg": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
     "compare-reviews": {"success": 0, "invalid_input": 2},
     "adjudicate-reviews": {"success": 0, "invalid_input": 2},
+    "verify-adjudication": {"success": 0, "invalid_input": 2},
     "eval": {"success": 0, "invalid_input": 2, "failed_or_skipped_cases": 10},
     "validate": {"valid": 0, "invalid": 2},
 }

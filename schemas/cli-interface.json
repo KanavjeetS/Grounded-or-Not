@@ -3376,6 +3376,39 @@
       }
     },
     {
+      "name": "verify-adjudication",
+      "help": "Check an adjudicated label artifact's canonical content hash.",
+      "parameters": [
+        {
+          "name": "artifact",
+          "kind": "argument",
+          "flags": [
+            "artifact"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
       "name": "eval",
       "help": "Run labelled cases and optional metric gates against the current verifier.",
       "parameters": [

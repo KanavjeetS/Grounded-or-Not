@@ -166,3 +166,27 @@ def adjudicate_reviews(
     }
     artifact["artifact_sha256"] = "sha256:" + sha256(rfc8785.dumps(artifact)).hexdigest()
     return artifact
+
+
+def verify_adjudication_artifact(artifact: object) -> dict[str, Any]:
+    """Check the content hash on an exported adjudication artifact.
+
+    This is an unkeyed integrity check; it does not establish who created or
+    endorsed the artifact.
+    """
+    if not isinstance(artifact, dict) or artifact.get("schema_version") != "1.0":
+        raise ValueError("Expected a schema version 1.0 adjudication artifact object.")
+    claimed_hash = artifact.get("artifact_sha256")
+    if not isinstance(claimed_hash, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", claimed_hash):
+        raise ValueError("Adjudication artifact has an invalid SHA-256 digest.")
+    unhashed = {key: value for key, value in artifact.items() if key != "artifact_sha256"}
+    try:
+        actual_hash = "sha256:" + sha256(rfc8785.dumps(unhashed)).hexdigest()
+    except (rfc8785.CanonicalizationError, TypeError, ValueError) as error:
+        raise ValueError("Adjudication artifact cannot be represented as canonical JSON.") from error
+    if actual_hash != claimed_hash:
+        raise ValueError("Adjudication artifact integrity check failed.")
+    return {"schema_version": "1.0", "valid": True, "artifact_sha256": actual_hash,
+            "reviewed_claims": len(artifact.get("final_labels", [])),
+            "adjudicated_claims": len(artifact.get("adjudications", [])),
+            "authenticity_verified": False}

@@ -30,7 +30,7 @@ from grounded.policy_test_generation import generate_policy_test_candidates
 from grounded.published_claim_diagnostic import diagnose_published_claim_at
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
-from grounded.review_agreement import adjudicate_reviews, compare_reviews
+from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
 from grounded.factcg import FactCGScorer, benchmark_cases, validate_benchmark_cases
 from grounded.grounding_diagnostic import score_support
 from grounded.slot_validation import compare_durations
@@ -875,6 +875,19 @@ def adjudicate_review_files(
     typer.echo(json.dumps({"artifact_sha256": artifact["artifact_sha256"],
                            "reviewed_claims": len(artifact["final_labels"]),
                            "adjudicated_claims": len(artifact["adjudications"])}))
+
+
+@app.command("verify-adjudication")
+def verify_adjudication_file(
+    artifact: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+) -> None:
+    """Check an adjudicated label artifact's canonical content hash."""
+    try:
+        result = verify_adjudication_artifact(_read_json(artifact))
+    except (OSError, UnicodeError, ValueError, TypeError) as error:
+        typer.echo(f"Unable to verify adjudication artifact: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result))
 
 
 @app.command("eval")
