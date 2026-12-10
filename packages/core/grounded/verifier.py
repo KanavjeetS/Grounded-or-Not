@@ -23,7 +23,7 @@ from grounded.contracts import validate_report, validate_request
 from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import guard_segmentation
 
-PIPELINE_VERSION = "0.19.0-context-dependent-fallback"
+PIPELINE_VERSION = "0.20.0-scalar-within-comparator"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 

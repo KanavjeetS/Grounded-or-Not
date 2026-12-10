@@ -32,12 +32,12 @@ _RANGE = re.compile(
 )
 _COMPARATOR = re.compile(
     r"\b(?P<term>not\s+less\s+than|not\s+more\s+than|no\s+less\s+than|no\s+more\s+than|"
-    r"at\s+least|at\s+most|up\s+to|more\s+than|less\s+than|over|under|exactly)\s*$",
+    r"at\s+least|at\s+most|up\s+to|within|more\s+than|less\s+than|over|under|exactly)\s*$",
     re.IGNORECASE,
 )
 _COMPARATORS = {
     "not less than": ">=", "no less than": ">=", "at least": ">=", "more than": ">", "over": ">",
-    "not more than": "<=", "no more than": "<=", "at most": "<=", "up to": "<=",
+    "not more than": "<=", "no more than": "<=", "at most": "<=", "up to": "<=", "within": "<=",
     "less than": "<", "under": "<", "exactly": "==",
 }
 _UNIT = re.compile(
