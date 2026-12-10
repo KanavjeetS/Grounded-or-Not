@@ -39,7 +39,7 @@ def propose_crossrefs(
     definitions are intentionally left for review.
     """
     headings: defaultdict[tuple[str, str], list[str]] = defaultdict(list)
-    definitions: defaultdict[tuple[str, str], list[str]] = defaultdict(list)
+    definitions: defaultdict[tuple[str, str], set[str]] = defaultdict(set)
     definition_terms: dict[tuple[str, str], str] = {}
     heading_spans: dict[str, tuple[int, int]] = {}
     for clause in snapshot["clauses"]:
@@ -51,8 +51,8 @@ def propose_crossrefs(
         for definition in _DEFINITION.finditer(clause["text"]):
             term = " ".join(definition.group("term").split())
             key = (clause["document_id"], _term_key(term))
-            definitions[key].append(clause["clause_id"])
-            definition_terms[key] = term
+            definitions[key].add(clause["clause_id"])
+            definition_terms.setdefault(key, term)
     edges: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
     issues: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
     for clause in snapshot["clauses"]:
@@ -78,22 +78,25 @@ def propose_crossrefs(
                 else:
                     issues[source].append({"section": number, "chars": span,
                                            "status": "missing" if not targets else "ambiguous", "candidates": targets})
+    definitions_by_document: defaultdict[str, list[tuple[str, list[str], re.Pattern[str]]]] = defaultdict(list)
+    for key, definition_clause_ids in sorted(definitions.items()):
+        document_id, _normalized_term = key
+        definitions_by_document[document_id].append(
+            (definition_terms[key], sorted(definition_clause_ids), _term_pattern(definition_terms[key]))
+        )
     for clause in snapshot["clauses"]:
         source = clause["clause_id"]
-        for key, targets in definitions.items():
-            document_id, _normalized_term = key
-            if clause["document_id"] != document_id or source in targets:
+        for term, targets, term_pattern in definitions_by_document[clause["document_id"]]:
+            if source in targets:
                 continue
-            term = definition_terms[key]
-            for match in _term_pattern(term).finditer(clause["text"]):
+            for match in term_pattern.finditer(clause["text"]):
                 span = [clause["chars"][0] + match.start(), clause["chars"][0] + match.end()]
-                unique_targets = sorted(set(targets))
-                if len(unique_targets) == 1:
-                    edges[source].append({"target": unique_targets[0], "kind": "definition",
+                if len(targets) == 1:
+                    edges[source].append({"target": targets[0], "kind": "definition",
                                           "term": term, "chars": span})
                 else:
                     issues[source].append({"kind": "definition", "term": term, "chars": span,
-                                           "status": "ambiguous", "candidates": unique_targets})
+                                           "status": "ambiguous", "candidates": targets})
     for source in edges:
         edges[source].sort(key=lambda edge: (edge["chars"], edge["target"], edge.get("kind", "section")))
     for source in issues:
