@@ -18,7 +18,7 @@ from grounded.contracts import validate_report, validate_request
 from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import guard_segmentation
 
-PIPELINE_VERSION = "0.11.0-source-coverage-guard"
+PIPELINE_VERSION = "0.12.0-source-slot-parity"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 

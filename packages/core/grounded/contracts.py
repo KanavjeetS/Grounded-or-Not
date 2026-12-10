@@ -8,6 +8,9 @@ from typing import Annotated, Literal
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from grounded.normalization import extract_durations
+from grounded.surface_markers import extract_surface_markers
+
 
 ClaimVerdict = Literal[
     "SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "UNSUPPORTED",
@@ -165,6 +168,29 @@ class GroundedVerificationReport(ContractModel):
                 if (marker_start > marker_end or marker_start < start or marker_end > end
                         or marker_end > len(self.answer) or self.answer[marker_start:marker_end] != marker.text):
                     raise ValueError(f"Claim {claim.claim_id!r} marker span does not select its exact text.")
+            if claim.slots is not None:
+                source_durations = extract_durations(expected_source)
+                for source_duration in source_durations:
+                    source_duration["span"] = [offset + start for offset in source_duration["span"]]
+                    if source_duration["anchor_span"] is not None:
+                        source_duration["anchor_span"] = [offset + start for offset in source_duration["anchor_span"]]
+                source_markers = extract_surface_markers(expected_source)
+                for source_marker in source_markers:
+                    source_marker["span"] = [offset + start for offset in source_marker["span"]]
+                actual_durations = []
+                if claim.slots.durations is not None:
+                    for item in claim.slots.durations:
+                        actual = item.model_dump(mode="json")
+                        if actual["value"] is None:
+                            del actual["value"]
+                        if actual["range"] is None:
+                            del actual["range"]
+                        actual_durations.append(actual)
+                if claim.slots.durations is not None and actual_durations != source_durations:
+                    raise ValueError(f"Claim {claim.claim_id!r} duration slots are incomplete or inconsistent with source text.")
+                actual_markers = [item.model_dump(mode="json") for item in claim.slots.markers or []]
+                if claim.slots.markers is not None and actual_markers != source_markers:
+                    raise ValueError(f"Claim {claim.claim_id!r} surface marker slots are incomplete or inconsistent with source text.")
         return self
 
 
