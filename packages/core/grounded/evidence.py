@@ -82,7 +82,7 @@ def close_evidence(
             if depth < max_depth:
                 for edge in reference_edges[current]:
                     target = edge["target"]
-                    roles[target].add("cross_reference")
+                    roles[target].add("definition" if edge.get("kind") == "definition" else "cross_reference")
                     if depth + 1 < clause_distance.get(target, max_depth + 1):
                         clause_distance[target] = depth + 1
                         heappush(queue, (depth + 1, "clause", target))
