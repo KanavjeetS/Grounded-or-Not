@@ -14,6 +14,7 @@ from grounded.cli import app as cli_app
 from grounded.policy import compile_text_policies
 from grounded.policy_signing import create_publication, prepare_approval, verify_publication
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
+from grounded.policy_store import activate_publication, install_publication, inspect_policy_store
 
 
 @pytest.fixture
@@ -44,11 +45,11 @@ def signed_policy_case():
             for reviewer_id, key in private_keys.items()
         ],
     }
-    return snapshot, rule_set, keyring, approvals
+    return snapshot, rule_set, keyring, approvals, private_keys
 
 
 def test_signed_publication_verifies_against_trusted_reviewer_keys(signed_policy_case):
-    snapshot, rule_set, keyring, approvals = signed_policy_case
+    snapshot, rule_set, keyring, approvals, _ = signed_policy_case
     artifact = create_publication(snapshot, rule_set, approvals, keyring)
 
     verified = verify_publication(artifact, keyring)
@@ -60,7 +61,7 @@ def test_signed_publication_verifies_against_trusted_reviewer_keys(signed_policy
 
 
 def test_publication_rejects_content_tampering(signed_policy_case):
-    snapshot, rule_set, keyring, approvals = signed_policy_case
+    snapshot, rule_set, keyring, approvals, _ = signed_policy_case
     artifact = create_publication(snapshot, rule_set, approvals, keyring)
     tampered = deepcopy(artifact)
     tampered["rules"]["rules"][0]["conditions"][0]["value"] += 1
@@ -70,7 +71,7 @@ def test_publication_rejects_content_tampering(signed_policy_case):
 
 
 def test_publication_rejects_invalid_or_duplicate_signatures(signed_policy_case):
-    snapshot, rule_set, keyring, approvals = signed_policy_case
+    snapshot, rule_set, keyring, approvals, _ = signed_policy_case
     invalid = deepcopy(approvals)
     invalid["approvals"][0]["signature"] = b64encode(bytes(64)).decode("ascii")
     with pytest.raises(ValueError, match="Invalid Ed25519 approval"):
@@ -83,7 +84,7 @@ def test_publication_rejects_invalid_or_duplicate_signatures(signed_policy_case)
 
 
 def test_publication_requires_signing_reviewers_on_every_rule(signed_policy_case):
-    snapshot, rule_set, keyring, approvals = signed_policy_case
+    snapshot, rule_set, keyring, approvals, private_keys = signed_policy_case
     rule_set["rules"][0]["review"]["by"] = ["reviewer-a", "reviewer-c"]
     prepared = prepare_approval(snapshot, rule_set)
     approvals["bundle_hash"] = prepared["bundle_hash"]
@@ -92,8 +93,8 @@ def test_publication_requires_signing_reviewers_on_every_rule(signed_policy_case
     approvals["approvals"] = [
         {"reviewer_id": reviewer_id, "signature": b64encode(key.sign(message)).decode("ascii")}
         for reviewer_id, key in (
-            ("reviewer-a", Ed25519PrivateKey.from_private_bytes(bytes(32))),
-            ("reviewer-b", Ed25519PrivateKey.from_private_bytes(bytes([1]) * 32)),
+            ("reviewer-a", private_keys["reviewer-a"]),
+            ("reviewer-b", private_keys["reviewer-b"]),
         )
     ]
     keyring["reviewers"] = {
@@ -101,8 +102,8 @@ def test_publication_requires_signing_reviewers_on_every_rule(signed_policy_case
             serialization.Encoding.Raw, serialization.PublicFormat.Raw,
         )).decode("ascii")
         for reviewer_id, key in (
-            ("reviewer-a", Ed25519PrivateKey.from_private_bytes(bytes(32))),
-            ("reviewer-b", Ed25519PrivateKey.from_private_bytes(bytes([1]) * 32)),
+            ("reviewer-a", private_keys["reviewer-a"]),
+            ("reviewer-b", private_keys["reviewer-b"]),
         )
     }
 
@@ -111,7 +112,7 @@ def test_publication_requires_signing_reviewers_on_every_rule(signed_policy_case
 
 
 def test_signed_publication_api_matches_core_workflow(signed_policy_case):
-    snapshot, rule_set, keyring, approvals = signed_policy_case
+    snapshot, rule_set, keyring, approvals, _ = signed_policy_case
     client = TestClient(app)
 
     prepared = client.post("/v1/approval-message", json={"snapshot": snapshot, "rules": rule_set})
@@ -147,7 +148,7 @@ def test_signed_publication_api_matches_core_workflow(signed_policy_case):
 
 
 def test_merkle_proof_binds_complete_clause_and_rule_records(signed_policy_case):
-    snapshot, rule_set, _, _ = signed_policy_case
+    snapshot, rule_set, _, _, _ = signed_policy_case
     entries = [("clause", clause["clause_id"]) for clause in snapshot["clauses"]]
     entries.extend(("rule", rule["rule_id"]) for rule in rule_set["rules"])
     for kind, item_id in entries:
@@ -159,7 +160,7 @@ def test_merkle_proof_binds_complete_clause_and_rule_records(signed_policy_case)
 
 
 def test_merkle_proof_rejects_wrong_root_and_path(signed_policy_case):
-    snapshot, rule_set, _, _ = signed_policy_case
+    snapshot, rule_set, _, _, _ = signed_policy_case
     last_rule_id = sorted(rule_set["rules"], key=lambda rule: rule["rule_id"])[-1]["rule_id"]
     proof = create_inclusion_proof(snapshot, rule_set, "rule", last_rule_id)
     with pytest.raises(ValueError, match="different root"):
@@ -185,7 +186,7 @@ def test_merkle_duplicate_last_leaf_is_required_for_odd_tree():
 
 
 def test_cli_proves_and_verifies_signed_policy_inclusion(signed_policy_case, tmp_path):
-    snapshot, rule_set, keyring, approvals = signed_policy_case
+    snapshot, rule_set, keyring, approvals, _ = signed_policy_case
     publication = create_publication(snapshot, rule_set, approvals, keyring)
     publication_path = tmp_path / "publication.json"
     keyring_path = tmp_path / "keyring.json"
@@ -217,3 +218,66 @@ def test_cli_proves_and_verifies_signed_policy_inclusion(signed_policy_case, tmp
     ])
     assert rejected.exit_code == 2
     assert json.loads(rejected.output)["valid"] is False
+
+
+def test_local_policy_store_installs_verifies_and_rolls_back(signed_policy_case, tmp_path):
+    snapshot, rule_set, keyring, approvals, private_keys = signed_policy_case
+    first = create_publication(snapshot, rule_set, approvals, keyring)
+    as_of = "2026-12-10"
+    prepared = prepare_approval(snapshot, rule_set, as_of)
+    message = b64decode(prepared["message_base64"], validate=True)
+    next_approvals = {
+        "schema_version": "0.1", "bundle_hash": prepared["bundle_hash"], "merkle_root": prepared["merkle_root"],
+        "approvals": [
+            {"reviewer_id": reviewer_id, "signature": b64encode(key.sign(message)).decode("ascii")}
+            for reviewer_id, key in private_keys.items()
+        ],
+    }
+    second = create_publication(snapshot, rule_set, next_approvals, keyring, as_of)
+    store = tmp_path / "policy-store"
+
+    first_install = install_publication(store, first, keyring)
+    second_install = install_publication(store, second, keyring)
+    assert first_install["action"] == "publish"
+    assert second_install["current_publication_hash"] == second["publication_hash"]
+    assert second_install["event_count"] == 2
+
+    rollback = activate_publication(store, first["publication_hash"], keyring)
+    assert rollback["action"] == "activate"
+    verified = inspect_policy_store(store, keyring)
+    assert verified["valid"] is True
+    assert verified["event_count"] == 3
+    assert verified["publication_count"] == 2
+    assert verified["current_publication_hash"] == first["publication_hash"]
+    unchanged = install_publication(store, first, keyring)
+    assert unchanged["action"] == "unchanged"
+    assert unchanged["event_count"] == 3
+
+    event_path = sorted((store / "events").glob("event_*.json"))[-1]
+    tampered_event = json.loads(event_path.read_text(encoding="utf-8"))
+    tampered_event["action"] = "publish"
+    event_path.write_text(json.dumps(tampered_event), encoding="utf-8")
+    with pytest.raises(ValueError, match="integrity check failed"):
+        inspect_policy_store(store, keyring)
+
+
+def test_policy_store_cli_installs_and_inspects_publication(signed_policy_case, tmp_path):
+    snapshot, rule_set, keyring, approvals, _ = signed_policy_case
+    artifact = create_publication(snapshot, rule_set, approvals, keyring)
+    artifact_path = tmp_path / "publication.json"
+    keyring_path = tmp_path / "keyring.json"
+    store_path = tmp_path / "store"
+    artifact_path.write_text(json.dumps(artifact), encoding="utf-8")
+    keyring_path.write_text(json.dumps(keyring), encoding="utf-8")
+    runner = CliRunner()
+
+    installed = runner.invoke(cli_app, [
+        "install-publication", str(artifact_path), "--keyring", str(keyring_path), "--store", str(store_path),
+    ])
+    assert installed.exit_code == 0, installed.output
+    assert json.loads(installed.output)["action"] == "publish"
+    inspected = runner.invoke(cli_app, [
+        "inspect-policy-store", "--keyring", str(keyring_path), "--store", str(store_path),
+    ])
+    assert inspected.exit_code == 0, inspected.output
+    assert json.loads(inspected.output)["valid"] is True

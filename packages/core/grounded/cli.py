@@ -8,6 +8,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any, Literal
 
+from filelock import Timeout as LockTimeout
 import typer
 import yaml
 from jsonschema import Draft202012Validator
@@ -18,6 +19,7 @@ from grounded.policy import compile_text_policies, read_draft_snapshot
 from grounded.rule_validation import validate_rule_set
 from grounded.policy_signing import create_publication, prepare_approval, verify_publication
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
+from grounded.policy_store import activate_publication, install_publication, inspect_policy_store
 from grounded.rule_analysis import analyze_rules
 from grounded.evidence import close_evidence
 from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
@@ -482,6 +484,50 @@ def verify_policy_proof(
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
     if not valid:
         raise typer.Exit(2)
+
+
+@app.command("install-publication")
+def install_stored_publication(
+    artifact: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
+    store: Path = typer.Option(..., "--store", file_okay=False, help="Local publication store directory."),
+) -> None:
+    """Verify and install a signed publication into local immutable history."""
+    try:
+        result = install_publication(store, _read_json(artifact), _read_json(keyring))
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
+        typer.echo(f"Unable to install policy publication: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("activate-publication")
+def activate_stored_publication(
+    publication_hash: str = typer.Argument(...),
+    keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
+    store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
+) -> None:
+    """Activate a verified prior publication to roll a local store back."""
+    try:
+        result = activate_publication(store, publication_hash, _read_json(keyring))
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
+        typer.echo(f"Unable to activate stored publication: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("inspect-policy-store")
+def inspect_stored_policies(
+    keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
+    store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
+) -> None:
+    """Verify local policy history and report its active publication."""
+    try:
+        result = inspect_policy_store(store, _read_json(keyring))
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
+        typer.echo(f"Unable to verify policy store: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 
 @app.command("analyze-rules")

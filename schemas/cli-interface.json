@@ -1548,6 +1548,211 @@
       }
     },
     {
+      "name": "install-publication",
+      "help": "Verify and install a signed publication into local immutable history.",
+      "parameters": [
+        {
+          "name": "artifact",
+          "kind": "argument",
+          "flags": [
+            "artifact"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "keyring",
+          "kind": "option",
+          "flags": [
+            "--keyring"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "store",
+          "kind": "option",
+          "flags": [
+            "--store"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Local publication store directory.",
+          "constraints": {
+            "path": {
+              "exists": false,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "activate-publication",
+      "help": "Activate a verified prior publication to roll a local store back.",
+      "parameters": [
+        {
+          "name": "publication_hash",
+          "kind": "argument",
+          "flags": [
+            "publication_hash"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "default": null
+        },
+        {
+          "name": "keyring",
+          "kind": "option",
+          "flags": [
+            "--keyring"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "store",
+          "kind": "option",
+          "flags": [
+            "--store"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Existing local publication store.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "inspect-policy-store",
+      "help": "Verify local policy history and report its active publication.",
+      "parameters": [
+        {
+          "name": "keyring",
+          "kind": "option",
+          "flags": [
+            "--keyring"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "store",
+          "kind": "option",
+          "flags": [
+            "--store"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Existing local publication store.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
       "name": "analyze-rules",
       "help": "Analyze proposed rules for applicability and conflicting overlaps.",
       "parameters": [
