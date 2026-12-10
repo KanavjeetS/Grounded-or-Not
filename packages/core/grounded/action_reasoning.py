@@ -126,6 +126,10 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
                 return {**result, "status": "UNSUPPORTED_RULESET", "reason": "An exception has unsupported type, scope, or nested precedence."}
 
     expressions = {rule["rule_id"]: symbolic.predicate(rule) for rule in active}
+    segment_expressions = {
+        rule["rule_id"]: symbolic.predicate({"conditions": [], "applies_to": rule.get("applies_to", {})})
+        for rule in active
+    }
     active_ids = set(expressions)
     linked_exceptions = {target for permission in permissions for target in permission["exceptions"] if target in active_ids}
     required = [] if required_exception_ids is None else required_exception_ids
@@ -203,9 +207,11 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
                 return {**result, "status": "UNKNOWN", "reason": "The solver reached its resource limit while checking precedence."}
             if status == z3.sat:
                 permission_outside_prohibition, _ = symbolic.check(
-                    expressions[permission["rule_id"]], z3.Not(expressions[prohibition["rule_id"]]))
+                    segment_expressions[permission["rule_id"]],
+                    z3.Not(segment_expressions[prohibition["rule_id"]]))
                 prohibition_outside_permission, _ = symbolic.check(
-                    expressions[prohibition["rule_id"]], z3.Not(expressions[permission["rule_id"]]))
+                    segment_expressions[prohibition["rule_id"]],
+                    z3.Not(segment_expressions[permission["rule_id"]]))
                 if permission_outside_prohibition == z3.unknown or prohibition_outside_permission == z3.unknown:
                     return {**result, "status": "UNKNOWN", "reason": "The solver reached its resource limit while comparing rule specificity."}
                 if permission_outside_prohibition == z3.unsat and prohibition_outside_permission == z3.sat:

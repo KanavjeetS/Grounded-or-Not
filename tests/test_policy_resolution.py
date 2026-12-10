@@ -92,11 +92,9 @@ def test_document_precedence_matches_across_api_and_cli(tmp_path):
 
 
 def test_explicit_override_precedes_scope_and_document_rank(tmp_path):
-    snapshot, rules = policy_pair(
-        tmp_path, permission_rank=10, prohibition_rank=100,
-        prohibition_conditions=[{"var": "category", "op": "==", "value": "clearance"}],
-    )
+    snapshot, rules = policy_pair(tmp_path, permission_rank=10, prohibition_rank=100)
     permission, prohibition = rules["rules"]
+    prohibition["applies_to"] = {"category": ["clearance"]}
     permission["exceptions"] = [prohibition["rule_id"]]
     prohibition["overridden_by"] = [permission["rule_id"]]
     context = {"category": "clearance"}
@@ -190,10 +188,23 @@ def test_validate_rules_cli_blocks_unresolved_active_precedence(tmp_path):
     assert resolved.exit_code == 0, resolved.output
 
 
-def test_strictly_narrower_rule_scope_precedes_document_rank(tmp_path):
+def test_narrower_rule_condition_does_not_precede_document_rank(tmp_path):
     snapshot, rules = policy_pair(
         tmp_path, permission_rank=100, prohibition_rank=0,
         prohibition_conditions=[{"var": "category", "op": "==", "value": "clearance"}])
+    context_free = analyze_action(snapshot, rules, "customer", "return", "item", as_of="2026-06-01")
+    assert context_free["status"] == "ALWAYS_ALLOWED"
+    assert context_free["rule_conflict_resolutions"][0]["resolution_basis"] == "DOCUMENT_PRECEDENCE"
+    clearance = analyze_action(snapshot, rules, "customer", "return", "item",
+                               {"category": "clearance"}, "2026-06-01")
+    assert clearance["status"] == "ALWAYS_ALLOWED"
+    overlap = analyze_rules(rules, snapshot, as_of="2026-06-01")["opposing_rule_overlaps"][0]
+    assert overlap["resolution_status"] == "RESOLVED_BY_DOCUMENT_PRECEDENCE"
+
+
+def test_narrower_segment_scope_precedes_document_rank(tmp_path):
+    snapshot, rules = policy_pair(tmp_path, permission_rank=100, prohibition_rank=0)
+    rules["rules"][1]["applies_to"] = {"category": ["clearance"]}
     context_free = analyze_action(snapshot, rules, "customer", "return", "item", as_of="2026-06-01")
     assert context_free["status"] == "DEPENDS_ON_CONTEXT"
     assert context_free["rule_conflict_resolutions"][0]["resolution_basis"] == "RULE_SCOPE_SPECIFICITY"

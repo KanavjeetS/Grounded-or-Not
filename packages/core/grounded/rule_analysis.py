@@ -89,6 +89,8 @@ def analyze_rules(
         result, _ = symbolic.check(*context_terms, left_expr, right_expr)
         if result == z3.unsat:
             continue
+        left_segment = symbolic.predicate({"conditions": [], "applies_to": left.get("applies_to", {})})
+        right_segment = symbolic.predicate({"conditions": [], "applies_to": right.get("applies_to", {})})
         links = []
         for source, target in ((left, right), (right, left)):
             for relation in ("exceptions", "overridden_by"):
@@ -113,8 +115,8 @@ def analyze_rules(
         elif links:
             overlap["resolution_status"] = "EXPLICIT_LINK_PRESENT"
         elif result == z3.sat:
-            left_outside_right, _ = symbolic.check(left_expr, z3.Not(right_expr))
-            right_outside_left, _ = symbolic.check(right_expr, z3.Not(left_expr))
+            left_outside_right, _ = symbolic.check(left_segment, z3.Not(right_segment))
+            right_outside_left, _ = symbolic.check(right_segment, z3.Not(left_segment))
             if left_outside_right == z3.unknown or right_outside_left == z3.unknown:
                 overlap["resolution_status"] = "UNKNOWN"
             elif left_outside_right == z3.unsat and right_outside_left == z3.sat:
