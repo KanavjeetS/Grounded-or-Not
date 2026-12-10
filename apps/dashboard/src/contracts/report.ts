@@ -24,7 +24,8 @@ function hasExactCodePointSpans(value: GroundedVerificationReport): string | nul
   const answer = Array.from(value.answer);
   for (const [claimIndex, claim] of value.claims.entries()) {
     const [start, end] = claim.answer_span as [number, number];
-    if (start > end || end > answer.length || answer.slice(start, end).join('') !== claim.text) {
+    const sourceText = claim.source_text ?? claim.text;
+    if (start > end || end > answer.length || answer.slice(start, end).join('') !== sourceText) {
       return `claims[${claimIndex}].answer_span`;
     }
     for (const [durationIndex, duration] of (claim.slots?.durations ?? []).entries()) {

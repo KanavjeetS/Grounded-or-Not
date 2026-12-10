@@ -83,6 +83,7 @@ class ClaimSlots(ContractModel):
 class Claim(ContractModel):
     claim_id: str = Field(min_length=1)
     text: str
+    source_text: str | None = Field(default=None, min_length=1)
     answer_span: Span
     verdict: ClaimVerdict
     materiality: Materiality | None
@@ -142,7 +143,8 @@ class GroundedVerificationReport(ContractModel):
         """Enforce the shared half-open Unicode code-point span contract."""
         for claim in self.claims:
             start, end = claim.answer_span
-            if start > end or end > len(self.answer) or self.answer[start:end] != claim.text:
+            expected_source = claim.source_text if claim.source_text is not None else claim.text
+            if start > end or end > len(self.answer) or self.answer[start:end] != expected_source:
                 raise ValueError(f"Claim {claim.claim_id!r} answer_span does not select its exact text.")
             durations = claim.slots.durations if claim.slots and claim.slots.durations else []
             markers = claim.slots.markers if claim.slots and claim.slots.markers else []

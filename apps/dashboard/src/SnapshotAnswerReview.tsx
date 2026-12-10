@@ -4,7 +4,7 @@ import { parseJsonStrict } from './contracts/json';
 
 type Evidence = { clause: string; document: string; page?: number; source_path?: number[]; source_regions?: import('./PdfSourceViewer').PdfSourceRegion[]; chars: [number, number]; text: string; roles: string[] };
 type ReferenceIssue = { clause: string; section?: string; term?: string; kind?: string; status: string };
-type Claim = { claim_id: string; text: string; verdict: string; retrieval_status: string; reason?: string;
+type Claim = { claim_id: string; text: string; source_text?: string; verdict: string; retrieval_status: string; reason?: string;
   retrieval?: { method: string; candidate_count: number; candidate_truncated: boolean }; closure_truncated?: boolean;
   reference_analysis?: { issues: ReferenceIssue[] };
   evidence: Evidence[]; model_analysis?: { status: string; reason?: string; signals?: { support: { score: number }; nli: { scores: Record<string, number> } } };
@@ -60,7 +60,7 @@ export default function SnapshotAnswerReview({ snapshot, rules, answer, action, 
     <button type="button" onClick={review} disabled={!snapshot || !rules || !answer.trim() || busy}>{busy ? 'Inspecting…' : 'Review snapshot evidence'}</button>
     {error && <p className="error" role="alert">{error}</p>}
     <div aria-live="polite">{result && <><p className="label">{result.answer_verdict.replaceAll('_', ' ')} · DRAFT SNAPSHOT</p>
-      {result.claims.map(claim => <div key={claim.claim_id}><p><strong>{claim.claim_id} · {claim.verdict}</strong> — {claim.text}</p>
+      {result.claims.map(claim => <div key={claim.claim_id}><p><strong>{claim.claim_id} · {claim.verdict}</strong> — {claim.text}</p>{claim.source_text && claim.source_text !== claim.text && <p className="sub">Source wording: “{claim.source_text}”</p>}
         <p className="sub">Retrieval: {claim.retrieval_status}{claim.retrieval && ` · ${claim.retrieval.method} · ${claim.retrieval.candidate_count} candidates`}</p>
         {claim.reason && <p className="sub">{claim.reason}</p>}{(claim.retrieval?.candidate_truncated || claim.closure_truncated) && <p className="error">Candidate retrieval or rule closure was truncated.</p>}
         {claim.reference_analysis?.issues.map((issue, index) => <p className="error" key={`${issue.clause}-${issue.section ?? issue.term}-${index}`}>{issue.section ? `Reference to section ${issue.section}` : `Reference to defined term “${issue.term}”`} is {issue.status} in {issue.clause}.</p>)}

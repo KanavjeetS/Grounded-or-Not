@@ -147,6 +147,8 @@ def check(
         typer.echo(f"Verdict: {report['answer_verdict']}")
         for claim in report["claims"]:
             typer.echo(f"Claim: {claim['verdict']}")
+            if claim.get("source_text") and claim["source_text"] != claim["text"]:
+                typer.echo(f"Source wording: {claim['source_text']}")
             if claim["verdict"] == "NOT_CHECKWORTHY":
                 typer.echo("Standalone conversational phrase matched the exact allowlist; it was not checked against policy.")
             if claim.get("no_evidence_reason"):

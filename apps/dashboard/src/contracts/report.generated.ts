@@ -8,6 +8,7 @@
 export type Claim = {
   claim_id: string;
   text: string;
+  source_text?: string;
   answer_span: Span;
   verdict:
     "SUPPORTED" | "CONDITION_OMITTED" | "CONTRADICTED" | "UNSUPPORTED" | "OFF_TOPIC" | "NOT_CHECKWORTHY" | "ABSTAIN";
@@ -31,7 +32,7 @@ export type Claim = {
     candidates: {
       clause: string;
       text: string;
-      chars: Span;
+      chars: Span1;
     }[];
   };
   rule_trace?: {
@@ -45,7 +46,7 @@ export type Claim = {
   [k: string]: unknown;
 };
 /**
- * Half-open [start, end) offsets measured in Unicode code points in the referenced text.
+ * Exact source span selecting source_text when supplied, otherwise text.
  *
  * @minItems 2
  * @maxItems 2
@@ -57,8 +58,8 @@ export type Duration =
       unit: "calendar_day" | "business_day";
       comparator: "<" | "<=" | ">" | ">=" | "==" | null;
       anchor: "delivery" | "purchase" | "request" | "order" | null;
-      span: Span;
-      anchor_span: Span | null;
+      span: Span1;
+      anchor_span: Span1 | null;
       text: string;
     }
   | {
@@ -70,10 +71,17 @@ export type Duration =
       unit: "calendar_day" | "business_day";
       comparator: "<" | "<=" | ">" | ">=" | "==" | null;
       anchor: "delivery" | "purchase" | "request" | "order" | null;
-      span: Span;
-      anchor_span: Span | null;
+      span: Span1;
+      anchor_span: Span1 | null;
       text: string;
     };
+/**
+ * Half-open [start, end) offsets measured in Unicode code points in the referenced text.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+export type Span1 = [unknown, unknown];
 
 export interface GroundedVerificationReport {
   schema_version: "2.0";
@@ -94,13 +102,13 @@ export interface GroundedVerificationReport {
 export interface SlotMarker {
   kind: "modality" | "negation" | "quantifier" | "money" | "date" | "quantity";
   text: string;
-  span: Span;
+  span: Span1;
 }
 export interface Evidence {
   clause: string;
   role: "primary" | "exception" | "override" | "definition" | "sibling";
   text: string;
-  chars?: Span;
+  chars?: Span1;
   [k: string]: unknown;
 }
 export interface Finding {

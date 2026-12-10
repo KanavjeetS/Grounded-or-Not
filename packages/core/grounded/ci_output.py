@@ -76,8 +76,9 @@ def check_sarif(report: dict[str, Any], answer_path: Path) -> dict[str, Any]:
         result = {"ruleId": verdict, "level": level, "kind": kind, "message": {"text": message},
                   "properties": {"claimId": claim["claim_id"]}}
         span = claim.get("answer_span")
+        source_text = claim.get("source_text", claim["text"])
         if (isinstance(span, list) and len(span) == 2 and all(type(value) is int for value in span) and
-            0 <= span[0] < span[1] <= len(answer) and answer[span[0]:span[1]] == claim["text"]):
+            0 <= span[0] < span[1] <= len(answer) and answer[span[0]:span[1]] == source_text):
             start_line, start_column = _position(answer, span[0])
             end_line, end_column = _position(answer, span[1])
             result["locations"] = [{"physicalLocation": {"artifactLocation": {"uri": _uri(answer_path)},

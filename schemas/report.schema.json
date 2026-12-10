@@ -71,7 +71,8 @@
       "properties": {
         "claim_id": {"type": "string", "minLength": 1},
         "text": {"type": "string"},
-        "answer_span": {"$ref": "#/$defs/span"},
+        "source_text": {"type": "string", "minLength": 1},
+        "answer_span": {"$ref": "#/$defs/span", "description": "Exact source span selecting source_text when supplied, otherwise text."},
         "verdict": {"enum": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "UNSUPPORTED", "OFF_TOPIC", "NOT_CHECKWORTHY", "ABSTAIN"]},
         "materiality": {"enum": ["money", "time_limit", "eligibility", "legal_right", "procedure", "informational", null]},
         "slots": {"type": "object", "properties": {"durations": {"type": "array", "items": {"$ref": "#/$defs/duration"}}, "markers": {"type": "array", "items": {"$ref": "#/$defs/slot_marker"}}}},
