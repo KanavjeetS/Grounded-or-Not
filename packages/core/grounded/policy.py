@@ -368,17 +368,19 @@ def validate_exception_graph(rule_set: dict[str, Any]) -> list[str]:
     heapify(pending)
     depth = dict.fromkeys(rules, 1)
     visited = 0
+    depth_exceeded = False
     while pending:
         identifier = heappop(pending)
         visited += 1
         if depth[identifier] > 32:
-            errors.append("Exception graph exceeds the supported depth limit of 32.")
-            break
+            depth_exceeded = True
         for target_id in sorted(children[identifier]):
             depth[target_id] = max(depth[target_id], depth[identifier] + 1)
             indegree[target_id] -= 1
             if indegree[target_id] == 0:
                 heappush(pending, target_id)
+    if depth_exceeded:
+        errors.append("Exception graph exceeds the supported depth limit of 32.")
     if visited != len(rules):
         errors.append("Exception graph contains a cycle.")
     return errors

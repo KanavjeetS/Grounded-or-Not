@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 from grounded.action_reasoning import analyze_action
 from grounded.api import app as api
 from grounded.cli import app as cli
-from grounded.policy import compile_text_policies
+from grounded.policy import compile_text_policies, validate_exception_graph
 from grounded.rule_analysis import analyze_rules
 from grounded.symbolic import is_effective
 
@@ -209,6 +209,16 @@ def test_rule_analysis_and_cli_reject_invalid_exception_graphs(tmp_path):
     prohibition["kind"] = "PERMISSION"
     with pytest.raises(ValueError, match="opposite kind"):
         analyze_rules(rules, snapshot, as_of="2026-06-01")
+
+
+def test_exception_graph_depth_limit_does_not_report_a_cycle():
+    rules = []
+    for index in range(33):
+        rules.append({"rule_id": str(index), "kind": "PERMISSION" if index % 2 == 0 else "PROHIBITION",
+                      "subject": "customer", "action": "return", "object": "item",
+                      "exceptions": [str(index + 1)] if index < 32 else []})
+    errors = validate_exception_graph({"rules": rules})
+    assert errors == ["Exception graph exceeds the supported depth limit of 32."]
 
 
 def test_narrower_rule_condition_does_not_precede_document_rank(tmp_path):
