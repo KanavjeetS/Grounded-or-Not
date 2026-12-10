@@ -109,6 +109,11 @@ def test_closed_duration_range_works_through_cli_and_api(tmp_path):
     assert {item["$ref"].rsplit("/", 1)[-1] for item in request_schema["claim"]["anyOf"]} == {
         "ScalarDurationPredicate", "RangeDurationPredicate",
     }
+    response_schema_ref = openapi["paths"]["/v1/duration-comparison"]["post"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+    response_schema = openapi["components"]["schemas"][response_schema_ref.rsplit("/", 1)[-1]]
+    assert set(response_schema["properties"]["status"]["enum"]) == {
+        "CONTAINED", "COUNTEREXAMPLE", "INCOMPARABLE", "INCOMPLETE", "INCONSISTENT_CLAIM", "INCONSISTENT_POLICY",
+    }
     assert TestClient(api).post("/v1/duration-comparison", json={
         "claim": {**claim, "range": [30, 5]}, "policy": policy,
     }).status_code == 422

@@ -75,6 +75,29 @@ class DurationComparisonRequest(BaseModel):
     policy: DurationPredicate
 
 
+class DurationCounterexample(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    value: int = Field(ge=0, le=1_000_000_000_000, strict=True)
+    unit: Literal["calendar_day", "business_day"]
+    anchor: str = Field(min_length=1, max_length=200)
+
+
+class DurationComparisonResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    domain: Literal["nonnegative_whole_days"]
+    binding_verified: Literal[False]
+    claim: DurationPredicate
+    policy: DurationPredicate
+    status: Literal[
+        "CONTAINED", "COUNTEREXAMPLE", "INCOMPARABLE", "INCOMPLETE",
+        "INCONSISTENT_CLAIM", "INCONSISTENT_POLICY",
+    ]
+    counterexample: DurationCounterexample | None
+    reason: str | None = None
+    differences: list[Literal["variable", "unit", "anchor"]] | None = None
+
+
 class SnapshotDiffRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     before: dict[str, Any]
@@ -207,7 +230,7 @@ def _validated_request(request: GroundedVerificationRequest) -> GroundedVerifica
     return request
 
 
-@app.post("/v1/duration-comparison")
+@app.post("/v1/duration-comparison", response_model=DurationComparisonResponse, response_model_exclude_unset=True)
 def duration_comparison(request: DurationComparisonRequest) -> dict[str, Any]:
     try:
         return compare_durations(request.claim.model_dump(), request.policy.model_dump())
