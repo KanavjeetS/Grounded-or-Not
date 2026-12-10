@@ -1,4 +1,4 @@
-"""Suggest same-document links for explicit numbered section references."""
+"""Suggest conservative same-document links for policy text references."""
 
 from collections import defaultdict
 import re
@@ -13,6 +13,20 @@ _REFERENCE = re.compile(
     re.IGNORECASE,
 )
 _REFERENCE_NUMBER = re.compile(_SECTION_NUMBER)
+_DEFINITION = re.compile(
+    r"[\"“‘](?P<term>[^\"”’'‘“\r\n]{2,80})[\"”’]\s+"
+    r"(?:means|shall\s+mean|refers?\s+to|includes|is\s+defined\s+as|has\s+the\s+meaning)\b",
+    re.IGNORECASE,
+)
+
+
+def _term_key(term: str) -> str:
+    return " ".join(term.casefold().split())
+
+
+def _term_pattern(term: str) -> re.Pattern[str]:
+    phrase = r"\s+".join(re.escape(part) for part in term.split())
+    return re.compile(rf"(?<!\w){phrase}(?!\w)", re.IGNORECASE)
 
 
 def propose_crossrefs(
@@ -20,10 +34,13 @@ def propose_crossrefs(
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
     """Suggest unreviewed edges and unresolved references from paragraph text.
 
-    Only explicit singular section or clause references and section numbers at
-    paragraph starts are recognized. Resolution never crosses documents.
+    Explicit section or clause references and explicitly quoted defined terms
+    are recognized. Resolution never crosses documents; inferred or unquoted
+    definitions are intentionally left for review.
     """
     headings: defaultdict[tuple[str, str], list[str]] = defaultdict(list)
+    definitions: defaultdict[tuple[str, str], list[str]] = defaultdict(list)
+    definition_terms: dict[tuple[str, str], str] = {}
     heading_spans: dict[str, tuple[int, int]] = {}
     for clause in snapshot["clauses"]:
         match = _HEADING.match(clause["text"])
@@ -31,6 +48,11 @@ def propose_crossrefs(
             number = next(value for value in match.groups() if value is not None)
             headings[(clause["document_id"], number)].append(clause["clause_id"])
             heading_spans[clause["clause_id"]] = match.span()
+        for definition in _DEFINITION.finditer(clause["text"]):
+            term = " ".join(definition.group("term").split())
+            key = (clause["document_id"], _term_key(term))
+            definitions[key].append(clause["clause_id"])
+            definition_terms[key] = term
     edges: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
     issues: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
     for clause in snapshot["clauses"]:
@@ -56,4 +78,24 @@ def propose_crossrefs(
                 else:
                     issues[source].append({"section": number, "chars": span,
                                            "status": "missing" if not targets else "ambiguous", "candidates": targets})
+    for clause in snapshot["clauses"]:
+        source = clause["clause_id"]
+        for key, targets in definitions.items():
+            document_id, _normalized_term = key
+            if clause["document_id"] != document_id or source in targets:
+                continue
+            term = definition_terms[key]
+            for match in _term_pattern(term).finditer(clause["text"]):
+                span = [clause["chars"][0] + match.start(), clause["chars"][0] + match.end()]
+                unique_targets = sorted(set(targets))
+                if len(unique_targets) == 1:
+                    edges[source].append({"target": unique_targets[0], "kind": "definition",
+                                          "term": term, "chars": span})
+                else:
+                    issues[source].append({"kind": "definition", "term": term, "chars": span,
+                                           "status": "ambiguous", "candidates": unique_targets})
+    for source in edges:
+        edges[source].sort(key=lambda edge: (edge["chars"], edge["target"], edge.get("kind", "section")))
+    for source in issues:
+        issues[source].sort(key=lambda issue: (issue["chars"], issue.get("section", issue.get("term", ""))))
     return edges, issues

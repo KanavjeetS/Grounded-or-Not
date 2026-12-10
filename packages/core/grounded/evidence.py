@@ -140,7 +140,7 @@ def close_evidence(
         "snapshot_status": snapshot["status"],
         "max_depth": max_depth,
         "truncated": truncated,
-        "reference_analysis": {"method": "explicit_numbered_same_document", "verified": False,
+        "reference_analysis": {"method": "explicit_numbered_and_quoted_definition_same_document", "verified": False,
             "links": [{"clause": clause_id, **edge, "followed": clause_distance[clause_id] < max_depth}
                       for clause_id in sorted(clause_distance) for edge in reference_edges[clause_id]],
             "issues": [{"clause": clause_id, **issue} for clause_id in sorted(clause_distance)

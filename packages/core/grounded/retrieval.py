@@ -181,7 +181,7 @@ def search_index(
                 raise ValueError("Invalid rule set: " + " ".join(errors))
             result["closure"] = {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"],
                                  "snapshot_status": snapshot["status"], "max_depth": 2,
-                                 "truncated": False, "reference_analysis": {"method": "explicit_numbered_same_document",
+                                 "truncated": False, "reference_analysis": {"method": "explicit_numbered_and_quoted_definition_same_document",
                                  "verified": False, "links": [], "issues": []}, "evidence": []}
     elif action:
         raise ValueError("An action requires a proposed rule set for evidence closure.")
