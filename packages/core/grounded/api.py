@@ -33,6 +33,7 @@ from grounded.review_agreement import compare_reviews
 from grounded.contracts import GroundedVerificationRequest, validate_request
 from grounded.serialization import load_json, load_yaml
 from grounded.runtime_health import runtime_health
+from grounded.request_limits import RequestBodyLimitMiddleware, configured_max_request_bytes
 from pathlib import Path
 
 
@@ -267,6 +268,7 @@ class StrictJSONRoute(APIRoute):
 
 
 app = FastAPI(title="Grounded local development API", version="0.1.0")
+app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=configured_max_request_bytes())
 app.router.route_class = StrictJSONRoute
 grounding_service = LocalGroundingService(os.environ.get("GROUNDED_FACTCG_MODEL_DIR"))
 nli_service = LocalNliService(os.environ.get("GROUNDED_NLI_MODEL_DIR"))

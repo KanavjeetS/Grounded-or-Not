@@ -1,3 +1,4 @@
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pathlib import Path
 import json
@@ -10,6 +11,7 @@ from grounded.policy import compile_text_policies
 from grounded.evaluation import evaluate_suite
 from grounded.retrieval import build_index, search_index
 from grounded.runtime_health import runtime_health
+from grounded.request_limits import RequestBodyLimitMiddleware, configured_max_request_bytes
 import yaml
 
 
@@ -44,6 +46,57 @@ def test_api_rejects_ambiguous_or_nonstandard_json_request_bodies(body):
 
     assert response.status_code == 422
     assert "Invalid JSON request body" in response.json()["detail"]
+
+
+def test_api_rejects_request_bodies_above_configured_limit(monkeypatch):
+    limited_app = FastAPI()
+    limited_app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=32)
+
+    @limited_app.post("/echo")
+    def echo(payload: dict[str, str]) -> dict[str, str]:
+        return payload
+
+    client = TestClient(limited_app)
+    assert client.post("/echo", json={"ok": "yes"}).status_code == 200
+    oversized = client.post("/echo", content=b'{"payload":"' + b"x" * 64 + b'"}',
+                            headers={"content-type": "application/json"})
+    assert oversized.status_code == 413
+    assert "32-byte limit" in oversized.json()["detail"]
+
+    monkeypatch.delenv("GROUNDED_MAX_REQUEST_BYTES", raising=False)
+    assert configured_max_request_bytes() == 16 * 1024 * 1024
+    monkeypatch.setenv("GROUNDED_MAX_REQUEST_BYTES", "1024")
+    assert configured_max_request_bytes() == 1024
+    monkeypatch.setenv("GROUNDED_MAX_REQUEST_BYTES", "0")
+    with pytest.raises(RuntimeError, match="positive integer"):
+        configured_max_request_bytes()
+
+
+def test_api_rejects_oversized_streamed_body_without_content_length():
+    import asyncio
+
+    messages = [
+        {"type": "http.request", "body": b"1234", "more_body": True},
+        {"type": "http.request", "body": b"5678", "more_body": False},
+    ]
+    sent = []
+
+    async def receive():
+        return messages.pop(0)
+
+    async def send(message):
+        sent.append(message)
+
+    async def consumes_body(scope, next_receive, next_send):
+        while (await next_receive())["more_body"]:
+            pass
+
+    middleware = RequestBodyLimitMiddleware(consumes_body, max_body_bytes=6)
+    scope = {"type": "http", "method": "POST", "path": "/stream", "headers": []}
+    asyncio.run(middleware(scope, receive, send))
+
+    assert sent[0]["status"] == 413
+    assert b"6-byte limit" in sent[1]["body"]
 
 
 def test_evidence_api_uses_shared_closure_and_checks_integrity():
