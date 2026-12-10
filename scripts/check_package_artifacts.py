@@ -98,6 +98,36 @@ def main() -> int:
             print(result.stderr, end="", file=sys.stderr)
             return 1
 
+        review_probe = "\n".join((
+            "import json",
+            "from pathlib import Path",
+            "from typer.testing import CliRunner",
+            "from grounded.cli import app",
+            "from grounded.review_agreement import adjudicate_reviews",
+            "dataset_id = 'sha256:' + 'a' * 64",
+            "claim_hash = 'b' * 64",
+            "def labels(reviewer): return {'schema_version': '1.0', 'dataset_id': dataset_id, 'reviewer_id': reviewer, 'labels': [{'case_id': 'case-1', 'claim_id': 'claim-1', 'claim_sha256': claim_hash, 'label': 'SUPPORTED'}]}",
+            "artifact = adjudicate_reviews(labels('reviewer-a'), labels('reviewer-b'), 'reviewer-c', [])",
+            "path = Path('adjudicated.json'); path.write_text(json.dumps(artifact), encoding='utf-8')",
+            "result = CliRunner().invoke(app, ['verify-adjudication', str(path)])",
+            "assert result.exit_code == 0, result.output",
+            "assert json.loads(result.stdout)['valid'] is True, result.stdout",
+            "print('packaged adjudication verifier passed')",
+        ))
+        review_result = subprocess.run(
+            [sys.executable, "-c", review_probe],
+            cwd=destination,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if review_result.returncode != 0 or "packaged adjudication verifier passed" not in review_result.stdout:
+            print("The installed wheel cannot produce and verify an adjudication artifact using its packaged schema.", file=sys.stderr)
+            print(review_result.stdout, end="", file=sys.stderr)
+            print(review_result.stderr, end="", file=sys.stderr)
+            return 1
+
     required_metadata = (
         f"Summary: {EXPECTED_SUMMARY}",
         "Description-Content-Type: text/markdown",
