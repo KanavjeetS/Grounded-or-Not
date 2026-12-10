@@ -186,7 +186,22 @@ Label each evaluated case with `material_violation: true` or `false` independent
 
 For claim-level measurement, annotate `expected_claims` as objects with an exact half-open Unicode code-point `answer_span` and a `verdict`, then set `claim_annotations_complete: true` for that case. For example, for `answer: "No refund."`, use `expected_claims: [{answer_span: [0, 10], verdict: CONTRADICTED, material_violation: true}]`. Use `expected_claims: []` with the completeness flag for a fully reviewed answer containing no claims. Complete annotations let the evaluator measure exact-span precision/recall, label accuracy, and per-label precision/recall; missing expected spans and extra predicted spans count as errors. Per-label and material-claim recall include two-sided 95% Wilson score intervals; these are descriptive intervals and require independent, representative held-out samples for production interpretation. Material claim precision/recall additionally require an explicit `material_violation` boolean for every annotated claim. Claim-level gates include `min_claim_annotation_coverage`, `min_claim_span_precision`, `min_claim_span_recall`, `min_claim_label_accuracy`, `min_contradicted_recall`, `min_condition_omitted_recall`, `min_material_claim_label_coverage`, `min_material_claim_precision`, and `min_material_claim_recall`. Legacy label-only `expected_claims` arrays remain useful for illustrative case regression but do not count as claim-level evaluation evidence.
 
-For reviewer agreement, have two reviewers independently label the same fixed claim dataset, then run `grounded compare-reviews reviewer-a.json reviewer-b.json` or use **Compare reviewer labels** in the dashboard. Each file has this shape (the hashes below are illustrative):
+To create reviewer labels in the dashboard, freeze a dataset JSON file and upload it in **Label a frozen claim dataset**. Its shape is:
+
+```json
+{
+  "schema_version": "1.0",
+  "claims": [{
+    "case_id": "case-001",
+    "claim_id": "c1",
+    "claim_text": "Returns are accepted within 14 days."
+  }]
+}
+```
+
+Each reviewer loads the same exact file, assigns one of the seven claim labels, and downloads a label-set JSON file. The dashboard computes `dataset_id` from the exact uploaded bytes and `claim_sha256` from each exact UTF-8 `claim_text`; changing file whitespace or line endings changes the dataset ID. Labels remain in browser memory until download. The queue supports keyboard keys `1` through `7` for labels and left/right arrows to move between claims. The application does not authenticate reviewer identity or enforce that reviews are independent; arrange those controls outside the browser session.
+
+For reviewer agreement, have two reviewers independently label the same fixed claim dataset, then run `grounded compare-reviews reviewer-a.json reviewer-b.json` or use **Compare reviewer labels** in the dashboard. Each output label set has this shape (the hashes below are illustrative):
 
 ```json
 {

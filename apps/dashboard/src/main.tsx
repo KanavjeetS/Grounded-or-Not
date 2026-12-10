@@ -10,6 +10,7 @@ import SnapshotDiff from './SnapshotDiff';
 import GroundingDiagnostic from './GroundingDiagnostic';
 import DurationComparator from './DurationComparator';
 import ReviewAgreement from './ReviewAgreement';
+import ReviewAnnotation from './ReviewAnnotation';
 import PolicyPublication from './PolicyPublication';
 import './style.css';
 import AnswerHighlights from './AnswerHighlights';
@@ -139,6 +140,7 @@ function App() {
     <DurationComparator />
     <SnapshotDiff />
     <EvaluationPanel />
+    <ReviewAnnotation />
     <ReviewAgreement />
     <PolicyPublication />
   </main>;
