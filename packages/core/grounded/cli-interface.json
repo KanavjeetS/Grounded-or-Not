@@ -2550,6 +2550,122 @@
       }
     },
     {
+      "name": "generate-policy-tests",
+      "help": "Generate draft structured regression candidates from rules and reviewed facts.",
+      "parameters": [
+        {
+          "name": "rules",
+          "kind": "argument",
+          "flags": [
+            "rules"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "snapshot",
+          "kind": "option",
+          "flags": [
+            "--snapshot"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "registry",
+          "kind": "option",
+          "flags": [
+            "--registry"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "context",
+          "kind": "option",
+          "flags": [
+            "--context"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "as_of",
+          "kind": "option",
+          "flags": [
+            "--as-of"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Policy date in YYYY-MM-DD format.",
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
       "name": "score-ensemble",
       "help": "Show independent, uncalibrated support and NLI signals for a selected pair.",
       "parameters": [

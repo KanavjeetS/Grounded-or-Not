@@ -17,6 +17,7 @@ from grounded.evaluation import evaluate_gates, evaluate_suite
 from grounded.retrieval import search_index
 from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
+from grounded.policy_test_generation import generate_policy_test_candidates
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
 from grounded.grounding_diagnostic import LocalGroundingService, ModelUnavailable
@@ -226,6 +227,15 @@ class ClaimDiagnosticRequest(BaseModel):
     snapshot: dict[str, Any]
     rules: dict[str, Any]
     claim: dict[str, Any]
+    registry: dict[str, Any]
+    customer_context: dict[str, Any] | None = None
+    as_of: str | None = Field(default=None, max_length=10)
+
+
+class PolicyTestGenerationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    snapshot: dict[str, Any]
+    rules: dict[str, Any]
     registry: dict[str, Any]
     customer_context: dict[str, Any] | None = None
     as_of: str | None = Field(default=None, max_length=10)
@@ -557,5 +567,14 @@ def claim_diagnostic(request: ClaimDiagnosticRequest) -> dict[str, Any]:
     try:
         return diagnose_claim(request.snapshot, request.rules, request.claim, request.registry,
                               request.customer_context, request.as_of)
+    except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-test-candidates")
+def policy_test_candidates(request: PolicyTestGenerationRequest) -> dict[str, Any]:
+    try:
+        return generate_policy_test_candidates(request.snapshot, request.rules, request.registry,
+                                               request.customer_context, request.as_of)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

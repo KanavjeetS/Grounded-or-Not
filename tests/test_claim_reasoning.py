@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 
 from grounded.api import app as api
 from grounded.claim_reasoning import diagnose_claim
+from grounded.policy_test_generation import generate_policy_test_candidates
 from grounded.cli import app as cli
 from grounded.policy import compile_text_policies
 from grounded.symbolic import SymbolicPolicy
@@ -39,6 +40,40 @@ def test_supported_omitted_and_contradicted(inputs):
     result = diagnose_claim(snapshot, rules, claim, registry)
     assert result["diagnostic_verdict"] == "CONTRADICTED"
     assert 14 < result["conditioned_analysis"]["denied_example"]["facts"]["days_since_delivery"] <= 30
+
+
+def test_policy_test_candidates_follow_registry_and_are_review_only(inputs):
+    snapshot, rules, registry, _ = inputs
+    result = generate_policy_test_candidates(snapshot, rules, registry)
+    assert result["summary"] == {"generated": 4, "excluded": 0}
+    assert result["generation_status"] == "DRAFT_REQUIRES_POLICY_OWNER_REVIEW"
+    assert result["coverage_verified"] is False
+    assert result["registry_review_verified"] is False
+    assert result["natural_language_coverage"] is False
+    cases = {case["case_id"]: case for case in result["cases"]}
+    assert cases["refunds/R-4.2:support"]["observed_diagnostic_verdict"] == "SUPPORTED"
+    assert cases["refunds/R-4.2:omit:1"]["observed_diagnostic_verdict"] == "CONDITION_OMITTED"
+    assert cases["refunds/R-4.2:omit:2"]["observed_diagnostic_verdict"] == "CONDITION_OMITTED"
+    assert cases["refunds/R-4.2:contradict:0"]["observed_diagnostic_verdict"] == "CONTRADICTED"
+
+
+def test_policy_test_candidates_api_and_cli(inputs, tmp_path):
+    snapshot, rules, registry, _ = inputs
+    response = TestClient(api).post("/v1/policy-test-candidates", json={
+        "snapshot": snapshot, "rules": rules, "registry": registry,
+    })
+    assert response.status_code == 200
+    assert response.json()["summary"]["generated"] == 4
+
+    paths = {}
+    for name, value in {"snapshot": snapshot, "rules": rules, "registry": registry}.items():
+        paths[name] = tmp_path / f"{name}.json"
+        paths[name].write_text(json.dumps(value), encoding="utf-8")
+    result = CliRunner().invoke(cli, ["generate-policy-tests", str(paths["rules"]),
+                                      "--snapshot", str(paths["snapshot"]),
+                                      "--registry", str(paths["registry"])])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["summary"]["generated"] == 4
 
 
 def test_exception_handling_and_context(inputs):

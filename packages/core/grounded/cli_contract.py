@@ -47,6 +47,7 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "search": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
     "analyze-action": {"success": 0, "invalid_input": 2},
     "diagnose-claim": {"success": 0, "invalid_input": 2},
+    "generate-policy-tests": {"success": 0, "invalid_input": 2},
     "score-ensemble": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
     "compare-duration": {"success": 0, "invalid_input": 2},
     "score-support": {"success": 0, "invalid_input": 2, "runtime_failure": 3},

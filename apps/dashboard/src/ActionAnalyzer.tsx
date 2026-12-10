@@ -31,6 +31,15 @@ type Diagnostic = {
   required_alternatives_open_or_unsatisfied?: boolean;
   open_or_triggered_exceptions?: { rule_id: string; state: string }[];
 };
+type TestCandidates = {
+  generation_status: string;
+  coverage_verified: false;
+  registry_review_verified: false;
+  natural_language_coverage: false;
+  summary: { generated: number; excluded: number };
+  cases: { case_id: string; scenario: string; expected_diagnostic_verdict: string; claim: { conditions: unknown[] }; review_status: string }[];
+  excluded_candidates: { case_id: string; reason: string }[];
+};
 type Readiness = {
   ready: boolean;
   issues: string[];
@@ -56,6 +65,8 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
   const [registry, setRegistry] = useState('{"conditions":[],"exception_ids":[],"should_mention":{"conditions":[],"segments":[]}}');
   const [result, setResult] = useState<Analysis | null>(null);
   const [claimResult, setClaimResult] = useState<Diagnostic | null>(null);
+  const [testCandidates, setTestCandidates] = useState<TestCandidates | null>(null);
+  const [candidateBusy, setCandidateBusy] = useState(false);
   const [readiness, setReadiness] = useState<Readiness | null>(null);
   const [readinessError, setReadinessError] = useState('');
   const [readinessBusy, setReadinessBusy] = useState(false);
@@ -68,6 +79,7 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
     requestId.current += 1;
     setResult(null);
     setClaimResult(null);
+    setTestCandidates(null);
     setReadiness(null);
     setReadinessError('');
     setError('');
@@ -129,6 +141,25 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
     }
   }
 
+  async function generateTestCandidates() {
+    if (!snapshot || !rules) return;
+    setError(''); setTestCandidates(null); setCandidateBusy(true);
+    try {
+      const facts = parseJsonStrict(context);
+      if (typeof facts !== 'object' || facts === null || Array.isArray(facts)) throw new Error('Customer context must be a JSON object.');
+      const requiredFacts = parseClaimRegistry(parseJsonStrict(registry));
+      const response = await fetch('/v1/policy-test-candidates', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ snapshot, rules, registry: requiredFacts, customer_context: facts, as_of: asOf || null }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Policy test candidate generation failed.');
+      setTestCandidates(body);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to generate policy test candidates.');
+    } finally { setCandidateBusy(false); }
+  }
+
   return <section className="action-analysis"><p className="eyebrow">DRAFT RULE ANALYSIS</p><h3>Analyze an action</h3>
     <p className="sub">Use the loaded snapshot and rules to explore what the policy permits under specific customer facts.</p>
     <div className="explorer-grid"><form onSubmit={analyze} onChange={() => { setResult(null); setClaimResult(null); setReadiness(null); setReadinessError(''); }}>
@@ -141,12 +172,13 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
       {diagnostic && <><label htmlFor="analysis-registry">FACTS REGISTRY JSON</label><textarea id="analysis-registry" value={registry} onChange={event => setRegistry(event.target.value)} disabled={busy} rows={4} /></>}
       <label htmlFor="analysis-date">AS-OF DATE (WHEN RULES OR SOURCES ARE DATED)</label><input id="analysis-date" type="date" value={asOf} onChange={event => { setAsOf(event.target.value); setResult(null); }} disabled={busy} />
       <button type="button" onClick={checkPublicationReadiness} disabled={!snapshot || !rules || busy || readinessBusy}>{readinessBusy ? 'Checking…' : 'Check publication readiness'}</button>
+      <button type="button" onClick={generateTestCandidates} disabled={!snapshot || !rules || busy || candidateBusy}>{candidateBusy ? 'Generating…' : 'Generate draft policy tests'}</button>
       <button disabled={!snapshot || !rules || !subject.trim() || !action.trim() || !objectName.trim() || busy}>{busy ? 'Analyzing…' : diagnostic ? 'Diagnose claim' : 'Analyze action'}</button>
       {!snapshot || !rules ? <p className="sub">Load a snapshot and rules above to run this analysis.</p> : null}
       {error && <p className="error" role="alert">{error}</p>}
     </form><div aria-live="polite">{readinessError && <p className="error" role="alert">{readinessError}</p>}{readiness && <section className="scenario" role="status"><strong>{readiness.ready ? 'Readiness checks passed' : 'Not ready for publication'}</strong>
       {readiness.issues.length > 0 && <ul>{readiness.issues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul>}
-      <p className="sub">Reviewer identities are not authenticated and no signed snapshot was published.</p></section>}{result ? <><p className="label">RESULT WITHIN THE SUPPLIED RULES</p><h3 className="analysis-status">{result.status.toLowerCase().replaceAll('_', ' ')}</h3><p className="sub">Coverage of the source policy has not been verified.</p>
+      <p className="sub">Reviewer identities are not authenticated and no signed snapshot was published.</p></section>}{testCandidates && <section className="scenario" aria-label="Generated policy test candidates"><strong>Draft policy tests · {testCandidates.summary.generated} generated · {testCandidates.summary.excluded} excluded</strong><p className="sub">Structured diagnostic candidates only. Natural language coverage, policy coverage, and registry review remain unverified. Every case requires policy owner review.</p>{testCandidates.cases.map(item => <div className="evidence" key={item.case_id}><span>{item.scenario.replaceAll('_', ' ')} · expected {item.expected_diagnostic_verdict.replaceAll('_', ' ').toLowerCase()}</span><pre>{JSON.stringify(item.claim.conditions, null, 2)}</pre></div>)}{testCandidates.excluded_candidates.map(item => <p className="sub" key={item.case_id}>{item.case_id}: {item.reason}</p>)}</section>}{result ? <><p className="label">RESULT WITHIN THE SUPPLIED RULES</p><h3 className="analysis-status">{result.status.toLowerCase().replaceAll('_', ' ')}</h3><p className="sub">Coverage of the source policy has not been verified.</p>
       {result.reason && <p className="sub">{result.reason}</p>}
       {result.conflicting_rules && <p className="error">Conflicting rules: {result.conflicting_rules.join(', ')}</p>}
       {result.source_metadata?.map(item => <p className="sub" key={item.rule_id}>Rule {item.rule_id}: source metadata {item.status.toLowerCase().replaceAll('_', ' ')}{item.precedence != null ? `, precedence ${item.precedence}` : ''} ({item.documents.join(', ')})</p>)}

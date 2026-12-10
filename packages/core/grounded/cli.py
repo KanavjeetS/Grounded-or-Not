@@ -26,6 +26,7 @@ from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
 from grounded.retrieval import build_index, search_index
 from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
+from grounded.policy_test_generation import generate_policy_test_candidates
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
 from grounded.factcg import FactCGScorer, benchmark_cases, validate_benchmark_cases
@@ -685,6 +686,26 @@ def diagnose_policy_claim(
                                 customer_context, as_of)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to diagnose claim: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("generate-policy-tests")
+def generate_policy_tests(
+    rules: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    snapshot: Path = typer.Option(..., "--snapshot", exists=True, dir_okay=False, readable=True),
+    registry: Path = typer.Option(..., "--registry", exists=True, dir_okay=False, readable=True),
+    context: Path = typer.Option(None, "--context", exists=True, dir_okay=False, readable=True),
+    as_of: str = typer.Option(None, "--as-of", help="Policy date in YYYY-MM-DD format."),
+) -> None:
+    """Generate draft structured regression candidates from rules and reviewed facts."""
+    try:
+        result = generate_policy_test_candidates(
+            read_draft_snapshot(snapshot), _read_json(rules), _read_json(registry),
+            _read_json(context) if context else {}, as_of,
+        )
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        typer.echo(f"Unable to generate policy test candidates: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
