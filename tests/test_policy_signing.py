@@ -337,6 +337,10 @@ def test_policy_store_api_uses_only_configured_absolute_directory(signed_policy_
     })
     assert resolved.status_code == 200
     assert resolved.json()["publication"]["publication_hash"] == artifact["publication_hash"]
+    invalid_time = client.post("/v1/policy-store/resolve", json={
+        "keyring": keyring, "timestamp": "2026-12-10T12:00:00",
+    })
+    assert invalid_time.status_code == 422
     activation = client.post("/v1/policy-store/activate", json={
         "publication_hash": artifact["publication_hash"], "keyring": keyring,
     })
