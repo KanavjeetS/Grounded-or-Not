@@ -59,7 +59,7 @@
       "type": "object",
       "required": ["kind", "text", "span"],
       "properties": {
-        "kind": {"enum": ["modality", "negation", "quantifier"]},
+        "kind": {"enum": ["modality", "negation", "quantifier", "money", "date", "quantity"]},
         "text": {"type": "string", "minLength": 1},
         "span": {"$ref": "#/$defs/span"}
       },

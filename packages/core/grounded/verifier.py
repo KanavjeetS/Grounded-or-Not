@@ -17,7 +17,7 @@ from grounded.segmentation import segment_answer
 from grounded.contracts import validate_report, validate_request
 from grounded.surface_markers import extract_surface_markers
 
-PIPELINE_VERSION = "0.9.0-surface-language-markers"
+PIPELINE_VERSION = "0.10.0-surface-fact-markers"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 

@@ -92,7 +92,7 @@ export interface GroundedVerificationReport {
   [k: string]: unknown;
 }
 export interface SlotMarker {
-  kind: "modality" | "negation" | "quantifier";
+  kind: "modality" | "negation" | "quantifier" | "money" | "date" | "quantity";
   text: string;
   span: Span;
 }

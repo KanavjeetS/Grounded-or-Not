@@ -46,7 +46,7 @@ class Duration(ContractModel):
 class SurfaceMarker(ContractModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["modality", "negation", "quantifier"]
+    kind: Literal["modality", "negation", "quantifier", "money", "date", "quantity"]
     text: str = Field(min_length=1)
     span: Span
 
