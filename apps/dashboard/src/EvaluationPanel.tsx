@@ -7,7 +7,8 @@ type ClaimMetrics = {
   claim_span_precision: number | null; claim_span_recall: number | null; claim_label_accuracy: number | null;
   explicit_material_claim_labels: number; material_claim_label_coverage: number | null; material_claims: number;
   material_claim_precision: number | null; material_claim_recall: number | null;
-  per_label: Record<string, { precision: number | null; recall: number | null; f1: number | null }>;
+  per_label: Record<string, { precision: number | null; recall: number | null; recall_ci_95: [number, number] | null; f1: number | null }>;
+  material_claim_recall_ci_95: [number, number] | null;
 };
 type Evaluation = {
   suite: string;
@@ -22,6 +23,10 @@ type Evaluation = {
 
 function percent(value: number | null) {
   return value === null ? '—' : `${(value * 100).toFixed(1)}%`;
+}
+
+function interval(value: [number, number] | null | undefined) {
+  return value ? `[${percent(value[0])}, ${percent(value[1])}]` : 'unavailable';
 }
 
 export default function EvaluationPanel() {
@@ -74,7 +79,7 @@ export default function EvaluationPanel() {
       <div className="metrics"><div><strong>{percent(result.metrics.answer_accuracy)}</strong><span>Answer accuracy</span></div><div><strong>{percent(result.metrics.abstention_rate)}</strong><span>Abstention</span></div><div><strong>{result.metrics.unsafe_passes} / {result.metrics.material_violation_answers}</strong><span>Unsafe passes</span></div></div>
       <p className="sub">Unsafe-pass 95% upper bound {percent(result.metrics.unsafe_pass_upper_95)}. The bound assumes independent, representative samples.</p>
       <p className="sub">Explicit material-violation labels: {result.metrics.explicit_material_labels} / {result.metrics.evaluated_answers}. Missing labels use the expected policy-violation verdict as a provisional fallback; unsafe-pass gates require every evaluated answer to be labelled.</p>
-      {result.claim_metrics ? <section className="scenario"><strong>Exact-span claim evaluation</strong><p className="sub">Complete annotations cover {percent(result.claim_metrics.claim_annotation_coverage)} of cases. Span precision {percent(result.claim_metrics.claim_span_precision)} · span recall {percent(result.claim_metrics.claim_span_recall)} · label accuracy {percent(result.claim_metrics.claim_label_accuracy)}.</p><p className="sub">Contradicted recall {percent(result.claim_metrics.per_label.CONTRADICTED?.recall ?? null)} · condition-omitted recall {percent(result.claim_metrics.per_label.CONDITION_OMITTED?.recall ?? null)}. Material-claim labels cover {percent(result.claim_metrics.material_claim_label_coverage)}; material-claim precision {percent(result.claim_metrics.material_claim_precision)} · recall {percent(result.claim_metrics.material_claim_recall)}. Missing and extra claim spans are counted as errors.</p></section>
+      {result.claim_metrics ? <section className="scenario"><strong>Exact-span claim evaluation</strong><p className="sub">Complete annotations cover {percent(result.claim_metrics.claim_annotation_coverage)} of cases. Span precision {percent(result.claim_metrics.claim_span_precision)} · span recall {percent(result.claim_metrics.claim_span_recall)} · label accuracy {percent(result.claim_metrics.claim_label_accuracy)}.</p><p className="sub">Contradicted recall {percent(result.claim_metrics.per_label.CONTRADICTED?.recall ?? null)} (95% Wilson CI {interval(result.claim_metrics.per_label.CONTRADICTED?.recall_ci_95)}) · condition-omitted recall {percent(result.claim_metrics.per_label.CONDITION_OMITTED?.recall ?? null)} (95% Wilson CI {interval(result.claim_metrics.per_label.CONDITION_OMITTED?.recall_ci_95)}). Material-claim labels cover {percent(result.claim_metrics.material_claim_label_coverage)}; material-claim precision {percent(result.claim_metrics.material_claim_precision)} · recall {percent(result.claim_metrics.material_claim_recall)} (95% Wilson CI {interval(result.claim_metrics.material_claim_recall_ci_95)}). Missing and extra claim spans are counted as errors.</p></section>
         : <p className="sub">Claim-level precision, recall, and span metrics are unavailable: this suite has no complete exact-span claim annotations.</p>}
       {result.gates?.map(gate => <p key={gate.gate} className={gate.passed ? 'gate-pass' : 'error'}>{gate.passed ? 'Passed' : 'Failed'} · {gate.gate.replaceAll('_', ' ')} · {gate.gate === 'min_material_violation_answers' ? `${gate.measured ?? '—'} / ${gate.threshold}` : `${percent(gate.measured)} / ${percent(gate.threshold)}`}{gate.reason && ` · ${gate.reason}`}</p>)}
       <details><summary>Results by domain</summary>{Object.entries(result.domains).map(([domain, metrics]) => {

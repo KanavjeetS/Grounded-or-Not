@@ -83,6 +83,20 @@ def unsafe_pass_upper_bound(unsafe: int, violations: int, alpha: float = 0.05) -
     return upper
 
 
+def wilson_interval(successes: int, trials: int, z: float = 1.959963984540054) -> tuple[float, float] | None:
+    """Return the two-sided 95% Wilson score interval for a binomial proportion."""
+    if trials == 0:
+        return None
+    proportion = successes / trials
+    z_squared = z * z
+    denominator = 1 + z_squared / trials
+    center = (proportion + z_squared / (2 * trials)) / denominator
+    margin = (z / denominator) * math.sqrt(
+        (proportion * (1 - proportion) / trials) + (z_squared / (4 * trials * trials))
+    )
+    return max(0.0, center - margin), min(1.0, center + margin)
+
+
 def evaluate_suite(suite: dict[str, Any]) -> dict[str, Any]:
     """Run labelled cases with the shared verifier and report measurable counts."""
     errors = list(Draft202012Validator(SUITE_SCHEMA).iter_errors(suite))
@@ -217,19 +231,22 @@ def evaluate_suite(suite: dict[str, Any]) -> dict[str, Any]:
                                      for row in material_rows)
         material_precision = (material_true_positive / len(predicted_material) if predicted_material else None)
         material_recall = (material_true_positive / len(material_positive) if material_positive else None)
-        per_label: dict[str, dict[str, float | int | None]] = {}
+        material_recall_ci_95 = wilson_interval(material_true_positive, len(material_positive))
+        per_label: dict[str, dict[str, float | int | tuple[float, float] | None]] = {}
         for label in CLAIM_VERDICTS:
             true_positive = sum(row["expected"] == label and row["actual"] == label for row in rows)
             false_positive = sum(row["actual"] == label and row["expected"] != label for row in rows)
             false_negative = sum(row["expected"] == label and row["actual"] != label for row in rows)
             precision = true_positive / (true_positive + false_positive) if true_positive + false_positive else None
-            recall = true_positive / (true_positive + false_negative) if true_positive + false_negative else None
+            recall_trials = true_positive + false_negative
+            recall = true_positive / recall_trials if recall_trials else None
+            recall_ci_95 = wilson_interval(true_positive, recall_trials)
             f1 = (2 * precision * recall / (precision + recall)
                   if precision is not None and recall is not None and precision + recall else 0.0
                   if precision is not None and recall is not None else None)
             per_label[label] = {"true_positive": true_positive, "false_positive": false_positive,
                                 "false_negative": false_negative, "precision": precision,
-                                "recall": recall, "f1": f1}
+                                "recall": recall, "recall_ci_95": recall_ci_95, "f1": f1}
         return {
             "annotated_cases": len(annotated_case_ids),
             "claim_annotation_coverage": len(annotated_case_ids) / total_cases if total_cases else None,
@@ -245,6 +262,7 @@ def evaluate_suite(suite: dict[str, Any]) -> dict[str, Any]:
             "material_claims": len(material_positive),
             "material_claim_precision": material_precision,
             "material_claim_recall": material_recall,
+            "material_claim_recall_ci_95": material_recall_ci_95,
             "per_label": per_label,
         }
 

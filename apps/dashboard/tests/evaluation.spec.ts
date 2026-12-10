@@ -8,7 +8,8 @@ test('shows material label coverage, domain metrics and gate failure reason', as
     matched_claim_spans: 3, missing_claims: 0, extra_claims: 0, claim_span_precision: 1, claim_span_recall: 1,
     claim_label_accuracy: 0.67, explicit_material_claim_labels: 3, material_claim_label_coverage: 1,
     material_claims: 1, material_claim_precision: 1, material_claim_recall: 1,
-    per_label: { CONTRADICTED: { precision: 1, recall: 1, f1: 1 }, CONDITION_OMITTED: { precision: 0, recall: 0, f1: 0 } } };
+    per_label: { CONTRADICTED: { precision: 1, recall: 1, recall_ci_95: [0.2, 1], f1: 1 }, CONDITION_OMITTED: { precision: 0, recall: 0, recall_ci_95: [0, 0.8], f1: 0 } },
+    material_claim_recall_ci_95: [0.2, 1] };
   await page.route('**/v1/eval', route => route.fulfill({ json: { suite: 'sample', statistical_scope: 'sample', metrics,
     domains: { refunds: metrics }, claim_metrics: claimMetrics, claim_metrics_by_domain: { refunds: claimMetrics }, cases: [], gates: [{ gate: 'min_material_violation_answers', threshold: 300, measured: 1,
       passed: false, reason: 'Every evaluated answer needs an explicit material-violation label.' }] } }));
@@ -20,6 +21,7 @@ test('shows material label coverage, domain metrics and gate failure reason', as
   await expect(page.getByText('1 / 300', { exact: false })).toBeVisible();
   await expect(page.getByText(/Contradicted recall 100.0%/)).toBeVisible();
   await expect(page.getByText(/material-claim precision 100.0%/)).toBeVisible();
+  await expect(page.getByText(/95% Wilson CI \[20.0%, 100.0%\]/)).toBeVisible();
   await page.getByText('Results by domain').click();
   await expect(page.getByText('refunds: 2 answers', { exact: false })).toBeVisible();
   await expect(page.getByText(/claim span P\/R 100.0%\/100.0% · contradicted recall 100.0%/)).toBeVisible();

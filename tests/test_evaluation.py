@@ -77,9 +77,15 @@ def test_span_annotated_claim_metrics_and_release_gates(monkeypatch):
     assert result["claim_metrics"]["claim_span_recall"] == 1
     assert result["claim_metrics"]["claim_label_accuracy"] == 1
     assert result["claim_metrics"]["per_label"]["CONTRADICTED"]["recall"] == 1
+    low, high = result["claim_metrics"]["per_label"]["CONTRADICTED"]["recall_ci_95"]
+    assert low == pytest.approx(0.206543, abs=1e-5)
+    assert high == 1
     assert result["claim_metrics"]["material_claim_label_coverage"] == 1
     assert result["claim_metrics"]["material_claim_precision"] == 1
     assert result["claim_metrics"]["material_claim_recall"] == 1
+    low, high = result["claim_metrics"]["material_claim_recall_ci_95"]
+    assert low == pytest.approx(0.206543, abs=1e-5)
+    assert high == 1
     assert result["claim_metrics_by_domain"]["refunds"]["material_claim_recall"] == 1
     assert evaluate_gates(result, {
         "min_claim_annotation_coverage": 1,
