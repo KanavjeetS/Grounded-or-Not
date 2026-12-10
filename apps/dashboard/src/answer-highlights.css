@@ -1,0 +1,11 @@
+.answer-highlight{padding:1px 2px;border-radius:3px;color:inherit;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.answer-highlight--supported,.answer-swatch--supported{background:#ccebd5}
+.answer-highlight--condition_omitted,.answer-swatch--condition_omitted{background:#f9df9c}
+.answer-highlight--contradicted,.answer-swatch--contradicted{background:#f2b9ae}
+.answer-highlight--unsupported,.answer-swatch--unsupported{background:#f3d2a7}
+.answer-highlight--off_topic,.answer-swatch--off_topic{background:#e0e4e1}
+.answer-highlight--not_checkworthy,.answer-swatch--not_checkworthy{background:#d8e8dc}
+.answer-highlight--abstain,.answer-swatch--abstain{background:#c9dff0}
+.answer-legend{list-style:none;display:flex;flex-wrap:wrap;gap:8px 14px;margin:12px 0 0;padding:0;color:#52645a;font-size:12px;text-transform:capitalize}
+.answer-legend li{display:flex;align-items:center;gap:6px}
+.answer-swatch{display:inline-block;width:12px;height:12px;border-radius:3px;flex:0 0 auto}

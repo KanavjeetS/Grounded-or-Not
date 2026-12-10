@@ -214,6 +214,7 @@ class GroundedVerificationReport(ContractModel):
         )
         if parser_used and not (self.provenance.models and "tier_a_decomposer" in self.provenance.models):
             raise ValueError("Dependency-parser candidates require their model identity in report provenance.")
+        claim_spans: list[tuple[int, int, str]] = []
         for claim in self.claims:
             if claim.syntactic_slots and not parser_used:
                 raise ValueError("Syntactic role proposals require dependency-parser segmentation.")
@@ -221,6 +222,7 @@ class GroundedVerificationReport(ContractModel):
             expected_source = claim.source_text if claim.source_text is not None else claim.text
             if start > end or end > len(self.answer) or self.answer[start:end] != expected_source:
                 raise ValueError(f"Claim {claim.claim_id!r} answer_span does not select its exact text.")
+            claim_spans.append((start, end, claim.claim_id))
             for condition_start, condition_end in claim.condition_spans or []:
                 if (condition_start > condition_end or condition_start < start or condition_end > end
                         or self.answer[condition_start:condition_end].strip() == ""):
@@ -332,6 +334,11 @@ class GroundedVerificationReport(ContractModel):
                 actual_quantities = [item.model_dump(mode="json") for item in claim.slots.quantities or []]
                 if claim.slots.quantities is not None and actual_quantities != source_quantities:
                     raise ValueError(f"Claim {claim.claim_id!r} quantity slots are incomplete or inconsistent with source text.")
+        previous_end = 0
+        for start, end, claim_id in sorted(claim_spans):
+            if start < previous_end:
+                raise ValueError(f"Claim {claim_id!r} answer_span overlaps another claim.")
+            previous_end = end
         return self
 
 

@@ -22,12 +22,14 @@ function hasOrderedDurationRanges(value: unknown): boolean {
 
 function hasExactCodePointSpans(value: GroundedVerificationReport): string | null {
   const answer = Array.from(value.answer);
+  const claimSpans: { start: number; end: number; index: number }[] = [];
   for (const [claimIndex, claim] of value.claims.entries()) {
     const [start, end] = claim.answer_span as [number, number];
     const sourceText = claim.source_text ?? claim.text;
     if (start > end || end > answer.length || answer.slice(start, end).join('') !== sourceText) {
       return `claims[${claimIndex}].answer_span`;
     }
+    claimSpans.push({ start, end, index: claimIndex });
     for (const [conditionIndex, conditionSpan] of (claim.condition_spans ?? []).entries()) {
       const [conditionStart, conditionEnd] = conditionSpan as [number, number];
       if (conditionStart > conditionEnd || conditionStart < start || conditionEnd > end ||
@@ -77,6 +79,12 @@ function hasExactCodePointSpans(value: GroundedVerificationReport): string | nul
         return `claims[${claimIndex}].slots.quantities[${quantityIndex}].span`;
       }
     }
+  }
+  claimSpans.sort((left, right) => left.start - right.start || left.end - right.end || left.index - right.index);
+  let previousEnd = 0;
+  for (const span of claimSpans) {
+    if (span.start < previousEnd) return `claims[${span.index}].answer_span`;
+    previousEnd = span.end;
   }
   return null;
 }
