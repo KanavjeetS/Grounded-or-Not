@@ -365,6 +365,7 @@ class GroundedVerificationRequest(BaseModel):
     bot_context: list[str] | None = None
     as_of: AwareDatetime | None = None
     mode: Literal["audit", "inline", "ci"] | None = None
+    use_tier_a_decomposer: bool | None = Field(default=None, strict=True)
 
     @field_validator("policy_set")
     @classmethod

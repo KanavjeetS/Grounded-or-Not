@@ -40,7 +40,8 @@
     "customer_context": {"type": "object"},
     "bot_context": {"type": "array", "items": {"type": "string"}},
     "as_of": {"type": "string", "format": "date-time"},
-    "mode": {"enum": ["audit", "inline", "ci"]}
+    "mode": {"enum": ["audit", "inline", "ci"]},
+    "use_tier_a_decomposer": {"type": ["boolean", "null"]}
   },
   "additionalProperties": false
 }

@@ -42,14 +42,24 @@ def replay_report(report: dict[str, Any], request: dict[str, Any]) -> dict[str, 
         raise ValueError("Report hash is missing or does not match its content.")
     if report["provenance"].get("pipeline") != PIPELINE_VERSION:
         raise RuntimeError("The report's pipeline version is unavailable in this installation.")
-    if not isinstance(request, dict) or set(request) - {"answer", "policy", "question", "customer_context", "conversation"}:
+    if not isinstance(request, dict) or set(request) - {
+        "answer", "policy", "question", "customer_context", "conversation", "use_tier_a_decomposer",
+    }:
         raise ValueError("Replay request has unsupported fields.")
     if not isinstance(request.get("answer"), str) or not isinstance(request.get("policy"), str):
         raise ValueError("Replay request needs string answer and policy fields.")
     if not isinstance(request.get("question", ""), str):
         raise ValueError("Replay question must be a string.")
+    requested_tier_a = request.get("use_tier_a_decomposer")
+    if requested_tier_a is not None and type(requested_tier_a) is not bool:
+        raise ValueError("Replay use_tier_a_decomposer must be a boolean.")
+    models = report.get("provenance", {}).get("models")
+    report_used_tier_a = isinstance(models, dict) and "tier_a_decomposer" in models
+    if requested_tier_a is not None and requested_tier_a != report_used_tier_a:
+        raise ValueError("Replay request parser mode does not match the report provenance.")
     actual = verify(request["answer"], request["policy"], request.get("question", ""),
-                    customer_context=request.get("customer_context"), conversation=request.get("conversation"))
+                    customer_context=request.get("customer_context"), conversation=request.get("conversation"),
+                    use_tier_a=report_used_tier_a)
     return {"schema_version": "0.1", "expected_hash": expected,
             "actual_hash": actual["provenance"]["report_hash"],
             "matched": expected == actual["provenance"]["report_hash"],

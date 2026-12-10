@@ -40,6 +40,7 @@ function App() {
   const [lastRequest, setLastRequest] = useState<{ policy: string; question: string; answer: string } | null>(null);
   const [replayStatus, setReplayStatus] = useState('');
   const [modelReview, setModelReview] = useState(false);
+  const [tierADecomposer, setTierADecomposer] = useState(false);
   const [observations, setObservations] = useState<ModelObservation[]>([]);
 
   async function check(event: React.FormEvent) {
@@ -48,9 +49,10 @@ function App() {
     setError('');
     setReplayStatus('');
     setObservations([]);
-    const request = { policy, question, answer };
+    const request = { policy, question, answer, ...(tierADecomposer ? { use_tier_a_decomposer: true } : {}) };
     try {
-      const apiRequest = parseRequest({ policy_set: policy, question, answer });
+      const apiRequest = parseRequest({ policy_set: policy, question, answer,
+        ...(tierADecomposer ? { use_tier_a_decomposer: true } : {}) });
       const response = await fetch(modelReview ? '/v1/model-review' : '/v1/verify', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(apiRequest),
@@ -102,7 +104,7 @@ function App() {
   return <main><header><div className="brand"><span className="mark">G</span> Grounded <span className="muted">or Not</span></div><span className="sample">{isSample ? 'SAMPLE REPORT' : 'LOCAL REVIEW'}</span></header>
     <section className="intro"><p className="eyebrow">VERIFICATION WORKSPACE</p><h1>Evidence you can follow.</h1><p>Explore how a customer support answer compares with its governing policy.</p></section>
     <div className="layout"><section className="card"><div className="cardhead"><div><p className="eyebrow">PLAYGROUND</p><h2>Check an answer</h2></div></div>
-      <form onSubmit={check}><label htmlFor="policy">POLICY TEXT</label><textarea id="policy" required value={policy} onChange={event => setPolicy(event.target.value)} rows={5}/><label htmlFor="question">CUSTOMER QUESTION</label><textarea id="question" value={question} onChange={event => setQuestion(event.target.value)} rows={2}/><label htmlFor="answer">ASSISTANT ANSWER</label><textarea id="answer" required value={answer} onChange={event => setAnswer(event.target.value)} rows={3}/><label><input type="checkbox" checked={modelReview} disabled={busy} onChange={event => setModelReview(event.target.checked)} /> Include experimental model observations</label><button disabled={busy}>{busy ? 'Checking…' : 'Check answer'}</button></form>
+      <form onSubmit={check}><label htmlFor="policy">POLICY TEXT</label><textarea id="policy" required value={policy} onChange={event => setPolicy(event.target.value)} rows={5}/><label htmlFor="question">CUSTOMER QUESTION</label><textarea id="question" value={question} onChange={event => setQuestion(event.target.value)} rows={2}/><label htmlFor="answer">ASSISTANT ANSWER</label><textarea id="answer" required value={answer} onChange={event => setAnswer(event.target.value)} rows={3}/><label><input type="checkbox" checked={tierADecomposer} disabled={busy} onChange={event => setTierADecomposer(event.target.checked)} /> Use Tier A clause parser (requires the decomposer extra on the API)</label><label><input type="checkbox" checked={modelReview} disabled={busy} onChange={event => setModelReview(event.target.checked)} /> Include experimental model observations</label><button disabled={busy}>{busy ? 'Checking…' : 'Check answer'}</button></form>
       {error && <p className="error" role="alert">{error}</p>}
     </section>
     <aside className="card" aria-live="polite"><div className="cardhead"><div><p className="eyebrow">VERIFICATION REPORT</p><h2>{isSample ? 'Example result' : 'Review result'}</h2></div><span className="badge">{label(report.answer_verdict)}</span></div>

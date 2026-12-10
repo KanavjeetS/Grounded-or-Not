@@ -14,9 +14,11 @@ def review_with_models(
     answer: str, policy: str, question: str, grounding_service: Any, nli_service: Any, *,
     customer_context: dict[str, Any] | None = None,
     conversation: list[dict[str, Any]] | None = None,
+    use_tier_a_decomposer: bool = False,
 ) -> dict[str, Any]:
     """Score provisional claims against supplied policy; never alter the report verdict."""
-    report = verify(answer, policy, question, customer_context=customer_context, conversation=conversation)
+    report = verify(answer, policy, question, customer_context=customer_context, conversation=conversation,
+                    use_tier_a=use_tier_a_decomposer)
     observations: list[dict[str, Any]] = []
     stopped = False
     for index, claim in enumerate(report["claims"]):

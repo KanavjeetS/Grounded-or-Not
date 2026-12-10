@@ -203,7 +203,8 @@ def verify_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
         return verify(request.answer, request.policy_text(), request.question,
                       customer_context=request.customer_context,
                       conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
-                      use_tier_a=os.environ.get("GROUNDED_TIER_A_DECOMPOSER") == "1")
+                      use_tier_a=(request.use_tier_a_decomposer if request.use_tier_a_decomposer is not None
+                                   else os.environ.get("GROUNDED_TIER_A_DECOMPOSER") == "1"))
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except RuntimeError as error:
@@ -216,7 +217,9 @@ def model_review(request: GroundedVerificationRequest) -> dict[str, Any]:
     try:
         return review_with_models(request.answer, request.policy_text(), request.question, grounding_service, nli_service,
                                   customer_context=request.customer_context,
-                                  conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None)
+                                  conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
+                                  use_tier_a_decomposer=(request.use_tier_a_decomposer if request.use_tier_a_decomposer is not None
+                                                         else os.environ.get("GROUNDED_TIER_A_DECOMPOSER") == "1"))
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
