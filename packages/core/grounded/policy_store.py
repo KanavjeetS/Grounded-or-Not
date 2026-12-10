@@ -9,7 +9,7 @@ from typing import Any, cast
 import rfc8785
 from filelock import FileLock
 
-from grounded.atomic_io import create_new_file_atomic
+from grounded.atomic_io import create_new_file_atomic, replace_file_atomic
 from grounded.policy_signing import verify_publication
 from grounded.serialization import load_json
 
@@ -113,6 +113,32 @@ def _summary(root: Path, events: list[dict[str, Any]], verified: dict[str, dict[
     }
 
 
+def _refresh_hot_cache(root: Path, events: list[dict[str, Any]]) -> bool:
+    """Refresh rebuildable copies for the active and two prior distinct versions."""
+    try:
+        hot_directory = root / "hot"
+        hot_directory.mkdir(exist_ok=True)
+        recent: list[str] = []
+        for event in reversed(events):
+            publication_hash = event["publication_hash"]
+            if publication_hash not in recent:
+                recent.append(publication_hash)
+            if len(recent) == 3:
+                break
+        names = ("current.json", "previous-1.json", "previous-2.json")
+        for index, name in enumerate(names):
+            destination = hot_directory / name
+            if index < len(recent):
+                source = _publication_path(root, recent[index])
+                replace_file_atomic(destination, source.read_bytes())
+            else:
+                destination.unlink(missing_ok=True)
+        return True
+    except OSError:
+        # The event ledger and immutable archive remain authoritative; hot files can be rebuilt.
+        return False
+
+
 def install_publication(root: Path, artifact: dict[str, Any], keyring: object) -> dict[str, Any]:
     """Verify and immutably install a signed publication, activating it locally."""
     summary = verify_publication(artifact, keyring)
@@ -131,13 +157,16 @@ def install_publication(root: Path, artifact: dict[str, Any], keyring: object) -
             create_new_file_atomic(destination, (rfc8785.dumps(artifact) + b"\n"))
         if events and events[-1]["publication_hash"] == summary["publication_hash"]:
             verified = _verify_referenced_publications(root, events, keyring)
-            return {**_summary(root, events, verified), "action": "unchanged"}
+            hot_ready = _refresh_hot_cache(root, events)
+            return {**_summary(root, events, verified), "action": "unchanged", "hot_cache_refreshed": hot_ready}
         prior_ids = {event["publication_hash"] for event in events}
         action = "activate" if summary["publication_hash"] in prior_ids else "publish"
         event = _append_event(root, events, action, summary["publication_hash"])
         updated = [*events, event]
-        return {**_summary(root, updated, {**_verify_referenced_publications(root, events, keyring), summary["publication_hash"]: summary}),
-                "action": action, "event_hash": event["event_hash"]}
+        verified = {**_verify_referenced_publications(root, events, keyring), summary["publication_hash"]: summary}
+        hot_ready = _refresh_hot_cache(root, updated)
+        return {**_summary(root, updated, verified), "action": action, "event_hash": event["event_hash"],
+                "hot_cache_refreshed": hot_ready}
 
 
 def activate_publication(root: Path, publication_hash: str, keyring: object) -> dict[str, Any]:
@@ -155,12 +184,14 @@ def activate_publication(root: Path, publication_hash: str, keyring: object) -> 
         summary = verify_publication(artifact, keyring)
         if events[-1]["publication_hash"] == publication_hash:
             verified = _verify_referenced_publications(root, events, keyring)
-            return {**_summary(root, events, verified), "action": "unchanged"}
+            hot_ready = _refresh_hot_cache(root, events)
+            return {**_summary(root, events, verified), "action": "unchanged", "hot_cache_refreshed": hot_ready}
         event = _append_event(root, events, "activate", publication_hash)
         updated = [*events, event]
         verified = _verify_referenced_publications(root, updated, keyring)
+        hot_ready = _refresh_hot_cache(root, updated)
         return {**_summary(root, updated, verified), "action": "activate", "event_hash": event["event_hash"],
-                "activated_publication_hash": summary["publication_hash"]}
+                "activated_publication_hash": summary["publication_hash"], "hot_cache_refreshed": hot_ready}
 
 
 def inspect_policy_store(root: Path, keyring: object) -> dict[str, Any]:
@@ -168,7 +199,8 @@ def inspect_policy_store(root: Path, keyring: object) -> dict[str, Any]:
     with FileLock(str(root / ".grounded-policy-store.lock"), timeout=30):
         events = _read_events(root)
         verified = _verify_referenced_publications(root, events, keyring)
-        return {**_summary(root, events, verified), "valid": True,
+        hot_ready = _refresh_hot_cache(root, events)
+        return {**_summary(root, events, verified), "valid": True, "hot_cache_refreshed": hot_ready,
                 "events": [{"sequence": event["sequence"], "action": event["action"],
                             "publication_hash": event["publication_hash"], "event_hash": event["event_hash"]}
                            for event in events]}

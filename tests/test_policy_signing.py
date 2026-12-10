@@ -242,16 +242,39 @@ def test_local_policy_store_installs_verifies_and_rolls_back(signed_policy_case,
     assert second_install["current_publication_hash"] == second["publication_hash"]
     assert second_install["event_count"] == 2
 
+    third_as_of = "2026-12-11"
+    third_prepared = prepare_approval(snapshot, rule_set, third_as_of)
+    third_message = b64decode(third_prepared["message_base64"], validate=True)
+    third_approvals = {
+        "schema_version": "0.1", "bundle_hash": third_prepared["bundle_hash"], "merkle_root": third_prepared["merkle_root"],
+        "approvals": [
+            {"reviewer_id": reviewer_id, "signature": b64encode(key.sign(third_message)).decode("ascii")}
+            for reviewer_id, key in private_keys.items()
+        ],
+    }
+    third = create_publication(snapshot, rule_set, third_approvals, keyring, third_as_of)
+    third_install = install_publication(store, third, keyring)
+    assert third_install["event_count"] == 3
+
     rollback = activate_publication(store, first["publication_hash"], keyring)
     assert rollback["action"] == "activate"
     verified = inspect_policy_store(store, keyring)
     assert verified["valid"] is True
-    assert verified["event_count"] == 3
-    assert verified["publication_count"] == 2
+    assert verified["event_count"] == 4
+    assert verified["publication_count"] == 3
     assert verified["current_publication_hash"] == first["publication_hash"]
+    hot = store / "hot"
+    assert json.loads((hot / "current.json").read_text(encoding="utf-8"))["publication_hash"] == first["publication_hash"]
+    assert json.loads((hot / "previous-1.json").read_text(encoding="utf-8"))["publication_hash"] == third["publication_hash"]
+    assert json.loads((hot / "previous-2.json").read_text(encoding="utf-8"))["publication_hash"] == second["publication_hash"]
     unchanged = install_publication(store, first, keyring)
     assert unchanged["action"] == "unchanged"
-    assert unchanged["event_count"] == 3
+    assert unchanged["event_count"] == 4
+
+    (hot / "current.json").write_text("partial", encoding="utf-8")
+    repaired = inspect_policy_store(store, keyring)
+    assert repaired["hot_cache_refreshed"] is True
+    assert json.loads((hot / "current.json").read_text(encoding="utf-8"))["publication_hash"] == first["publication_hash"]
 
     event_path = sorted((store / "events").glob("event_*.json"))[-1]
     tampered_event = json.loads(event_path.read_text(encoding="utf-8"))
