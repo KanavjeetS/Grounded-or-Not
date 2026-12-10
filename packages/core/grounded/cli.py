@@ -385,6 +385,8 @@ def validate_policy_rules(
             for rule in rule_set["rules"]:
                 if rule["review"]["status"] != "approved":
                     errors.append(f"{rule['rule_id']}: rule is not approved.")
+                elif len(rule["review"]["by"]) < 2:
+                    errors.append(f"{rule['rule_id']}: approval requires two distinct reviewer IDs.")
             errors.extend(validate_exception_graph(rule_set))
         if not errors:
             analysis = analyze_rules(rule_set, draft, as_of=as_of)
