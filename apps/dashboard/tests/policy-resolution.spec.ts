@@ -21,3 +21,24 @@ test('shows the rule precedence basis in draft action analysis', async ({ page }
   await expect(page.getByText('Rule prohibition takes priority over permission by document precedence.')).toBeVisible();
   await expect(page.getByText('Rule permission: source metadata active, precedence 10 (refunds.txt)')).toBeVisible();
 });
+
+test('shows source clauses and minimization status for an inconsistent required-facts core', async ({ page }) => {
+  await page.route('**/v1/claim-diagnostic', route => route.fulfill({ json: {
+    diagnostic_verdict: 'ABSTAIN', reason: 'Required facts are mutually inconsistent within the ontology.',
+    conflict_core: { method: 'deletion_minimization', minimality_proven: true, ontology_constraints_included: true,
+      items: [{ kind: 'required_condition', reference: { rule_id: 'refunds/R-true', condition_index: 0 },
+        source_clauses: ['refunds.txt/1#abc'] }], source_clauses: ['refunds.txt/1#abc'] },
+  } }));
+  await page.goto('/');
+  await page.locator('#snapshot-file').setInputFiles({ name: 'snapshot.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+  await page.locator('#rules-file').setInputFiles({ name: 'rules.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+  await page.locator('#analysis-action').fill('receive_refund');
+  await page.getByRole('checkbox', { name: 'Diagnose a structured permission claim' }).check();
+  await page.locator('#analysis-registry').fill(JSON.stringify({ conditions: [
+    { rule_id: 'refunds/R-true', condition_index: 0 }, { rule_id: 'refunds/R-false', condition_index: 0 },
+  ], exception_ids: [] }));
+  await page.getByRole('button', { name: 'Diagnose claim', exact: true }).click();
+  await expect(page.getByLabel('Required-fact conflict core')).toBeVisible();
+  await expect(page.getByText('Deletion minimization proved no item can be removed. Ontology bounds were included.')).toBeVisible();
+  await expect(page.getByText(/refunds\/R-true condition 0 · source clauses: refunds.txt\/1#abc/)).toBeVisible();
+});

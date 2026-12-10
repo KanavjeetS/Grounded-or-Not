@@ -180,7 +180,7 @@ def test_invalid_or_uncertain_inputs_abstain_or_fail(inputs, monkeypatch):
     assert diagnose_claim(snapshot, rules, claim, registry)["diagnostic_verdict"] == "ABSTAIN"
 
 
-def test_required_fact_conflict_returns_deletion_minimal_clause_core(inputs):
+def test_required_fact_conflict_returns_deletion_minimal_clause_core(inputs, tmp_path):
     snapshot, rules, registry, claim = inputs
     rules["ontology"]["switch"] = {"type": "boolean"}
     permission = rules["rules"][0]
@@ -211,6 +211,18 @@ def test_required_fact_conflict_returns_deletion_minimal_clause_core(inputs):
         "refunds/R-true", "refunds/R-false",
     ]
     assert result["conflict_core"]["source_clauses"] == [rules["rules"][0]["source"][0]["clause"]]
+    payload = {"snapshot": snapshot, "rules": rules, "claim": claim, "registry": registry}
+    response = TestClient(api).post("/v1/claim-diagnostic", json=payload)
+    assert response.status_code == 200
+    assert response.json() == result
+    paths = {}
+    for name, value in payload.items():
+        paths[name] = tmp_path / f"conflict-{name}.json"
+        paths[name].write_text(json.dumps(value), encoding="utf-8")
+    cli_result = CliRunner().invoke(cli, ["diagnose-claim", str(paths["rules"]), "--snapshot", str(paths["snapshot"]),
+                                          "--claim", str(paths["claim"]), "--registry", str(paths["registry"])])
+    assert cli_result.exit_code == 0, cli_result.output
+    assert json.loads(cli_result.stdout) == result
 
 
 def test_cli_and_api_match(inputs, tmp_path):

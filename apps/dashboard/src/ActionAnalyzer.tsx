@@ -19,6 +19,14 @@ type Analysis = {
 type Diagnostic = {
   diagnostic_verdict: string;
   reason?: string;
+  conflict_core?: {
+    method: string;
+    minimality_proven: boolean;
+    ontology_constraints_included: boolean;
+    items: { kind: string; reference?: { rule_id: string; condition_index?: number; variable?: string }; rule_id?: string;
+      source_clauses: string[] }[];
+    source_clauses: string[];
+  };
   initial_analysis?: Analysis;
   conditioned_analysis?: Analysis;
   open_or_unsatisfied_conditions?: { rule_id: string; condition_index: number }[];
@@ -201,6 +209,13 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
     </> : claimResult ? <><p className="label">DIAGNOSTIC WITHIN SUPPLIED DRAFT RULES</p><h3 className="analysis-status">{claimResult.diagnostic_verdict.toLowerCase().replaceAll('_', ' ')}</h3>
       <p className="sub">Source coverage and the required facts registry have not been verified.</p>
       {claimResult.reason && <p className="sub">{claimResult.reason}</p>}
+      {claimResult.conflict_core && <section className="scenario" aria-label="Required-fact conflict core">
+        <strong>Inconsistent required facts · {claimResult.conflict_core.items.length} core items</strong>
+        <p className="sub">Deletion minimization {claimResult.conflict_core.minimality_proven ? 'proved no item can be removed' : 'could not prove minimality within solver limits'}. Ontology bounds were included.</p>
+        {claimResult.conflict_core.items.map((item, index) => <p className="sub" key={`${item.kind}-${item.reference?.rule_id ?? item.rule_id ?? index}`}>
+          {item.kind.replaceAll('_', ' ')}{item.reference && ` · ${item.reference.rule_id}${item.reference.condition_index != null ? ` condition ${item.reference.condition_index}` : ''}${item.reference.variable ? ` variable ${item.reference.variable}` : ''}`}{item.rule_id && ` · ${item.rule_id}`} · source clauses: {item.source_clauses.join(', ') || 'none'}
+        </p>)}
+      </section>}
       {(claimResult.initial_analysis?.source_metadata || []).map(item => <p className="sub" key={item.rule_id}>Rule {item.rule_id}: source metadata {item.status.toLowerCase().replaceAll('_', ' ')}{item.precedence != null ? `, precedence ${item.precedence}` : ''} ({item.documents.join(', ')})</p>)}
       {(claimResult.initial_analysis?.rule_conflict_resolutions || []).map(item => <p key={`${item.higher_precedence_rule}-${item.lower_precedence_rule}`}>Rule {item.higher_precedence_rule} takes priority over {item.lower_precedence_rule} by {item.resolution_basis.toLowerCase().replaceAll('_', ' ')}.</p>)}
       {claimResult.open_or_unsatisfied_conditions?.map(item => <p key={`${item.rule_id}-${item.condition_index}`}>Required condition: {item.rule_id} (index {item.condition_index})</p>)}
