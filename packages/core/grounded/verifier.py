@@ -23,7 +23,7 @@ from grounded.contracts import validate_report, validate_request
 from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import extract_context_references, guard_segmentation
 
-PIPELINE_VERSION = "0.23.0-tier-a-parser-coordination"
+PIPELINE_VERSION = "0.24.0-tier-a-syntactic-roles"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -117,6 +117,10 @@ def verify(answer: str, policy: str, question: str = "", *,
             "verdict": "ABSTAIN" if checkworthy else "NOT_CHECKWORTHY",
             "materiality": None, "slots": {"durations": durations, "markers": markers, "amounts": amounts, "dates": dates, "quantities": quantities}, "evidence": [],
         }
+        syntax_by_claim = segmentation.get("syntactic_slots")
+        if (isinstance(syntax_by_claim, list) and index <= len(syntax_by_claim)
+                and isinstance(syntax_by_claim[index - 1], list)):
+            claim["syntactic_slots"] = syntax_by_claim[index - 1]
         if checkworthy:
             claim["no_evidence_reason"] = "Policy compilation and evidence verification are not available yet."
         if checkworthy and not retrieval_attached:

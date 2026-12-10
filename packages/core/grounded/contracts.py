@@ -124,6 +124,12 @@ class ContextReference(ContractModel):
     span: Span
 
 
+class SyntacticSlot(ContractModel):
+    role: Literal["subject", "predicate", "object"]
+    text: str = Field(min_length=1)
+    span: Span
+
+
 class Claim(ContractModel):
     claim_id: str = Field(min_length=1)
     text: str
@@ -136,6 +142,7 @@ class Claim(ContractModel):
     answer_span: Span
     condition_spans: list[Span] | None = None
     context_references: list[ContextReference] | None = None
+    syntactic_slots: list[SyntacticSlot] | None = None
     verdict: ClaimVerdict
     materiality: Materiality | None
     slots: ClaimSlots | None = None
@@ -201,7 +208,15 @@ class GroundedVerificationReport(ContractModel):
     @model_validator(mode="after")
     def spans_match_report_text(self) -> "GroundedVerificationReport":
         """Enforce the shared half-open Unicode code-point span contract."""
+        parser_used = (
+            self.segmentation is not None
+            and self.segmentation.method == "dependency_parser_candidates"
+        )
+        if parser_used and not (self.provenance.models and "tier_a_decomposer" in self.provenance.models):
+            raise ValueError("Dependency-parser candidates require their model identity in report provenance.")
         for claim in self.claims:
+            if claim.syntactic_slots and not parser_used:
+                raise ValueError("Syntactic role proposals require dependency-parser segmentation.")
             start, end = claim.answer_span
             expected_source = claim.source_text if claim.source_text is not None else claim.text
             if start > end or end > len(self.answer) or self.answer[start:end] != expected_source:
@@ -215,6 +230,11 @@ class GroundedVerificationReport(ContractModel):
                 if (reference_start < start or reference_end > end or reference_start >= reference_end
                         or self.answer[reference_start:reference_end] != reference.text):
                     raise ValueError(f"Claim {claim.claim_id!r} context reference does not select its exact source text.")
+            for slot in claim.syntactic_slots or []:
+                slot_start, slot_end = slot.span
+                if (slot_start < start or slot_end > end or slot_start >= slot_end
+                        or self.answer[slot_start:slot_end] != slot.text):
+                    raise ValueError(f"Claim {claim.claim_id!r} syntactic slot does not select its exact source text.")
             durations = claim.slots.durations if claim.slots and claim.slots.durations else []
             markers = claim.slots.markers if claim.slots and claim.slots.markers else []
             for duration in durations:

@@ -21,6 +21,7 @@ export type Claim = {
   answer_span: Span;
   condition_spans?: Span1[];
   context_references?: ContextReference[];
+  syntactic_slots?: SyntacticSlot[];
   verdict:
     "SUPPORTED" | "CONDITION_OMITTED" | "CONTRADICTED" | "UNSUPPORTED" | "OFF_TOPIC" | "NOT_CHECKWORTHY" | "ABSTAIN";
   materiality: "money" | "time_limit" | "eligibility" | "legal_right" | "procedure" | "informational" | null;
@@ -119,6 +120,11 @@ export interface GroundedVerificationReport {
 }
 export interface ContextReference {
   kind: "personal_reference" | "demonstrative_reference" | "spatial_reference" | "temporal_reference";
+  text: string;
+  span: Span1;
+}
+export interface SyntacticSlot {
+  role: "subject" | "predicate" | "object";
   text: string;
   span: Span1;
 }

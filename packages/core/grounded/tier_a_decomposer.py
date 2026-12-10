@@ -102,8 +102,64 @@ def decompose_clear_coordination(answer: str, nlp: Any) -> dict[str, Any] | None
     if first_end <= 0 or not answer[connector.idx:].strip():
         return None
     spans = [[0, first_end], [connector.idx, len(answer)]]
+    first_subjects = [child for child in host.children if child.dep_ in subject_dependencies]
+    second_subjects = [child for child in conjunct.children if child.dep_ in subject_dependencies]
+    if len(first_subjects) != 1 or len(second_subjects) != 1:
+        return None
+    role_slots = [
+        _syntactic_roles(answer, host, first_subjects[0], 0, first_end),
+        _syntactic_roles(answer, conjunct, second_subjects[0], connector.idx, len(answer)),
+    ]
     return {
         "method": "dependency_parser_candidates",
         "reason": "A pinned local dependency parser found two explicit-subject clauses joined by and/but; semantics remain unverified.",
         "spans": spans,
+        "syntactic_slots": role_slots,
+    }
+
+
+def _syntactic_roles(answer: str, predicate: Any, subject: Any, start: int, end: int) -> list[dict[str, Any]]:
+    """Return exact spans for simple grammatical subject, predicate and direct object roles."""
+    roles: list[dict[str, Any]] = []
+    subject_tokens = list(subject.subtree)
+    if any(token.dep_ == "conj" for token in subject_tokens):
+        return roles
+    subject_span = _token_span(subject_tokens)
+    if subject_span is None or subject_span[0] < start or subject_span[1] > end:
+        return roles
+    roles.append(_role(answer, "subject", subject_span))
+
+    predicate_tokens = [predicate]
+    predicate_tokens.extend(
+        child for child in predicate.children
+        if child.dep_ in {"aux", "auxpass", "neg", "prt"}
+    )
+    if predicate.pos_ == "AUX":
+        predicate_tokens.extend(
+            child for child in predicate.children if child.dep_ in {"acomp", "attr"}
+        )
+    predicate_span = _token_span(predicate_tokens)
+    if predicate_span is not None and start <= predicate_span[0] < predicate_span[1] <= end:
+        roles.append(_role(answer, "predicate", predicate_span))
+
+    objects = [child for child in predicate.children if child.dep_ in {"dobj", "obj"}]
+    if len(objects) == 1:
+        object_span = _token_span(list(objects[0].subtree))
+        if object_span is not None and start <= object_span[0] < object_span[1] <= end:
+            roles.append(_role(answer, "object", object_span))
+    return roles
+
+
+def _token_span(tokens: list[Any]) -> tuple[int, int] | None:
+    if not tokens:
+        return None
+    return min(token.idx for token in tokens), max(token.idx + len(token.text) for token in tokens)
+
+
+def _role(answer: str, name: str, span: tuple[int, int]) -> dict[str, Any]:
+    role_start, role_end = span
+    return {
+        "role": name,
+        "text": answer[role_start:role_end],
+        "span": [role_start, role_end],
     }
