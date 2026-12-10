@@ -1,0 +1,7 @@
+{
+  "variable": "days_since_delivery",
+  "range": [5, 30],
+  "unit": "calendar_day",
+  "comparator": null,
+  "anchor": "delivery"
+}

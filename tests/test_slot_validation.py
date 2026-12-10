@@ -39,6 +39,30 @@ def test_mismatch_unknown_and_empty_ranges_do_not_create_false_proofs():
             compare_durations(slot(value), slot())
 
 
+def test_closed_duration_ranges_compare_with_comparator_predicates():
+    claim_range = {"variable": "days_since_delivery", "range": [5, 7], "unit": "calendar_day",
+                   "comparator": None, "anchor": "delivery"}
+    assert compare_durations(claim_range, slot(14))["status"] == "CONTAINED"
+    result = compare_durations({**claim_range, "range": [5, 30]}, slot(14))
+    assert result["status"] == "COUNTEREXAMPLE"
+    assert result["counterexample"] == {"value": 15, "unit": "calendar_day", "anchor": "delivery"}
+    policy_range = {**claim_range, "range": [5, 14]}
+    assert compare_durations(slot(14), policy_range)["status"] == "COUNTEREXAMPLE"
+    assert compare_durations(claim_range, policy_range)["status"] == "CONTAINED"
+
+
+@pytest.mark.parametrize("changes", [
+    {"range": [7, 5]}, {"range": [True, 5]}, {"range": [0, 1_000_000_000_001]},
+    {"range": [5]}, {"range": [5, 7], "comparator": "<="},
+    {"range": [5, 7], "value": 6},
+])
+def test_invalid_closed_duration_predicates_are_rejected(changes):
+    claim = {"variable": "days_since_delivery", "range": [5, 7], "unit": "calendar_day",
+             "comparator": None, "anchor": "delivery"}
+    with pytest.raises(ValueError):
+        compare_durations({**claim, **changes}, slot())
+
+
 def test_all_comparators_against_independent_finite_domain():
     operators = {"<": lambda x, n: x < n, "<=": lambda x, n: x <= n,
                  ">": lambda x, n: x > n, ">=": lambda x, n: x >= n, "==": lambda x, n: x == n}
@@ -65,3 +89,18 @@ def test_duration_comparison_cli_api_parity(tmp_path):
     result = CliRunner().invoke(cli, ["compare-duration", "--claim", str(paths[0]), "--policy", str(paths[1])])
     assert result.exit_code == 0 and json.loads(result.stdout) == expected
     assert TestClient(api).post("/v1/duration-comparison", json={"claim": slot(True), "policy": policy}).status_code == 422
+
+
+def test_closed_duration_range_works_through_cli_and_api(tmp_path):
+    claim = {"variable": "days_since_delivery", "range": [5, 30], "unit": "calendar_day",
+             "comparator": None, "anchor": "delivery"}
+    policy = slot(14)
+    expected = compare_durations(claim, policy)
+    response = TestClient(api).post("/v1/duration-comparison", json={"claim": claim, "policy": policy})
+    assert response.status_code == 200 and response.json() == expected
+
+    claim_path, policy_path = tmp_path / "claim.json", tmp_path / "policy.json"
+    claim_path.write_text(json.dumps(claim), encoding="utf-8")
+    policy_path.write_text(json.dumps(policy), encoding="utf-8")
+    result = CliRunner().invoke(cli, ["compare-duration", "--claim", str(claim_path), "--policy", str(policy_path)])
+    assert result.exit_code == 0 and json.loads(result.stdout) == expected
