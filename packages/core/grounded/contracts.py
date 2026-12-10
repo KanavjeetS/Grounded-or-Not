@@ -14,6 +14,7 @@ from grounded.dates import extract_dates
 from grounded.conditions import extract_condition_spans
 from grounded.quantities import extract_quantities
 from grounded.surface_markers import extract_surface_markers
+from grounded.decomposition_guards import extract_context_references
 
 
 ClaimVerdict = Literal[
@@ -117,6 +118,12 @@ class ClaimSlots(ContractModel):
     quantities: list[QuantitySlot] | None = None
 
 
+class ContextReference(ContractModel):
+    kind: Literal["personal_reference", "demonstrative_reference", "spatial_reference", "temporal_reference"]
+    text: str = Field(min_length=1)
+    span: Span
+
+
 class Claim(ContractModel):
     claim_id: str = Field(min_length=1)
     text: str
@@ -128,6 +135,7 @@ class Claim(ContractModel):
     source_text: str | None = Field(default=None, min_length=1)
     answer_span: Span
     condition_spans: list[Span] | None = None
+    context_references: list[ContextReference] | None = None
     verdict: ClaimVerdict
     materiality: Materiality | None
     slots: ClaimSlots | None = None
@@ -199,6 +207,11 @@ class GroundedVerificationReport(ContractModel):
                 if (condition_start > condition_end or condition_start < start or condition_end > end
                         or self.answer[condition_start:condition_end].strip() == ""):
                     raise ValueError(f"Claim {claim.claim_id!r} condition span is outside its exact source text.")
+            for reference in claim.context_references or []:
+                reference_start, reference_end = reference.span
+                if (reference_start < start or reference_end > end or reference_start >= reference_end
+                        or self.answer[reference_start:reference_end] != reference.text):
+                    raise ValueError(f"Claim {claim.claim_id!r} context reference does not select its exact source text.")
             durations = claim.slots.durations if claim.slots and claim.slots.durations else []
             markers = claim.slots.markers if claim.slots and claim.slots.markers else []
             for duration in durations:
@@ -248,6 +261,14 @@ class GroundedVerificationReport(ContractModel):
                     list(span) for span in claim.condition_spans
                 ] != source_conditions:
                     raise ValueError(f"Claim {claim.claim_id!r} condition spans are incomplete or inconsistent with source text.")
+                source_references = [
+                    {**reference, "span": [offset + start, offset_end + start]}
+                    for reference in extract_context_references(expected_source)
+                    for offset, offset_end in [reference["span"]]
+                ]
+                actual_references = [item.model_dump(mode="json") for item in claim.context_references or []]
+                if claim.context_references is not None and actual_references != source_references:
+                    raise ValueError(f"Claim {claim.claim_id!r} context references are incomplete or inconsistent with source text.")
                 source_durations = extract_durations(expected_source)
                 for source_duration in source_durations:
                     source_duration["span"] = [offset + start for offset in source_duration["span"]]

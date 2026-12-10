@@ -1,10 +1,37 @@
 """Conservative guards applied before provisional claim spans are emitted."""
 
+import re
 from typing import Any
 
 from grounded.normalization import extract_durations
 from grounded.conditions import extract_condition_spans
 from grounded.surface_markers import extract_surface_markers
+
+_CONTEXT_REFERENCE = re.compile(
+    r"\b(?P<personal>i|me|my|mine|we|us|our|ours|you|your|yours|he|him|his|she|her|hers|"
+    r"it|its|they|them|their|theirs)\b|"
+    r"\b(?P<demonstrative>this|that|these|those)\b|"
+    r"\b(?P<spatial>here|there)\b|"
+    r"\b(?P<temporal>now|today|yesterday|tomorrow|tonight)\b",
+    re.IGNORECASE,
+)
+
+
+def extract_context_references(text: str) -> list[dict[str, Any]]:
+    """Locate surface references without claiming to resolve their referents."""
+    references: list[dict[str, Any]] = []
+    for match in _CONTEXT_REFERENCE.finditer(text):
+        kind = next(name for name in ("personal", "demonstrative", "spatial", "temporal")
+                    if match.group(name) is not None)
+        if (kind == "spatial" and match.group().casefold() == "there"
+                and re.match(r"\s+(?:is|are|was|were|has|have|had)\b", text[match.end():], re.IGNORECASE)):
+            continue
+        references.append({
+            "kind": f"{kind}_reference",
+            "text": match.group(),
+            "span": list(match.span()),
+        })
+    return references
 
 
 def guard_segmentation(answer: str, segmentation: dict[str, Any]) -> dict[str, Any]:

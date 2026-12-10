@@ -152,6 +152,12 @@ def check(
             if claim.get("condition_spans"):
                 conditions = ", ".join(answer_text[start:end] for start, end in claim["condition_spans"])
                 typer.echo(f"Detected condition phrases (scope not inferred): {conditions}")
+            if claim.get("context_references"):
+                references = ", ".join(
+                    f"{item['kind']}: {answer_text[item['span'][0]:item['span'][1]]}"
+                    for item in claim["context_references"]
+                )
+                typer.echo(f"Context references (not resolved): {references}")
             if claim.get("source_text") and claim["source_text"] != claim["text"]:
                 typer.echo(f"Source wording: {claim['source_text']}")
             if claim["verdict"] == "NOT_CHECKWORTHY":

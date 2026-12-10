@@ -20,6 +20,7 @@ export type Claim = {
   source_text?: string;
   answer_span: Span;
   condition_spans?: Span1[];
+  context_references?: ContextReference[];
   verdict:
     "SUPPORTED" | "CONDITION_OMITTED" | "CONTRADICTED" | "UNSUPPORTED" | "OFF_TOPIC" | "NOT_CHECKWORTHY" | "ABSTAIN";
   materiality: "money" | "time_limit" | "eligibility" | "legal_right" | "procedure" | "informational" | null;
@@ -111,6 +112,11 @@ export interface GroundedVerificationReport {
   missing_required_facts: Finding[];
   provenance: Provenance;
   [k: string]: unknown;
+}
+export interface ContextReference {
+  kind: "personal_reference" | "demonstrative_reference" | "spatial_reference" | "temporal_reference";
+  text: string;
+  span: Span1;
 }
 export interface SlotMarker {
   kind: "modality" | "negation" | "quantifier" | "money" | "date" | "quantity";
