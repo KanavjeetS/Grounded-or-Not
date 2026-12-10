@@ -79,6 +79,36 @@ def test_all_comparators_against_independent_finite_domain():
             assert operators[claim_op](witness, claim_value) and not operators[policy_op](witness, policy_value)
 
 
+def test_scalar_and_closed_interval_relations_match_independent_domain():
+    operators = {"<": lambda x, n: x < n, "<=": lambda x, n: x <= n,
+                 ">": lambda x, n: x > n, ">=": lambda x, n: x >= n,
+                 "==": lambda x, n: x == n}
+
+    def values(predicate):
+        if "range" in predicate:
+            low, high = predicate["range"]
+            return {value for value in range(12) if low <= value <= high}
+        return {value for value in range(12) if operators[predicate["comparator"]](value, predicate["value"])}
+
+    ranges = [
+        {"variable": "days_since_delivery", "range": [low, high], "unit": "calendar_day",
+         "comparator": None, "anchor": "delivery"}
+        for low in range(6) for high in range(low, 6)
+    ]
+    scalars = [slot(value, operator) for value in range(6) for operator in operators]
+    for claim in ranges + scalars:
+        for policy in ranges + scalars:
+            claim_values, policy_values = values(claim), values(policy)
+            result = compare_durations(claim, policy)
+            expected = ("INCONSISTENT_CLAIM" if not claim_values else
+                        "INCONSISTENT_POLICY" if not policy_values else
+                        "CONTAINED" if claim_values <= policy_values else "COUNTEREXAMPLE")
+            assert result["status"] == expected
+            if expected == "COUNTEREXAMPLE":
+                witness = result["counterexample"]["value"]
+                assert witness in claim_values and witness not in policy_values
+
+
 def test_duration_comparison_cli_api_parity(tmp_path):
     claim, policy = slot(30), slot(14)
     expected = compare_durations(claim, policy)
