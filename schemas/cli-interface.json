@@ -924,7 +924,7 @@
     },
     {
       "name": "diff",
-      "help": "Compare two draft policy snapshots by exact source text.",
+      "help": "Compare draft snapshots and optionally find candidate dependency intersections.",
       "parameters": [
         {
           "name": "before",
@@ -1027,6 +1027,29 @@
           "required": false,
           "multiple": false,
           "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "impact_reviews",
+          "kind": "option",
+          "flags": [
+            "--impact-reviews"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "JSON array of prior snapshot review artifacts with captured dependencies.",
           "constraints": {
             "path": {
               "exists": true,

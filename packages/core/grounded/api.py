@@ -112,6 +112,7 @@ class SnapshotDiffRequest(BaseModel):
     after: dict[str, Any]
     before_rules: dict[str, Any] | None = None
     after_rules: dict[str, Any] | None = None
+    impact_reviews: list[dict[str, Any]] | None = Field(default=None, max_length=1000)
 
 
 class PublicationReadinessRequest(BaseModel):
@@ -367,7 +368,8 @@ def replay(request: ReplayRequest) -> dict[str, Any]:
 @app.post("/v1/snapshot-diff")
 def snapshot_diff(request: SnapshotDiffRequest) -> dict[str, Any]:
     try:
-        return compare_snapshots(request.before, request.after, request.before_rules, request.after_rules)
+        return compare_snapshots(request.before, request.after, request.before_rules, request.after_rules,
+                                 request.impact_reviews)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

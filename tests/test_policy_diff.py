@@ -50,6 +50,65 @@ def test_identical_snapshot_has_no_content_changes(tmp_path):
     assert all(item["status"] == "unchanged" for item in result["documents"])
 
 
+def test_candidate_impact_finds_changed_dependencies_and_preserves_unverified_scope(tmp_path):
+    before, after = snapshots(tmp_path)
+    changed_clause = next(item["clause"] for item in compare_snapshots(before, after)["clauses"]["removed"])
+    review = {
+        "snapshot_id": before["snapshot_id"],
+        "dependencies": {"method": "candidate_evidence_closure", "coverage_verified": False, "claims": [{
+            "claim_id": "c1", "action": "receive_refund", "clauses": [changed_clause], "rules": [],
+            "retrieval_status": "complete", "retrieval_complete": True, "closure_complete": True,
+            "reference_links_verified": False, "coverage_verified": False,
+        }]},
+    }
+
+    result = compare_snapshots(before, after, impact_reviews=[review])
+
+    assert result["impact_computed"] is True
+    assert result["impact_analysis"]["method"] == "candidate_dependency_intersection"
+    assert result["impact_analysis"]["coverage_verified"] is False
+    assert result["impact_analysis"]["potentially_impacted_claims"] == 1
+    assert result["impact_analysis"]["results"] == [{
+        "review_index": 0, "claim_id": "c1", "status": "candidate_dependency_match",
+        "changed_clauses": [changed_clause], "changed_rules": [], "changed_rules_for_action": [],
+        "coverage_verified": False,
+    }]
+
+    with pytest.raises(ValueError, match="before snapshot"):
+        compare_snapshots(before, after, impact_reviews=[{**review, "snapshot_id": after["snapshot_id"]}])
+
+    payload = {"before": before, "after": after, "impact_reviews": [review]}
+    assert TestClient(api).post("/v1/snapshot-diff", json=payload).json() == result
+    before_path, after_path, reviews_path = (tmp_path / name for name in ("impact-before.json", "impact-after.json", "reviews.json"))
+    before_path.write_text(json.dumps(before), encoding="utf-8")
+    after_path.write_text(json.dumps(after), encoding="utf-8")
+    reviews_path.write_text(json.dumps([review]), encoding="utf-8")
+    cli_result = CliRunner().invoke(cli, ["diff", str(before_path), str(after_path), "--impact-reviews", str(reviews_path)])
+    assert cli_result.exit_code == 0 and json.loads(cli_result.stdout) == result
+
+
+def test_candidate_impact_matches_changed_rules_for_reviewed_action():
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    snapshot = compile_text_policies(base / "policies")
+    before_rules = json.loads((base / "rules.json").read_text(encoding="utf-8"))
+    after_rules = deepcopy(before_rules)
+    after_rules["rules"][0]["conditions"][0]["value"] = 30
+    added = deepcopy(after_rules["rules"][0])
+    added["rule_id"] = "refunds/new-action-rule"
+    after_rules["rules"].append(added)
+    review = {"snapshot_id": snapshot["snapshot_id"], "dependencies": {
+        "method": "candidate_evidence_closure", "coverage_verified": False, "claims": [{
+            "claim_id": "c1", "action": "receive_refund", "clauses": [], "rules": ["refunds/R-4.3"],
+        }]}}
+
+    result = compare_snapshots(snapshot, snapshot, before_rules, after_rules, [review])
+
+    impact, = result["impact_analysis"]["results"]
+    assert impact["changed_clauses"] == []
+    assert impact["changed_rules"] == []
+    assert impact["changed_rules_for_action"] == ["refunds/R-4.2", "refunds/new-action-rule"]
+
+
 def test_cli_and_api_compare_same_snapshots_and_reject_tampering(tmp_path):
     before, after = snapshots(tmp_path)
     expected = compare_snapshots(before, after)

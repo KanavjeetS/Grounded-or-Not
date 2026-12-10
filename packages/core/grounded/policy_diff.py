@@ -12,11 +12,13 @@ def compare_snapshots(
     after: dict[str, Any],
     before_rules: dict[str, Any] | None = None,
     after_rules: dict[str, Any] | None = None,
+    impact_reviews: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Match equal clause text within a document, preserving repeated occurrences.
 
     Changed text is represented as an addition and a removal. This does not infer
-    semantic equivalence, document renames, or downstream verification impact.
+    semantic equivalence or document renames. Optional impact results only find
+    intersections with captured candidate dependencies; they do not verify coverage.
     """
     validate_draft_snapshot(before)
     validate_draft_snapshot(after)
@@ -110,4 +112,58 @@ def compare_snapshots(
                                   {item["rule_id"]: item for item in after_rules["rules"]}, "rule_id")
         result["ontology"] = changes(before_rules["ontology"], after_rules["ontology"], "variable")
         result["rule_matching"] = "exact_rule_id_and_structural_fields"
+    if impact_reviews is not None:
+        if not isinstance(impact_reviews, list) or len(impact_reviews) > 1000:
+            raise ValueError("Impact reviews must be an array of at most 1000 snapshot review artifacts.")
+        changed_clauses = {item["clause"] for item in removed}
+        changed_rules = {item["rule_id"] for item in result.get("rules", []) if item["status"] != "unchanged"}
+        action_changed_rules: defaultdict[str, set[str]] = defaultdict(set)
+        for item in result.get("rules", []):
+            if item["status"] == "unchanged":
+                continue
+            for version in (item["before"], item["after"]):
+                if isinstance(version, dict) and isinstance(version.get("action"), str):
+                    action_changed_rules[version["action"]].add(item["rule_id"])
+
+        potential_impacts: list[dict[str, Any]] = []
+        for review_index, review in enumerate(impact_reviews):
+            if (not isinstance(review, dict) or review.get("snapshot_id") != before["snapshot_id"] or
+                not isinstance(review.get("dependencies"), dict)):
+                raise ValueError(f"Impact review {review_index} must contain candidate dependencies for the before snapshot.")
+            dependency_document = review["dependencies"]
+            records = dependency_document.get("claims")
+            if (dependency_document.get("method") != "candidate_evidence_closure" or
+                dependency_document.get("coverage_verified") is not False or not isinstance(records, list)):
+                raise ValueError(f"Impact review {review_index} has an unsupported or malformed dependency record.")
+            for record in records:
+                if not isinstance(record, dict):
+                    raise ValueError(f"Impact review {review_index} contains a malformed claim dependency record.")
+                claim_id, action = record.get("claim_id"), record.get("action")
+                dependency_clauses, dependency_rules = record.get("clauses"), record.get("rules")
+                if (not isinstance(claim_id, str) or not claim_id or
+                    (action is not None and not isinstance(action, str)) or
+                    not isinstance(dependency_clauses, list) or any(not isinstance(value, str) for value in dependency_clauses) or
+                    not isinstance(dependency_rules, list) or any(not isinstance(value, str) for value in dependency_rules)):
+                    raise ValueError(f"Impact review {review_index} contains invalid dependency fields.")
+                direct_clauses = sorted(set(dependency_clauses) & changed_clauses)
+                direct_rules = sorted(set(dependency_rules) & changed_rules)
+                action_rules = sorted(action_changed_rules.get(action, set()) - set(dependency_rules)) if action else []
+                if direct_clauses or direct_rules or action_rules:
+                    potential_impacts.append({
+                        "review_index": review_index,
+                        "claim_id": claim_id,
+                        "status": "candidate_dependency_match",
+                        "changed_clauses": direct_clauses,
+                        "changed_rules": direct_rules,
+                        "changed_rules_for_action": action_rules,
+                        "coverage_verified": False,
+                    })
+        result["impact_computed"] = True
+        result["impact_analysis"] = {
+            "method": "candidate_dependency_intersection",
+            "review_count": len(impact_reviews),
+            "potentially_impacted_claims": len(potential_impacts),
+            "coverage_verified": False,
+            "results": potential_impacts,
+        }
     return result

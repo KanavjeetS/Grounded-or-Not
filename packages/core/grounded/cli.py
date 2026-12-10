@@ -344,15 +344,20 @@ def diff_snapshots(
     format: str = typer.Option("json", "--format", help="Output format: json or table."),
     before_rules: Path = typer.Option(None, "--before-rules", exists=True, dir_okay=False, readable=True),
     after_rules: Path = typer.Option(None, "--after-rules", exists=True, dir_okay=False, readable=True),
+    impact_reviews: Path = typer.Option(None, "--impact-reviews", exists=True, dir_okay=False, readable=True,
+                                        help="JSON array of prior snapshot review artifacts with captured dependencies."),
 ) -> None:
-    """Compare two draft policy snapshots by exact source text."""
+    """Compare draft snapshots and optionally find candidate dependency intersections."""
     if format not in {"json", "table"}:
         typer.echo("Format must be json or table.", err=True)
         raise typer.Exit(2)
     try:
         old_rules = _read_json(before_rules) if before_rules else None
         new_rules = _read_json(after_rules) if after_rules else None
-        result = compare_snapshots(read_draft_snapshot(before), read_draft_snapshot(after), old_rules, new_rules)
+        reviews = _read_json(impact_reviews) if impact_reviews else None
+        if reviews is not None and (not isinstance(reviews, list) or any(not isinstance(item, dict) for item in reviews)):
+            raise ValueError("Impact reviews must be a JSON array of snapshot review objects.")
+        result = compare_snapshots(read_draft_snapshot(before), read_draft_snapshot(after), old_rules, new_rules, reviews)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to compare snapshots: {error}", err=True)
         raise typer.Exit(2) from error
@@ -367,7 +372,10 @@ def diff_snapshots(
             typer.echo(f"RULE {rule['status'].upper():9} {rule['rule_id']} {', '.join(rule['changed_fields'])}")
         for variable in result.get("ontology", []):
             typer.echo(f"ONTOLOGY {variable['status'].upper():9} {variable['variable']} {', '.join(variable['changed_fields'])}")
-        typer.echo("Text changes are represented as additions and removals; downstream impact is not computed.")
+        if "impact_analysis" in result:
+            typer.echo(f"Potential candidate dependencies intersected: {result['impact_analysis']['potentially_impacted_claims']}; coverage is unverified.")
+        else:
+            typer.echo("Text changes are represented as additions and removals; downstream impact is not computed.")
 
 
 @app.command("validate-rules")

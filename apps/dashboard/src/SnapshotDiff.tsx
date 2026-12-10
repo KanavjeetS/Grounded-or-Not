@@ -5,13 +5,16 @@ type Clause = { clause: string; document: string; page?: number; source_path?: n
 type Diff = { documents: { document: string; status: string; before_metadata?: unknown; after_metadata?: unknown }[];
   clauses: { added: Clause[]; removed: Clause[]; retained: { before: Clause; after: Clause }[] };
   rules?: { rule_id: string; status: string; changed_fields: string[]; before: unknown; after: unknown }[];
-  ontology?: { variable: string; status: string; changed_fields: string[]; before: unknown; after: unknown }[] };
+  ontology?: { variable: string; status: string; changed_fields: string[]; before: unknown; after: unknown }[];
+  impact_analysis?: { method: string; review_count: number; potentially_impacted_claims: number; coverage_verified: false;
+    results: { review_index: number; claim_id: string; status: string; changed_clauses: string[]; changed_rules: string[]; changed_rules_for_action: string[] }[] } };
 
 export default function SnapshotDiff() {
   const [before, setBefore] = useState<object | null>(null);
   const [after, setAfter] = useState<object | null>(null);
   const [beforeRules, setBeforeRules] = useState<object | null>(null);
   const [afterRules, setAfterRules] = useState<object | null>(null);
+  const [impactReviews, setImpactReviews] = useState<object[] | null>(null);
   const [result, setResult] = useState<Diff | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -19,6 +22,7 @@ export default function SnapshotDiff() {
   const afterRead = useRef(0);
   const beforeRulesRead = useRef(0);
   const afterRulesRead = useRef(0);
+  const impactRead = useRef(0);
   const requestId = useRef(0);
 
   async function read(file: File | undefined, setter: (value: object | null) => void, readId: React.MutableRefObject<number>) {
@@ -42,7 +46,8 @@ export default function SnapshotDiff() {
     setBusy(true); setError(''); setResult(null);
     try {
       const response = await fetch('/v1/snapshot-diff', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ before, after, before_rules: beforeRules, after_rules: afterRules }) });
+        body: JSON.stringify({ before, after, before_rules: beforeRules, after_rules: afterRules,
+          impact_reviews: impactReviews }) });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Comparison failed.');
       if (current === requestId.current) setResult(body);
@@ -53,6 +58,22 @@ export default function SnapshotDiff() {
     }
   }
 
+  async function readImpactReviews(file: File | undefined) {
+    const current = ++impactRead.current;
+    requestId.current += 1;
+    setImpactReviews(null); setResult(null); setError(''); setBusy(false);
+    if (!file) return;
+    try {
+      const parsed = parseJsonStrict(await file.text());
+      if (!Array.isArray(parsed) || parsed.some(item => typeof item !== 'object' || item === null || Array.isArray(item))) {
+        throw new Error('Impact reviews must be a JSON array of snapshot review objects.');
+      }
+      if (current === impactRead.current) setImpactReviews(parsed as object[]);
+    } catch (cause) {
+      if (current === impactRead.current) setError(cause instanceof Error ? `${file.name}: ${cause.message}` : `Could not read ${file.name} as a JSON array.`);
+    }
+  }
+
   return <section className="card explorer"><p className="eyebrow">POLICY STUDIO · DRAFT</p><h2>Compare snapshots</h2>
     <p className="sub">Compare document identity, source metadata, and extracted paragraph text in two draft snapshots.</p>
     <div className="explorer-grid"><form onSubmit={compare}>
@@ -60,6 +81,7 @@ export default function SnapshotDiff() {
       <label htmlFor="diff-after">AFTER SNAPSHOT JSON</label><input id="diff-after" type="file" accept=".json,application/json" onChange={event => read(event.target.files?.[0], setAfter, afterRead)} required />
       <label htmlFor="diff-before-rules">BEFORE RULES JSON (OPTIONAL)</label><input id="diff-before-rules" type="file" accept=".json,application/json" onChange={event => read(event.target.files?.[0], setBeforeRules, beforeRulesRead)} />
       <label htmlFor="diff-after-rules">AFTER RULES JSON (OPTIONAL)</label><input id="diff-after-rules" type="file" accept=".json,application/json" onChange={event => read(event.target.files?.[0], setAfterRules, afterRulesRead)} />
+      <label htmlFor="diff-impact-reviews">PRIOR SNAPSHOT REVIEWS JSON ARRAY (OPTIONAL)</label><input id="diff-impact-reviews" type="file" accept=".json,application/json" onChange={event => readImpactReviews(event.target.files?.[0])} />
       {Boolean(beforeRules) !== Boolean(afterRules) && <p className="sub">Choose both rule sets to compare rules.</p>}
       <button disabled={!before || !after || Boolean(beforeRules) !== Boolean(afterRules) || busy}>{busy ? 'Comparing…' : 'Compare snapshots'}</button>
       {error && <p className="error" role="alert">{error}</p>}
@@ -72,7 +94,8 @@ export default function SnapshotDiff() {
       {(['added', 'removed'] as const).flatMap(kind => result.clauses[kind].map(clause => <div className="evidence" key={`${kind}-${clause.clause}`}><span>{kind} · {clause.document}{clause.page != null && ` · page ${clause.page}`}{clause.source_path && ` · structural path ${clause.source_path.join('/')}`} · characters {clause.chars[0]}–{clause.chars[1]}</span><blockquote>{clause.text}</blockquote></div>))}
       {result.rules && <><p className="label">RULE CHANGES</p>{result.rules.map(rule => <details key={rule.rule_id}><summary>{rule.rule_id} · {rule.status}{rule.changed_fields.length > 0 && ` · ${rule.changed_fields.join(', ')}`}</summary><pre>{JSON.stringify({ before: rule.before, after: rule.after }, null, 2)}</pre></details>)}</>}
       {result.ontology && <><p className="label">ONTOLOGY CHANGES</p>{result.ontology.map(item => <details key={item.variable}><summary>{item.variable} · {item.status}{item.changed_fields.length > 0 && ` · ${item.changed_fields.join(', ')}`}</summary><pre>{JSON.stringify({ before: item.before, after: item.after }, null, 2)}</pre></details>)}</>}
+      {result.impact_analysis && <section className="evidence"><span>CANDIDATE DRIFT IMPACT · NOT A COMPLETE SAFETY CHECK</span><p>{result.impact_analysis.potentially_impacted_claims} candidate dependency matches across {result.impact_analysis.review_count} supplied reviews.</p>{result.impact_analysis.results.map(item => <p className="sub" key={`${item.review_index}-${item.claim_id}`}>Review {item.review_index + 1} · {item.claim_id}{item.changed_clauses.length > 0 && ` · clauses: ${item.changed_clauses.join(', ')}`}{item.changed_rules.length > 0 && ` · rules: ${item.changed_rules.join(', ')}`}{item.changed_rules_for_action.length > 0 && ` · same-action rules: ${item.changed_rules_for_action.join(', ')}`}</p>)}<p className="sub">Dependency coverage remains unverified. No match does not establish that a review is unaffected.</p></section>}
     </> : <p className="sub">Document and clause changes will appear here.</p>}</div></div>
-    <p className="disclaimer">Edited text appears as an addition and a removal. Semantic equivalence and downstream impact have not been assessed.</p>
+    <p className="disclaimer">Edited text appears as an addition and a removal. Candidate impact checks compare captured clause and rule dependencies only; coverage and semantic equivalence remain unverified.</p>
   </section>;
 }
