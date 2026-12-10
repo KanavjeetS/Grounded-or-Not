@@ -404,6 +404,8 @@ def create_policy_publication_proof(request: PublicationProofRequest) -> dict[st
     """Prove that a clause or rule belongs to a verified published Merkle root."""
     try:
         summary = verify_publication(request.publication, request.keyring)
+        if summary["merkle_root"] is None:
+            raise ValueError("Legacy version 1.0 publications do not contain an authenticated Merkle root.")
         proof = create_inclusion_proof(
             request.publication["snapshot"], request.publication["rules"], request.kind, request.item_id,
         )

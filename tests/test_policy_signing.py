@@ -1,18 +1,20 @@
 from base64 import b64decode, b64encode
 from copy import deepcopy
+from hashlib import sha256
 import json
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import pytest
+import rfc8785
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from grounded.api import app
 from grounded.cli import app as cli_app
 from grounded.policy import compile_text_policies
-from grounded.policy_signing import create_publication, prepare_approval, verify_publication
+from grounded.policy_signing import approval_message, canonical_bundle_bytes, create_publication, prepare_approval, verify_publication
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
 from grounded.policy_store import activate_publication, install_publication, inspect_policy_store, resolve_publication_at
 
@@ -58,6 +60,43 @@ def test_signed_publication_verifies_against_trusted_reviewer_keys(signed_policy
     assert verified["bundle_hash"] == artifact["bundle_hash"]
     assert verified["merkle_root"] == artifact["merkle_root"]
     assert verified["reviewers"] == ["reviewer-a", "reviewer-b"]
+
+
+def test_legacy_v1_publication_remains_verifiable(signed_policy_case, tmp_path):
+    snapshot, rule_set, keyring, _, private_keys = signed_policy_case
+    bundle_hash = "sha256:" + sha256(canonical_bundle_bytes(snapshot, rule_set)).hexdigest()
+    message = approval_message(bundle_hash)
+    artifact = {
+        "schema_version": "1.0", "status": "published", "bundle_hash": bundle_hash,
+        "snapshot": snapshot, "rules": rule_set, "as_of": None,
+        "approvals": [
+            {"reviewer_id": reviewer_id, "signature": b64encode(key.sign(message)).decode("ascii")}
+            for reviewer_id, key in private_keys.items()
+        ],
+    }
+    artifact["publication_hash"] = "sha256:" + sha256(rfc8785.dumps(artifact)).hexdigest()
+
+    verified = verify_publication(artifact, keyring)
+
+    assert verified["valid"] is True
+    assert verified["bundle_hash"] == bundle_hash
+    assert verified["merkle_root"] is None
+    assert verified["reviewers"] == ["reviewer-a", "reviewer-b"]
+
+    artifact_path = tmp_path / "legacy-publication.json"
+    keyring_path = tmp_path / "keyring.json"
+    artifact_path.write_text(json.dumps(artifact), encoding="utf-8")
+    keyring_path.write_text(json.dumps(keyring), encoding="utf-8")
+    runner = CliRunner()
+    cli_result = runner.invoke(cli_app, ["verify-publication", str(artifact_path), "--keyring", str(keyring_path)])
+    assert cli_result.exit_code == 0, cli_result.output
+    assert json.loads(cli_result.output)["merkle_root"] is None
+    proof_result = runner.invoke(cli_app, [
+        "prove-publication", str(artifact_path), "--keyring", str(keyring_path), "--kind", "clause",
+        "--item-id", snapshot["clauses"][0]["clause_id"],
+    ])
+    assert proof_result.exit_code == 2
+    assert "do not contain an authenticated Merkle root" in proof_result.output
 
 
 def test_publication_rejects_content_tampering(signed_policy_case):

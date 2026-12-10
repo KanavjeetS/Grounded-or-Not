@@ -51,12 +51,24 @@ _APPROVALS_SCHEMA: dict[str, Any] = {
     },
     "additionalProperties": False,
 }
+_LEGACY_APPROVALS_SCHEMA: dict[str, Any] = {
+    "type": "object", "required": ["schema_version", "bundle_hash", "approvals"],
+    "properties": {
+        "schema_version": {"const": "0.1"},
+        "bundle_hash": {"type": "string", "pattern": r"^sha256:[0-9a-f]{64}$"},
+        "approvals": _APPROVALS_SCHEMA["properties"]["approvals"],
+    },
+    "additionalProperties": False,
+}
 _HASH_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
-@lru_cache(maxsize=1)
-def _publication_schema() -> dict[str, Any]:
-    value = json.loads(files("grounded").joinpath("policy-publication.schema.json").read_text(encoding="utf-8"))
+@lru_cache(maxsize=2)
+def _publication_schema(version: str = "1.1") -> dict[str, Any]:
+    if not isinstance(version, str) or version not in {"1.0", "1.1"}:
+        raise ValueError(f"Unsupported publication schema version {version!r}.")
+    filename = "policy-publication.schema.json" if version == "1.1" else "policy-publication-v1.0.schema.json"
+    value = json.loads(files("grounded").joinpath(filename).read_text(encoding="utf-8"))
     return cast(dict[str, Any], value)
 
 
@@ -73,11 +85,16 @@ def canonical_bundle_bytes(
         raise ValueError("Policy bundle cannot be represented as canonical JSON.") from error
 
 
-def approval_message(bundle_hash: str, root: str) -> bytes:
-    """Return the domain-separated bundle and Merkle root reviewers sign."""
-    if not _HASH_PATTERN.fullmatch(bundle_hash) or not _HASH_PATTERN.fullmatch(root):
-        raise ValueError("Bundle hash and Merkle root must be lowercase SHA-256 identifiers.")
-    return rfc8785.dumps({"purpose": "grounded-policy-approval-v1", "bundle_hash": bundle_hash, "merkle_root": root})
+def approval_message(bundle_hash: str, root: str | None = None) -> bytes:
+    """Return the domain-separated reviewer message for the selected envelope version."""
+    if not _HASH_PATTERN.fullmatch(bundle_hash):
+        raise ValueError("Bundle hash must be a lowercase SHA-256 identifier.")
+    message: dict[str, str] = {"purpose": "grounded-policy-approval-v1", "bundle_hash": bundle_hash}
+    if root is not None:
+        if not _HASH_PATTERN.fullmatch(root):
+            raise ValueError("Merkle root must be a lowercase SHA-256 identifier.")
+        message["merkle_root"] = root
+    return rfc8785.dumps(message)
 
 
 def prepare_approval(
@@ -100,11 +117,12 @@ def _validate_object(schema: dict[str, Any], value: object, label: str) -> dict[
 
 
 def _verify_approvals(
-    bundle_hash: str, root: str, approvals: object, keyring: object, rule_set: dict[str, Any],
+    bundle_hash: str, root: str | None, approvals: object, keyring: object, rule_set: dict[str, Any],
 ) -> list[dict[str, str]]:
-    approval_document = _validate_object(_APPROVALS_SCHEMA, approvals, "approval document")
+    schema = _APPROVALS_SCHEMA if root is not None else _LEGACY_APPROVALS_SCHEMA
+    approval_document = _validate_object(schema, approvals, "approval document")
     trust = _validate_object(_KEYRING_SCHEMA, keyring, "reviewer keyring")
-    if approval_document["bundle_hash"] != bundle_hash or approval_document["merkle_root"] != root:
+    if approval_document["bundle_hash"] != bundle_hash or (root is not None and approval_document["merkle_root"] != root):
         raise ValueError("Approval signatures are for a different policy bundle.")
     reviewers = trust["reviewers"]
     seen: set[str] = set()
@@ -161,13 +179,19 @@ def create_publication(
 
 def verify_publication(artifact: object, keyring: object) -> dict[str, Any]:
     """Verify bundle identity, publication identity, readiness, and signatures."""
-    artifact = _validate_object(_publication_schema(), artifact, "publication artifact")
-    if not isinstance(artifact, dict) or set(artifact) != {
-        "schema_version", "status", "bundle_hash", "merkle_root", "snapshot", "rules", "as_of", "approvals", "publication_hash",
-    }:
+    if not isinstance(artifact, dict):
+        raise ValueError("Invalid publication artifact at root: expected an object.")
+    version = artifact.get("schema_version")
+    if not isinstance(version, str) or version not in {"1.0", "1.1"}:
+        raise ValueError("Expected a supported version 1.0 or 1.1 published policy artifact.")
+    artifact = _validate_object(_publication_schema(version), artifact, "publication artifact")
+    expected_fields = {"schema_version", "status", "bundle_hash", "snapshot", "rules", "as_of", "approvals", "publication_hash"}
+    if version == "1.1":
+        expected_fields.add("merkle_root")
+    if set(artifact) != expected_fields:
         raise ValueError("Published artifact has an invalid root object or fields.")
-    if artifact["schema_version"] != "1.1" or artifact["status"] != "published":
-        raise ValueError("Expected a version 1.1 published policy artifact.")
+    if artifact["schema_version"] != version or artifact["status"] != "published":
+        raise ValueError(f"Expected a version {version} published policy artifact.")
     claimed_publication_hash = artifact["publication_hash"]
     if not isinstance(claimed_publication_hash, str) or not _HASH_PATTERN.fullmatch(claimed_publication_hash):
         raise ValueError("Published artifact has an invalid publication hash.")
@@ -185,15 +209,16 @@ def verify_publication(artifact: object, keyring: object) -> dict[str, Any]:
     if as_of is not None and not isinstance(as_of, str):
         raise ValueError("Published artifact as_of must be a string or null.")
     bundle_hash = "sha256:" + sha256(canonical_bundle_bytes(snapshot, rule_set, as_of)).hexdigest()
-    root = merkle_root(snapshot, rule_set)
     if bundle_hash != artifact["bundle_hash"]:
         raise ValueError("Published policy bundle hash does not match its content.")
-    if root != artifact["merkle_root"]:
+    root = merkle_root(snapshot, rule_set) if version == "1.1" else None
+    if version == "1.1" and root != artifact["merkle_root"]:
         raise ValueError("Published policy Merkle root does not match its clauses and rules.")
     verified = _verify_approvals(
         bundle_hash,
         root,
-        {"schema_version": "0.1", "bundle_hash": bundle_hash, "merkle_root": root, "approvals": artifact["approvals"]},
+        ({"schema_version": "0.1", "bundle_hash": bundle_hash, "merkle_root": root, "approvals": artifact["approvals"]}
+         if root is not None else {"schema_version": "0.1", "bundle_hash": bundle_hash, "approvals": artifact["approvals"]}),
         keyring,
         rule_set,
     )
