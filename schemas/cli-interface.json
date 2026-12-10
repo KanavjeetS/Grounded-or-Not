@@ -3260,6 +3260,122 @@
       }
     },
     {
+      "name": "adjudicate-reviews",
+      "help": "Resolve every disagreement between two complete claim-label sets.",
+      "parameters": [
+        {
+          "name": "left",
+          "kind": "argument",
+          "flags": [
+            "left"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "right",
+          "kind": "argument",
+          "flags": [
+            "right"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "decisions",
+          "kind": "option",
+          "flags": [
+            "--decisions"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "adjudicator_id",
+          "kind": "option",
+          "flags": [
+            "--adjudicator-id"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Distinct, non-identifying adjudicator ID.",
+          "default": null
+        },
+        {
+          "name": "out",
+          "kind": "option",
+          "flags": [
+            "--out"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "New adjudicated label artifact path.",
+          "constraints": {
+            "path": {
+              "exists": false,
+              "file_okay": true,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
       "name": "eval",
       "help": "Run labelled cases and optional metric gates against the current verifier.",
       "parameters": [

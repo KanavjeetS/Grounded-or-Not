@@ -30,6 +30,7 @@ from grounded.policy_test_generation import generate_policy_test_candidates
 from grounded.published_claim_diagnostic import diagnose_published_claim_at
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
+from grounded.review_agreement import adjudicate_reviews, compare_reviews
 from grounded.factcg import FactCGScorer, benchmark_cases, validate_benchmark_cases
 from grounded.grounding_diagnostic import score_support
 from grounded.slot_validation import compare_durations
@@ -848,13 +849,32 @@ def compare_review_files(
     right: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
 ) -> None:
     """Compare two claim-label sets and identify items for adjudication."""
-    from grounded.review_agreement import compare_reviews
     try:
         result = compare_reviews(_read_json(left), _read_json(right))
     except (OSError, UnicodeError, ValueError, TypeError) as error:
         typer.echo(f"Unable to compare reviews: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("adjudicate-reviews")
+def adjudicate_review_files(
+    left: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    right: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    decisions: Path = typer.Option(..., "--decisions", exists=True, dir_okay=False, readable=True),
+    adjudicator_id: str = typer.Option(..., "--adjudicator-id", help="Distinct, non-identifying adjudicator ID."),
+    out: Path = typer.Option(..., "--out", help="New adjudicated label artifact path."),
+) -> None:
+    """Resolve every disagreement between two complete claim-label sets."""
+    try:
+        artifact = adjudicate_reviews(_read_json(left), _read_json(right), adjudicator_id, _read_json(decisions))
+        create_new_file_atomic(out, (json.dumps(artifact, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+    except (OSError, UnicodeError, ValueError, TypeError) as error:
+        typer.echo(f"Unable to adjudicate reviews: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps({"artifact_sha256": artifact["artifact_sha256"],
+                           "reviewed_claims": len(artifact["final_labels"]),
+                           "adjudicated_claims": len(artifact["adjudications"])}))
 
 
 @app.command("eval")

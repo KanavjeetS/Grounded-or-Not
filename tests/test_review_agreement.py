@@ -6,7 +6,7 @@ from typer.testing import CliRunner
 
 from grounded.api import app as api
 from grounded.cli import app
-from grounded.review_agreement import compare_reviews
+from grounded.review_agreement import adjudicate_reviews, compare_reviews
 
 
 def labels(reviewer, verdicts):
@@ -23,7 +23,8 @@ def test_agreement_calculates_kappa_and_disagreements():
     assert result["observed_agreement"] == 0.75
     assert result["chance_agreement"] == 0.5
     assert result["cohen_kappa"] == 0.5
-    assert result["disagreements"] == [{"case_id": "case", "claim_id": "c2", "left": "SUPPORTED", "right": "CONTRADICTED"}]
+    assert result["disagreements"] == [{"case_id": "case", "claim_id": "c2", "claim_sha256": f"{2:064x}",
+                                        "left": "SUPPORTED", "right": "CONTRADICTED"}]
     assert result["confusion"]["SUPPORTED"]["CONTRADICTED"] == 1
 
 
@@ -53,6 +54,33 @@ def test_rejects_mismatched_items_reviewers_and_duplicates():
         compare_reviews(left, right)
 
 
+def test_adjudication_requires_complete_coverage_and_records_consensus_and_decision():
+    left = labels("reviewer-a", ["SUPPORTED", "ABSTAIN"])
+    right = labels("reviewer-b", ["SUPPORTED", "CONTRADICTED"])
+    decision = {"case_id": "case", "claim_id": "c2", "claim_sha256": f"{2:064x}",
+                "label": "CONDITION_OMITTED", "rationale": "The answer omitted an explicit eligibility condition."}
+
+    result = adjudicate_reviews(left, right, "adjudicator-c", [decision])
+
+    assert result["reviewer_ids"] == ["reviewer-a", "reviewer-b"]
+    assert result["adjudicator_id"] == "adjudicator-c"
+    assert result["coverage_complete"] is True
+    assert [item["label"] for item in result["final_labels"]] == ["SUPPORTED", "CONDITION_OMITTED"]
+    assert [item["resolution"] for item in result["reviewed_claims"]] == ["reviewer_consensus", "adjudicated"]
+    assert result["adjudications"][0]["rationale"] == decision["rationale"]
+    assert result["artifact_sha256"].startswith("sha256:")
+    assert adjudicate_reviews(left, right, "adjudicator-c", [decision]) == result
+
+    with pytest.raises(ValueError, match="complete paired"):
+        adjudicate_reviews(left, {**right, "labels": right["labels"][:1]}, "adjudicator-c", [decision])
+    with pytest.raises(ValueError, match="distinct from both reviewers"):
+        adjudicate_reviews(left, right, "reviewer-a", [decision])
+    with pytest.raises(ValueError, match="cover every disagreement"):
+        adjudicate_reviews(left, right, "adjudicator-c", [])
+    with pytest.raises(ValueError, match="Claim digest differs"):
+        adjudicate_reviews(left, right, "adjudicator-c", [{**decision, "claim_sha256": "f" * 64}])
+
+
 def test_cli_and_api_return_the_same_comparison(tmp_path):
     left, right = labels("a", ["SUPPORTED", "ABSTAIN"]), labels("b", ["SUPPORTED", "CONTRADICTED"])
     left_path, right_path = tmp_path / "left.json", tmp_path / "right.json"
@@ -64,3 +92,34 @@ def test_cli_and_api_return_the_same_comparison(tmp_path):
     assert json.loads(cli.stdout) == response.json()
     right["dataset_id"] = "sha256:" + "b" * 64
     assert TestClient(api).post("/v1/review-agreement", json={"left": left, "right": right}).status_code == 422
+
+
+def test_adjudication_api_and_cli_write_the_same_immutable_artifact(tmp_path):
+    left = labels("reviewer-a", ["SUPPORTED", "ABSTAIN"])
+    right = labels("reviewer-b", ["SUPPORTED", "CONTRADICTED"])
+    decisions = [{"case_id": "case", "claim_id": "c2", "claim_sha256": f"{2:064x}",
+                  "label": "CONDITION_OMITTED", "rationale": "The answer omitted a required condition."}]
+    expected = adjudicate_reviews(left, right, "adjudicator-c", decisions)
+    response = TestClient(api).post("/v1/review-adjudication", json={
+        "left": left, "right": right, "adjudicator_id": "adjudicator-c", "decisions": decisions,
+    })
+    assert response.status_code == 200
+    assert response.json() == expected
+
+    paths = {name: tmp_path / f"{name}.json" for name in ("left", "right", "decisions")}
+    for name, value in (("left", left), ("right", right), ("decisions", decisions)):
+        paths[name].write_text(json.dumps(value), encoding="utf-8")
+    output = tmp_path / "adjudicated.json"
+    cli = CliRunner().invoke(app, ["adjudicate-reviews", str(paths["left"]), str(paths["right"]),
+                                   "--decisions", str(paths["decisions"]), "--adjudicator-id", "adjudicator-c",
+                                   "--out", str(output)])
+    assert cli.exit_code == 0, cli.output
+    assert json.loads(output.read_text(encoding="utf-8")) == expected
+    assert json.loads(cli.stdout) == {"artifact_sha256": expected["artifact_sha256"],
+                                      "reviewed_claims": 2, "adjudicated_claims": 1}
+    before = output.read_bytes()
+    duplicate = CliRunner().invoke(app, ["adjudicate-reviews", str(paths["left"]), str(paths["right"]),
+                                         "--decisions", str(paths["decisions"]), "--adjudicator-id", "adjudicator-c",
+                                         "--out", str(output)])
+    assert duplicate.exit_code == 2
+    assert output.read_bytes() == before

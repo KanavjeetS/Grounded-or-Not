@@ -29,7 +29,7 @@ from grounded.snapshot_review import review_snapshot
 from grounded.policy_signing import prepare_approval, create_publication, verify_publication
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
 from grounded.policy_store import activate_publication, install_publication, inspect_policy_store, resolve_publication_at
-from grounded.review_agreement import compare_reviews
+from grounded.review_agreement import adjudicate_reviews, compare_reviews
 from grounded.contracts import GroundedVerificationRequest, validate_request
 from grounded.serialization import load_json, load_yaml
 from grounded.runtime_health import runtime_health
@@ -207,6 +207,14 @@ class ReviewAgreementRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     left: dict[str, Any]
     right: dict[str, Any]
+
+
+class ReviewAdjudicationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    left: dict[str, Any]
+    right: dict[str, Any]
+    adjudicator_id: str = Field(min_length=1, max_length=100)
+    decisions: list[dict[str, Any]] = Field(max_length=100_000)
 
 
 class SearchRequest(BaseModel):
@@ -556,6 +564,14 @@ def evaluate(request: EvaluationRequest) -> dict[str, Any]:
 def review_agreement(request: ReviewAgreementRequest) -> dict[str, Any]:
     try:
         return compare_reviews(request.left, request.right)
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/review-adjudication")
+def review_adjudication(request: ReviewAdjudicationRequest) -> dict[str, Any]:
+    try:
+        return adjudicate_reviews(request.left, request.right, request.adjudicator_id, request.decisions)
     except (ValueError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

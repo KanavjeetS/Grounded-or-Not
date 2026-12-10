@@ -1,8 +1,11 @@
 """Compare two independent sets of categorical claim labels for adjudication."""
 
 from collections import Counter
+from hashlib import sha256
 import re
 from typing import Any
+
+import rfc8785
 
 from grounded.evaluation import CLAIM_VERDICTS
 
@@ -74,9 +77,92 @@ def compare_reviews(left: dict[str, Any], right: dict[str, Any]) -> dict[str, An
             "reviewers": [left["reviewer_id"], right["reviewer_id"]], "paired_claims": count,
             "coverage_complete": keys_a == keys_b, "observed_agreement": observed, "chance_agreement": expected,
             "cohen_kappa": kappa, "confusion": confusion,
-            "disagreements": [{**item_id(key), "left": a[key]["label"], "right": b[key]["label"]}
+            "disagreements": [{**item_id(key), "claim_sha256": a[key]["claim_sha256"],
+                               "left": a[key]["label"], "right": b[key]["label"]}
                               for key in shared if a[key]["label"] != b[key]["label"]],
             "only_left": [item_id(key) for key in sorted(keys_a - keys_b)],
             "only_right": [item_id(key) for key in sorted(keys_b - keys_a)],
             "limitations": ["Reviewer identity, blinding, independence, and correctness are not verified.",
                             "Kappa is descriptive and excludes unmatched claims."]}
+
+
+def adjudicate_reviews(
+    left: dict[str, Any], right: dict[str, Any], adjudicator_id: str,
+    decisions: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Create a content-addressed final label set from two complete reviews.
+
+    Agreements become consensus labels. Every disagreement requires a distinct
+    adjudicator's explicit label and rationale. This records supplied identities;
+    it does not authenticate people or prove blinding.
+    """
+    a, b = _read_labels(left), _read_labels(right)
+    if left["dataset_id"] != right["dataset_id"]:
+        raise ValueError("Reviewers must label the same dataset digest.")
+    reviewer_ids = [left["reviewer_id"].strip(), right["reviewer_id"].strip()]
+    if reviewer_ids[0] == reviewer_ids[1]:
+        raise ValueError("Reviewer IDs must be distinct.")
+    if set(a) != set(b):
+        raise ValueError("Adjudication requires complete paired reviewer coverage.")
+    for key in a:
+        if a[key]["claim_sha256"] != b[key]["claim_sha256"]:
+            raise ValueError(f"Claim digest differs for {key[0]}/{key[1]}.")
+    if (not isinstance(adjudicator_id, str) or not adjudicator_id.strip() or len(adjudicator_id.strip()) > 100):
+        raise ValueError("Adjudicator ID must be a nonempty string of at most 100 characters.")
+    adjudicator_id = adjudicator_id.strip()
+    if adjudicator_id in reviewer_ids:
+        raise ValueError("Adjudicator ID must be distinct from both reviewers.")
+    if not isinstance(decisions, list) or len(decisions) > len(a):
+        raise ValueError("Adjudication decisions must be an array no larger than the reviewed dataset.")
+    disagreements = {key for key in a if a[key]["label"] != b[key]["label"]}
+    indexed_decisions: dict[tuple[str, str], dict[str, Any]] = {}
+    for decision in decisions:
+        expected_fields = {"case_id", "claim_id", "claim_sha256", "label", "rationale"}
+        if not isinstance(decision, dict) or set(decision) != expected_fields:
+            raise ValueError("Each adjudication decision must contain case_id, claim_id, claim_sha256, label and rationale.")
+        for field in ("case_id", "claim_id"):
+            if not isinstance(decision[field], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}", decision[field]):
+                raise ValueError(f"Invalid {field} in adjudication decision.")
+        if not isinstance(decision["claim_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", decision["claim_sha256"]):
+            raise ValueError("Claim SHA-256 must be a lowercase hexadecimal digest.")
+        if not isinstance(decision["label"], str) or decision["label"] not in CLAIM_VERDICTS:
+            raise ValueError("An adjudicated claim label is not recognized.")
+        if not isinstance(decision["rationale"], str) or not decision["rationale"].strip() or len(decision["rationale"]) > 2000:
+            raise ValueError("Adjudication rationale must be nonempty and at most 2000 characters.")
+        key = (decision["case_id"], decision["claim_id"])
+        if key in indexed_decisions:
+            raise ValueError("Each disagreement can have only one adjudication decision.")
+        indexed_decisions[key] = decision
+    if set(indexed_decisions) != disagreements:
+        missing = len(disagreements - set(indexed_decisions))
+        extra = len(set(indexed_decisions) - disagreements)
+        raise ValueError(f"Adjudication decisions must cover every disagreement exactly once (missing={missing}, extra={extra}).")
+    for key, decision in indexed_decisions.items():
+        if decision["claim_sha256"] != a[key]["claim_sha256"]:
+            raise ValueError(f"Claim digest differs for adjudication {key[0]}/{key[1]}.")
+
+    adjudications = []
+    final_labels = []
+    for key in sorted(a):
+        first, second = a[key], b[key]
+        adjudication_decision = indexed_decisions.get(key)
+        label = adjudication_decision["label"] if adjudication_decision else first["label"]
+        final_labels.append({"case_id": key[0], "claim_id": key[1], "claim_sha256": first["claim_sha256"], "label": label})
+        if adjudication_decision:
+            adjudications.append({"case_id": key[0], "claim_id": key[1], "claim_sha256": first["claim_sha256"],
+                                  "reviewer_labels": [first["label"], second["label"]],
+                                  "adjudicated_label": label, "rationale": adjudication_decision["rationale"]})
+    artifact: dict[str, Any] = {
+        "schema_version": "1.0", "dataset_id": left["dataset_id"], "reviewer_ids": reviewer_ids,
+        "adjudicator_id": adjudicator_id, "coverage_complete": True, "reviewed_claims": [
+            {"case_id": key[0], "claim_id": key[1], "claim_sha256": a[key]["claim_sha256"],
+             "reviewer_labels": {reviewer_ids[0]: a[key]["label"], reviewer_ids[1]: b[key]["label"]},
+             "final_label": indexed_decisions[key]["label"] if key in indexed_decisions else a[key]["label"],
+             "resolution": "adjudicated" if key in indexed_decisions else "reviewer_consensus"}
+            for key in sorted(a)
+        ],
+        "final_labels": final_labels, "adjudications": adjudications,
+        "limitations": ["Reviewer and adjudicator identities, blinding, independence, and rationale quality are not verified."],
+    }
+    artifact["artifact_sha256"] = "sha256:" + sha256(rfc8785.dumps(artifact)).hexdigest()
+    return artifact
