@@ -8,6 +8,15 @@
 export type Claim = {
   claim_id: string;
   text: string;
+  claim_kind?: "factual_candidate" | "instruction" | "pleasantry" | "question_back" | "hedge" | "unclassified" | null;
+  classification_method?:
+    | "exact_surface_allowlist"
+    | "terminal_question_mark"
+    | "leading_imperative_allowlist"
+    | "surface_hedge_marker"
+    | "conservative_default"
+    | "empty_candidate"
+    | null;
   source_text?: string;
   answer_span: Span;
   verdict:

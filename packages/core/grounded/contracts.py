@@ -107,6 +107,11 @@ class ClaimSlots(ContractModel):
 class Claim(ContractModel):
     claim_id: str = Field(min_length=1)
     text: str
+    claim_kind: Literal["factual_candidate", "instruction", "pleasantry", "question_back", "hedge", "unclassified"] | None = None
+    classification_method: Literal[
+        "exact_surface_allowlist", "terminal_question_mark", "leading_imperative_allowlist",
+        "surface_hedge_marker", "conservative_default", "empty_candidate",
+    ] | None = None
     source_text: str | None = Field(default=None, min_length=1)
     answer_span: Span
     verdict: ClaimVerdict
@@ -123,6 +128,12 @@ class Claim(ContractModel):
     def has_evidence_or_reason(self) -> "Claim":
         if self.verdict != "NOT_CHECKWORTHY" and not self.evidence and not self.no_evidence_reason:
             raise ValueError("A scored claim needs evidence or a no-evidence reason.")
+        return self
+
+    @model_validator(mode="after")
+    def classification_fields_are_paired(self) -> "Claim":
+        if (self.claim_kind is None) != (self.classification_method is None):
+            raise ValueError("claim_kind and classification_method must be supplied together.")
         return self
 
 

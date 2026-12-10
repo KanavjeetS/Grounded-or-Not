@@ -73,6 +73,8 @@
       "properties": {
         "claim_id": {"type": "string", "minLength": 1},
         "text": {"type": "string"},
+        "claim_kind": {"enum": ["factual_candidate", "instruction", "pleasantry", "question_back", "hedge", "unclassified", null]},
+        "classification_method": {"enum": ["exact_surface_allowlist", "terminal_question_mark", "leading_imperative_allowlist", "surface_hedge_marker", "conservative_default", "empty_candidate", null]},
         "source_text": {"type": "string", "minLength": 1},
         "answer_span": {"$ref": "#/$defs/span", "description": "Exact source span selecting source_text when supplied, otherwise text."},
         "verdict": {"enum": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "UNSUPPORTED", "OFF_TOPIC", "NOT_CHECKWORTHY", "ABSTAIN"]},
@@ -90,6 +92,7 @@
         }, "additionalProperties": false},
         "rule_trace": {"type": "object", "properties": {"rules": {"type": "array", "items": {"type": "string"}}, "counterexample": {"type": "object"}, "unsat_core": {"type": "array", "items": {"type": "string"}}}}
       },
+      "dependentRequired": {"claim_kind": ["classification_method"], "classification_method": ["claim_kind"]},
       "allOf": [{"if": {"properties": {"verdict": {"enum": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "UNSUPPORTED", "OFF_TOPIC", "ABSTAIN"]}}}, "then": {"anyOf": [{"properties": {"evidence": {"minItems": 1}}}, {"required": ["no_evidence_reason"]}]}}]
     },
     "finding": {"type": "object", "required": ["fact", "clause", "materiality"], "properties": {"fact": {"type": "string"}, "clause": {"type": "string"}, "materiality": {"enum": ["money", "time_limit", "eligibility", "legal_right", "procedure", "informational"]}}},

@@ -147,6 +147,8 @@ def check(
         typer.echo(f"Verdict: {report['answer_verdict']}")
         for claim in report["claims"]:
             typer.echo(f"Claim: {claim['verdict']}")
+            if claim.get("claim_kind"):
+                typer.echo(f"Content type (provisional): {claim['claim_kind']} via {claim['classification_method']}")
             if claim.get("source_text") and claim["source_text"] != claim["text"]:
                 typer.echo(f"Source wording: {claim['source_text']}")
             if claim["verdict"] == "NOT_CHECKWORTHY":

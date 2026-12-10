@@ -9,6 +9,7 @@ import json
 from typing import Any
 
 from grounded.checkworthiness import is_standalone_nonclaim_phrase
+from grounded.claim_classification import classify_sentence
 from grounded.normalization import extract_durations
 from grounded.money import extract_money
 from grounded.dates import extract_dates
@@ -20,7 +21,7 @@ from grounded.contracts import validate_report, validate_request
 from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import guard_segmentation
 
-PIPELINE_VERSION = "0.15.0-typed-date-slots"
+PIPELINE_VERSION = "0.16.0-provisional-content-classifier"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -68,6 +69,7 @@ def verify(answer: str, policy: str, question: str = "", *,
     for index, (start, end) in enumerate(segmentation["spans"], start=1):
         text = answer[start:end]
         checkworthy = not is_standalone_nonclaim_phrase(text)
+        claim_kind, classification_method = classify_sentence(text)
         durations = extract_durations(text)
         markers = extract_surface_markers(text)
         amounts = extract_money(text)
@@ -83,7 +85,8 @@ def verify(answer: str, policy: str, question: str = "", *,
         for calendar_date in dates:
             calendar_date["span"] = [offset + start for offset in calendar_date["span"]]
         claim: dict[str, Any] = {
-            "claim_id": f"c{index}", "text": text, "answer_span": [start, end],
+            "claim_id": f"c{index}", "text": text, "claim_kind": claim_kind,
+            "classification_method": classification_method, "answer_span": [start, end],
             "verdict": "ABSTAIN" if checkworthy else "NOT_CHECKWORTHY",
             "materiality": None, "slots": {"durations": durations, "markers": markers, "amounts": amounts, "dates": dates}, "evidence": [],
         }
