@@ -24,7 +24,7 @@ from grounded.contracts import validate_report, validate_request
 from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import extract_context_references, guard_segmentation
 
-PIPELINE_VERSION = "0.25.0-tier-a-source-wording"
+PIPELINE_VERSION = "0.26.0-critical-slot-guard"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 

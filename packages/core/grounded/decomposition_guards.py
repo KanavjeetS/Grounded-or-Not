@@ -6,6 +6,9 @@ from typing import Any
 from grounded.normalization import extract_durations
 from grounded.conditions import extract_condition_spans
 from grounded.surface_markers import extract_surface_markers
+from grounded.money import extract_money
+from grounded.dates import extract_dates
+from grounded.quantities import extract_quantities
 
 _CONTEXT_REFERENCE = re.compile(
     r"\b(?P<personal>i|me|my|mine|we|us|our|ours|you|your|yours|he|him|his|she|her|hers|"
@@ -62,6 +65,12 @@ def guard_segmentation(answer: str, segmentation: dict[str, Any]) -> dict[str, A
         tuple(marker["span"]) for marker in extract_surface_markers(answer)
     ]
     critical_spans.extend(tuple(span) for span in extract_condition_spans(answer))
+    critical_spans.extend(tuple(amount["span"]) for amount in extract_money(answer))
+    critical_spans.extend(tuple(calendar_date["span"]) for calendar_date in extract_dates(answer))
+    critical_spans.extend(tuple(quantity["span"]) for quantity in extract_quantities(answer))
+    critical_spans.extend(
+        tuple(reference["span"]) for reference in extract_context_references(answer)
+    )
     if any(not any(start <= slot_start and slot_end <= end for start, end in normalized_spans)
            for slot_start, slot_end in critical_spans):
         return _fallback(answer, "Critical source slot falls outside a claim span.")
