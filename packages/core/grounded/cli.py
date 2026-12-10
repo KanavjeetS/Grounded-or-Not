@@ -308,11 +308,23 @@ def diff_snapshots(
 def validate_policy_rules(
     rules: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
     snapshot: Path = typer.Option(..., "--snapshot", exists=True, dir_okay=False, readable=True),
+    as_of: str = typer.Option(None, "--as-of", help="Policy date in YYYY-MM-DD format."),
 ) -> None:
-    """Validate proposed Policy IR against a draft snapshot."""
+    """Validate proposed Policy IR and reject unresolved active rule overlaps."""
     try:
         rule_set = _read_json(rules)
-        errors = validate_rules(rule_set, read_draft_snapshot(snapshot))
+        draft = read_draft_snapshot(snapshot)
+        errors = validate_rules(rule_set, draft)
+        if not errors:
+            analysis = analyze_rules(rule_set, draft, as_of=as_of)
+            for overlap in analysis["opposing_rule_overlaps"]:
+                if overlap.get("resolution_status") in {
+                    "UNRESOLVED_PRECEDENCE", "UNRESOLVED_PRECEDENCE_TIE", "AMBIGUOUS_OVERRIDE_CYCLE", "UNKNOWN",
+                }:
+                    errors.append(
+                        f"Unresolved overlap between {', '.join(overlap['rules'])}: "
+                        f"{overlap['resolution_status']}."
+                    )
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to validate rules: {error}", err=True)
         raise typer.Exit(2) from error
@@ -320,7 +332,7 @@ def validate_policy_rules(
         for issue in errors:
             typer.echo(issue, err=True)
         raise typer.Exit(2)
-    typer.echo("Rule structure and source references are valid. Review and publication are still required.")
+    typer.echo("Rule structure, source references, and active precedence are valid. Review and publication are still required.")
 
 
 @app.command("analyze-rules")

@@ -132,7 +132,7 @@ def build_contract() -> dict[str, Any]:
             "exit_codes": COMMAND_EXIT_CODES[name],
         })
     return {
-        "spec_version": "1.5.0",
+        "spec_version": "1.6.0",
         "program": "grounded",
         "global_parameters": [_parameter_contract("global", parameter) for parameter in command_group.params],
         "help_flags": ["--help"],

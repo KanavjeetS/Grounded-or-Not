@@ -164,6 +164,32 @@ def test_equal_document_rank_remains_ambiguous(tmp_path):
     assert result["status"] == "AMBIGUOUS"
 
 
+def test_validate_rules_cli_blocks_unresolved_active_precedence(tmp_path):
+    snapshot, rules = policy_pair(tmp_path, permission_rank=10, prohibition_rank=10)
+    snapshot_path, rules_path = tmp_path / "snapshot.json", tmp_path / "rules.json"
+    snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
+    rules_path.write_text(json.dumps(rules), encoding="utf-8")
+    runner = CliRunner()
+
+    missing_as_of = runner.invoke(cli, ["validate-rules", str(rules_path), "--snapshot", str(snapshot_path)])
+    unresolved = runner.invoke(cli, ["validate-rules", str(rules_path), "--snapshot", str(snapshot_path),
+                                     "--as-of", "2026-06-01"])
+
+    assert missing_as_of.exit_code == 2
+    assert "as-of date is required" in missing_as_of.output
+    assert unresolved.exit_code == 2
+    assert "Unresolved overlap" in unresolved.output
+
+    resolved_dir = tmp_path / "resolved"
+    resolved_dir.mkdir()
+    resolved_snapshot, resolved_rules = policy_pair(resolved_dir, permission_rank=20, prohibition_rank=10)
+    snapshot_path.write_text(json.dumps(resolved_snapshot), encoding="utf-8")
+    rules_path.write_text(json.dumps(resolved_rules), encoding="utf-8")
+    resolved = runner.invoke(cli, ["validate-rules", str(rules_path), "--snapshot", str(snapshot_path),
+                                   "--as-of", "2026-06-01"])
+    assert resolved.exit_code == 0, resolved.output
+
+
 def test_strictly_narrower_rule_scope_precedes_document_rank(tmp_path):
     snapshot, rules = policy_pair(
         tmp_path, permission_rank=100, prohibition_rank=0,

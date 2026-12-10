@@ -21,7 +21,7 @@ def test_cli_contract_matches_registered_commands_and_schema():
     assert committed == contract
     names = [command["name"] for command in contract["commands"]]
     assert len(names) == len(set(names))
-    assert contract["spec_version"] == "1.5.0"
+    assert contract["spec_version"] == "1.6.0"
     assert "--version" in [
         flag for parameter in contract["global_parameters"] for flag in parameter["flags"]
     ]

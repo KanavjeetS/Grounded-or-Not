@@ -1,5 +1,5 @@
 {
-  "spec_version": "1.5.0",
+  "spec_version": "1.6.0",
   "program": "grounded",
   "global_parameters": [
     {
@@ -958,7 +958,7 @@
     },
     {
       "name": "validate-rules",
-      "help": "Validate proposed Policy IR against a draft snapshot.",
+      "help": "Validate proposed Policy IR and reject unresolved active rule overlaps.",
       "parameters": [
         {
           "name": "rules",
@@ -1004,6 +1004,20 @@
               "writable": false
             }
           },
+          "default": null
+        },
+        {
+          "name": "as_of",
+          "kind": "option",
+          "flags": [
+            "--as-of"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Policy date in YYYY-MM-DD format.",
           "default": null
         }
       ],
