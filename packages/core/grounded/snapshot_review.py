@@ -126,7 +126,26 @@ def review_snapshot(snapshot: dict[str, Any], rules: dict[str, Any], answer: str
                     claim["model_analysis"] = {"status": "unavailable", "reason": "Local model inference failed."}
                     models_unavailable = True
         claims.append(claim)
+    dependency_records: list[dict[str, Any]] = []
+    for claim in claims:
+        evidence = claim.get("evidence", [])
+        retrieval = claim.get("retrieval", {})
+        structured = analyses.get(claim["claim_id"])
+        claim_action = structured["diagnostic"]["claim"]["action"] if structured else action
+        dependency_records.append({
+            "claim_id": claim["claim_id"],
+            "action": claim_action,
+            "clauses": sorted({item["clause"] for item in evidence}),
+            "rules": sorted({rule_id for item in evidence for rule_id in item.get("rules", [])}),
+            "retrieval_status": claim["retrieval_status"],
+            "retrieval_complete": retrieval.get("candidate_truncated") is False,
+            "closure_complete": claim.get("closure_truncated") is False,
+            "reference_links_verified": claim.get("reference_analysis", {}).get("verified", False),
+            "coverage_verified": False,
+        })
     return {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"], "snapshot_status": snapshot["status"],
             "analysis_scope": "supplied_draft_snapshot_and_rules", "coverage_verified": False,
             "action_binding_verified": False, "segmentation": {"method": segmentation["method"], "reason": segmentation["reason"]},
-            "answer": answer, "answer_verdict": "NEEDS_REVIEW", "claims": claims}
+            "answer": answer, "answer_verdict": "NEEDS_REVIEW", "claims": claims,
+            "dependencies": {"schema_version": "0.1", "method": "candidate_evidence_closure",
+                             "coverage_verified": False, "claims": dependency_records}}

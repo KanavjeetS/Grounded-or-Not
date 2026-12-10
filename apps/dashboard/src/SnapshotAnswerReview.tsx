@@ -9,7 +9,10 @@ type Claim = { claim_id: string; text: string; source_text?: string; verdict: st
   reference_analysis?: { issues: ReferenceIssue[] };
   evidence: Evidence[]; model_analysis?: { status: string; reason?: string; signals?: { support: { score: number }; nli: { scores: Record<string, number> } } };
   structured_analysis?: { diagnostic: { diagnostic_verdict: string; reason?: string; conditioned_analysis?: { denied_example?: { facts: Record<string, unknown> } | null } } } };
-type Result = { snapshot_id: string; answer_verdict: string; claims: Claim[] };
+type Result = { snapshot_id: string; answer_verdict: string; claims: Claim[]; dependencies?: { method: string; coverage_verified: boolean; claims: Array<{
+  claim_id: string; action: string | null; clauses: string[]; rules: string[]; retrieval_status: string;
+  retrieval_complete: boolean; closure_complete: boolean; reference_links_verified: boolean; coverage_verified: boolean;
+}> } };
 
 export default function SnapshotAnswerReview({ snapshot, rules, answer, action, indexPath, onViewPdf }: {
   snapshot: object | null; rules: object | null; answer: string; action: string; indexPath: string;
@@ -60,6 +63,7 @@ export default function SnapshotAnswerReview({ snapshot, rules, answer, action, 
     <button type="button" onClick={review} disabled={!snapshot || !rules || !answer.trim() || busy}>{busy ? 'Inspecting…' : 'Review snapshot evidence'}</button>
     {error && <p className="error" role="alert">{error}</p>}
     <div aria-live="polite">{result && <><p className="label">{result.answer_verdict.replaceAll('_', ' ')} · DRAFT SNAPSHOT</p>
+      {result.dependencies && <section className="evidence"><span>CANDIDATE POLICY DEPENDENCIES · NOT VERIFIED FOR COVERAGE</span><p className="sub">Captured from {result.dependencies.method}; use this record for review and future drift checks. It does not establish that every governing clause was retrieved.</p>{result.dependencies.claims.map(item => <p className="sub" key={item.claim_id}><strong>{item.claim_id}{item.action && ` · ${item.action}`}</strong> · {item.clauses.length} clauses · {item.rules.length} rules · retrieval {item.retrieval_complete ? 'complete' : item.retrieval_status} · closure {item.closure_complete ? 'complete' : 'truncated'} · reference coverage unverified</p>)}</section>}
       {result.claims.map(claim => <div key={claim.claim_id}><p><strong>{claim.claim_id} · {claim.verdict}</strong> — {claim.text}</p>{claim.source_text && claim.source_text !== claim.text && <p className="sub">Source wording: “{claim.source_text}”</p>}
         <p className="sub">Retrieval: {claim.retrieval_status}{claim.retrieval && ` · ${claim.retrieval.method} · ${claim.retrieval.candidate_count} candidates`}</p>
         {claim.reason && <p className="sub">{claim.reason}</p>}{(claim.retrieval?.candidate_truncated || claim.closure_truncated) && <p className="error">Candidate retrieval or rule closure was truncated.</p>}

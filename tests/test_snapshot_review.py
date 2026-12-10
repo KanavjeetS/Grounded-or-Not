@@ -32,6 +32,25 @@ def test_exhaustive_review_contains_exceptions_and_exact_spans(refunds):
     assert all(docs[item["document"]][slice(*item["chars"])] == item["text"] for item in claim["evidence"])
 
 
+def test_snapshot_review_records_candidate_clause_and_rule_dependencies(refunds):
+    snapshot, rules = refunds
+
+    result = review_snapshot(snapshot, rules, "A refund is available.", action="receive_refund")
+
+    dependencies, = result["dependencies"]["claims"]
+    claim, = result["claims"]
+    assert result["dependencies"]["method"] == "candidate_evidence_closure"
+    assert result["dependencies"]["coverage_verified"] is False
+    assert dependencies["claim_id"] == claim["claim_id"]
+    assert dependencies["action"] == "receive_refund"
+    assert dependencies["clauses"] == sorted(item["clause"] for item in claim["evidence"])
+    assert dependencies["rules"] == sorted({rule for item in claim["evidence"] for rule in item["rules"]})
+    assert dependencies["retrieval_complete"] is True
+    assert dependencies["closure_complete"] is True
+    assert dependencies["reference_links_verified"] is False
+    assert dependencies["coverage_verified"] is False
+
+
 def test_committed_refund_snapshot_matches_compiler_output(refunds):
     snapshot, _ = refunds
     fixture = Path(__file__).resolve().parents[1] / "examples/refunds/refund-snapshot.json"

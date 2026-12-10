@@ -23,6 +23,7 @@ test('shows the clearance counterexample and source clause in draft snapshot rev
 
   await expect(page.getByText('NEEDS REVIEW · DRAFT SNAPSHOT')).toBeVisible();
   await expect(page.getByText('Candidate: CONTRADICTED')).toBeVisible();
+  await expect(page.getByText(/CANDIDATE POLICY DEPENDENCIES · NOT VERIFIED FOR COVERAGE/)).toBeVisible();
   await expect(page.locator('pre')).toContainText('"item.category": "clearance"');
   await expect(page.locator('blockquote').filter({ hasText: 'Final-sale and clearance items are not refundable.' }).last()).toBeVisible();
 });
