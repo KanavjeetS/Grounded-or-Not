@@ -160,6 +160,17 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
     } finally { setCandidateBusy(false); }
   }
 
+  function downloadTestCandidates() {
+    if (!testCandidates) return;
+    const blob = new Blob([JSON.stringify(testCandidates, null, 2) + '\n'], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'grounded-policy-test-candidates.json';
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   return <section className="action-analysis"><p className="eyebrow">DRAFT RULE ANALYSIS</p><h3>Analyze an action</h3>
     <p className="sub">Use the loaded snapshot and rules to explore what the policy permits under specific customer facts.</p>
     <div className="explorer-grid"><form onSubmit={analyze} onChange={() => { setResult(null); setClaimResult(null); setReadiness(null); setReadinessError(''); }}>
@@ -178,7 +189,7 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
       {error && <p className="error" role="alert">{error}</p>}
     </form><div aria-live="polite">{readinessError && <p className="error" role="alert">{readinessError}</p>}{readiness && <section className="scenario" role="status"><strong>{readiness.ready ? 'Readiness checks passed' : 'Not ready for publication'}</strong>
       {readiness.issues.length > 0 && <ul>{readiness.issues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul>}
-      <p className="sub">Reviewer identities are not authenticated and no signed snapshot was published.</p></section>}{testCandidates && <section className="scenario" aria-label="Generated policy test candidates"><strong>Draft policy tests · {testCandidates.summary.generated} generated · {testCandidates.summary.excluded} excluded</strong><p className="sub">Structured diagnostic candidates only. Natural language coverage, policy coverage, and registry review remain unverified. Every case requires policy owner review.</p>{testCandidates.cases.map(item => <div className="evidence" key={item.case_id}><span>{item.scenario.replaceAll('_', ' ')} · expected {item.expected_diagnostic_verdict.replaceAll('_', ' ').toLowerCase()}</span><pre>{JSON.stringify(item.claim.conditions, null, 2)}</pre></div>)}{testCandidates.excluded_candidates.map(item => <p className="sub" key={item.case_id}>{item.case_id}: {item.reason}</p>)}</section>}{result ? <><p className="label">RESULT WITHIN THE SUPPLIED RULES</p><h3 className="analysis-status">{result.status.toLowerCase().replaceAll('_', ' ')}</h3><p className="sub">Coverage of the source policy has not been verified.</p>
+      <p className="sub">Reviewer identities are not authenticated and no signed snapshot was published.</p></section>}{testCandidates && <section className="scenario" aria-label="Generated policy test candidates"><strong>Draft policy tests · {testCandidates.summary.generated} generated · {testCandidates.summary.excluded} excluded</strong><p className="sub">Structured diagnostic candidates only. Natural language coverage, policy coverage, and registry review remain unverified. Every case requires policy owner review.</p><button type="button" onClick={downloadTestCandidates}>Download candidate JSON</button>{testCandidates.cases.map(item => <div className="evidence" key={item.case_id}><span>{item.scenario.replaceAll('_', ' ')} · expected {item.expected_diagnostic_verdict.replaceAll('_', ' ').toLowerCase()}</span><pre>{JSON.stringify(item.claim.conditions, null, 2)}</pre></div>)}{testCandidates.excluded_candidates.map(item => <p className="sub" key={item.case_id}>{item.case_id}: {item.reason}</p>)}</section>}{result ? <><p className="label">RESULT WITHIN THE SUPPLIED RULES</p><h3 className="analysis-status">{result.status.toLowerCase().replaceAll('_', ' ')}</h3><p className="sub">Coverage of the source policy has not been verified.</p>
       {result.reason && <p className="sub">{result.reason}</p>}
       {result.conflicting_rules && <p className="error">Conflicting rules: {result.conflicting_rules.join(', ')}</p>}
       {result.source_metadata?.map(item => <p className="sub" key={item.rule_id}>Rule {item.rule_id}: source metadata {item.status.toLowerCase().replaceAll('_', ' ')}{item.precedence != null ? `, precedence ${item.precedence}` : ''} ({item.documents.join(', ')})</p>)}
