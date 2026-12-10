@@ -6,6 +6,7 @@ Offsets are zero-based Unicode code-point offsets in decoded or extracted text.
 """
 
 from hashlib import sha256
+from heapq import heapify, heappop, heappush
 from importlib.resources import files
 from copy import deepcopy
 import json
@@ -339,6 +340,47 @@ def validate_rules(rule_set: dict[str, Any], snapshot: dict[str, Any]) -> list[s
         effective = rule.get("effective")
         if effective and effective["to"] is not None and effective["from"] >= effective["to"]:
             errors.append(f"{rule_id}: effective end must be later than start.")
+    return errors
+
+
+def validate_exception_graph(rule_set: dict[str, Any]) -> list[str]:
+    """Check exception edge compatibility, acyclicity, and supported depth."""
+    rules = {rule["rule_id"]: rule for rule in rule_set["rules"]}
+    errors: list[str] = []
+    children: dict[str, list[str]] = {identifier: [] for identifier in rules}
+    indegree = dict.fromkeys(rules, 0)
+    for rule in rule_set["rules"]:
+        for target_id in rule["exceptions"]:
+            target = rules.get(target_id)
+            if target is None:
+                continue
+            scope = (rule["subject"], rule["action"], rule["object"])
+            target_scope = (target["subject"], target["action"], target["object"])
+            if scope != target_scope or rule["kind"] == target["kind"]:
+                errors.append(
+                    f"{rule['rule_id']}: exception {target_id!r} must have opposite kind and the same action scope."
+                )
+                continue
+            children[rule["rule_id"]].append(target_id)
+            indegree[target_id] += 1
+
+    pending = [identifier for identifier, count in indegree.items() if count == 0]
+    heapify(pending)
+    depth = dict.fromkeys(rules, 1)
+    visited = 0
+    while pending:
+        identifier = heappop(pending)
+        visited += 1
+        if depth[identifier] > 32:
+            errors.append("Exception graph exceeds the supported depth limit of 32.")
+            break
+        for target_id in sorted(children[identifier]):
+            depth[target_id] = max(depth[target_id], depth[identifier] + 1)
+            indegree[target_id] -= 1
+            if indegree[target_id] == 0:
+                heappush(pending, target_id)
+    if visited != len(rules):
+        errors.append("Exception graph contains a cycle.")
     return errors
 
 

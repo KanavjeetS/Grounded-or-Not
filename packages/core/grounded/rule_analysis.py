@@ -9,7 +9,7 @@ from typing import Any
 
 import z3  # type: ignore[import-untyped]
 
-from grounded.policy import validate_draft_snapshot, validate_rules
+from grounded.policy import validate_draft_snapshot, validate_exception_graph, validate_rules
 from grounded.symbolic import (SymbolicPolicy, is_effective, parse_as_of, requires_metadata_as_of,
                                source_metadata, validate_context)
 
@@ -25,6 +25,9 @@ def analyze_rules(
     errors = validate_rules(rule_set, snapshot)
     if errors:
         raise ValueError("Invalid rule set: " + " ".join(errors))
+    exception_errors = validate_exception_graph(rule_set)
+    if exception_errors:
+        raise ValueError("Invalid exception graph: " + " ".join(exception_errors))
     ontology = rule_set["ontology"]
     context = validate_context(ontology, context)
     if as_of is None and requires_metadata_as_of(rule_set["rules"], snapshot):

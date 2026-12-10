@@ -188,6 +188,29 @@ def test_validate_rules_cli_blocks_unresolved_active_precedence(tmp_path):
     assert resolved.exit_code == 0, resolved.output
 
 
+def test_rule_analysis_and_cli_reject_invalid_exception_graphs(tmp_path):
+    snapshot, rules = policy_pair(tmp_path)
+    permission, prohibition = rules["rules"]
+    permission["exceptions"] = [prohibition["rule_id"]]
+    prohibition["exceptions"] = [permission["rule_id"]]
+    with pytest.raises(ValueError, match="Exception graph contains a cycle"):
+        analyze_rules(rules, snapshot, as_of="2026-06-01")
+
+    snapshot_path, rules_path = tmp_path / "snapshot.json", tmp_path / "rules.json"
+    snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
+    rules_path.write_text(json.dumps(rules), encoding="utf-8")
+    result = CliRunner().invoke(cli, ["validate-rules", str(rules_path), "--snapshot", str(snapshot_path),
+                                     "--as-of", "2026-06-01"])
+    assert result.exit_code == 2
+    assert "Invalid exception graph" in result.output
+    assert "cycle" in result.output
+
+    prohibition["exceptions"] = []
+    prohibition["kind"] = "PERMISSION"
+    with pytest.raises(ValueError, match="opposite kind"):
+        analyze_rules(rules, snapshot, as_of="2026-06-01")
+
+
 def test_narrower_rule_condition_does_not_precede_document_rank(tmp_path):
     snapshot, rules = policy_pair(
         tmp_path, permission_rank=100, prohibition_rank=0,
