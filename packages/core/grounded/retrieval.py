@@ -154,6 +154,8 @@ def search_index(
                             candidates[-1]["page"] = clause["page"]
                         if "source_path" in clause:
                             candidates[-1]["source_path"] = clause["source_path"]
+                        if "source_regions" in clause:
+                            candidates[-1]["source_regions"] = clause["source_regions"]
                     match_count = len(ranked)
                 except ValueError:
                     raise

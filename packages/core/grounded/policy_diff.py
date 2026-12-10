@@ -63,6 +63,8 @@ def compare_snapshots(
             result["page"] = clause["page"]
         if "source_path" in clause:
             result["source_path"] = clause["source_path"]
+        if "source_regions" in clause:
+            result["source_regions"] = clause["source_regions"]
         return result
 
     old_groups, new_groups = groups(before), groups(after)

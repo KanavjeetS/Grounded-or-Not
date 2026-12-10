@@ -91,7 +91,7 @@ def search_sqlite_index(
                             # FTS5 uses lower values for better matches; expose a positive score.
                             "score": round(-float(score), 6),
                         })
-                        for optional in ("page", "source_path"):
+                        for optional in ("page", "source_path", "source_regions"):
                             if optional in clause:
                                 candidates[-1][optional] = clause[optional]
                     return candidates, len(matches)

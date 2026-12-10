@@ -4,7 +4,14 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
-export type PdfTarget = { document: string; page: number };
+export type PdfSourceRegion = {
+  bbox: [number, number, number, number];
+  coord_origin: 'TOPLEFT' | 'BOTTOMLEFT';
+  page_size: [number, number];
+  chars: [number, number];
+  element: string;
+};
+export type PdfTarget = { document: string; page: number; sourceRegions?: PdfSourceRegion[] };
 
 export default function PdfSourceViewer({ snapshot, target }: { snapshot: object | null; target: PdfTarget | null }) {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
@@ -45,6 +52,19 @@ export default function PdfSourceViewer({ snapshot, target }: { snapshot: object
         if (!context) throw new Error('The browser could not create the page canvas.');
         render = page.render({ canvas, canvasContext: context, viewport });
         await render.promise;
+        if (cancelled) return;
+        for (const region of target!.sourceRegions ?? []) {
+          const [left, top, right, bottom] = region.bbox;
+          const pdfTop = region.coord_origin === 'TOPLEFT' ? region.page_size[1] - top : top;
+          const pdfBottom = region.coord_origin === 'TOPLEFT' ? region.page_size[1] - bottom : bottom;
+          const [x1, y1] = viewport.convertToViewportPoint(left, pdfBottom);
+          const [x2, y2] = viewport.convertToViewportPoint(right, pdfTop);
+          const x = Math.min(x1, x2); const y = Math.min(y1, y2);
+          const width = Math.abs(x2 - x1); const height = Math.abs(y2 - y1);
+          context.fillStyle = 'rgba(255, 196, 61, 0.28)';
+          context.strokeStyle = '#bd7910'; context.lineWidth = 2;
+          context.fillRect(x, y, width, height); context.strokeRect(x, y, width, height);
+        }
       } catch (cause) {
         if (!cancelled) setError(cause instanceof Error ? cause.message : 'Unable to render the PDF page.');
       }
@@ -52,7 +72,7 @@ export default function PdfSourceViewer({ snapshot, target }: { snapshot: object
     setError('');
     void draw();
     return () => { cancelled = true; render?.cancel(); };
-  }, [pdf, target?.page]);
+  }, [pdf, target?.page, target?.sourceRegions]);
 
   async function openFile(file: File | undefined) {
     const id = ++readId.current;
@@ -82,7 +102,7 @@ export default function PdfSourceViewer({ snapshot, target }: { snapshot: object
   if (!target) return null;
   return <section className="pdf-viewer" aria-label="PDF source page">
     <h3>Source PDF · page {target.page}</h3><p className="sub">{target.document}</p>
-    <p className="sub">Select the original PDF. It stays in this browser; the hash checks that it matches this draft snapshot. Compare the extracted text with the page visually.</p>
+    <p className="sub">Select the original PDF. It stays in this browser; the hash checks that it matches this draft snapshot. Highlighted boxes show Docling source regions mapped to this evidence.</p>
     {expected ? <><label htmlFor="source-pdf">ORIGINAL SOURCE PDF</label><input id="source-pdf" type="file" accept=".pdf,application/pdf" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void openFile(file); }} />
       <p className="sub" aria-live="polite">{status}</p>{pdf && <canvas key={target.page} ref={canvasRef} className="pdf-page" aria-label={`Page ${target.page} of ${target.document}`} />}</>
       : <p className="error">The snapshot does not contain an unambiguous PDF source hash for this document.</p>}

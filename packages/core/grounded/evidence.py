@@ -131,6 +131,8 @@ def close_evidence(
             item["page"] = clause["page"]
         if "source_path" in clause:
             item["source_path"] = clause["source_path"]
+        if "source_regions" in clause:
+            item["source_regions"] = clause["source_regions"]
         evidence.append(item)
     return {
         "schema_version": "0.1",

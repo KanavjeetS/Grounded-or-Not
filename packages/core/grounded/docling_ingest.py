@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 
-def extract_pdf_pages(source: Path, *, artifacts_path: Path | None = None) -> list[str]:
-    """Convert a PDF locally and export each page in reading order.
+def extract_pdf_pages(source: Path, *, artifacts_path: Path | None = None) -> tuple[list[str], list[dict[str, Any]]]:
+    """Convert a PDF locally and export page text with item source regions.
 
     Table structure and local OCR are enabled explicitly. Remote services stay
     disabled; model artifacts may be supplied from a pre-fetched local folder.
@@ -45,11 +45,45 @@ def extract_pdf_pages(source: Path, *, artifacts_path: Path | None = None) -> li
     document: Any = result.document
     page_numbers = sorted(document.pages)
     if not page_numbers:
-        return []
+        return [], []
     pages = [
         document.export_to_markdown(
             page_no=page_number, traverse_pictures=True, image_placeholder=""
         ).strip()
         for page_number in page_numbers
     ]
-    return pages
+    regions: list[dict[str, Any]] = []
+    for page_number, page_text in zip(page_numbers, pages):
+        page = document.pages[page_number]
+        page_size = [float(page.size.width), float(page.size.height)]
+        cursor = 0
+        for item, _level in document.iterate_items(page_no=page_number, traverse_pictures=True):
+            item_text = getattr(item, "text", None)
+            if not isinstance(item_text, str) or not item_text:
+                export = getattr(item, "export_to_markdown", None)
+                if callable(export):
+                    try:
+                        item_text = export(doc=document)
+                    except (TypeError, ValueError):
+                        continue
+            if not isinstance(item_text, str) or not item_text:
+                continue
+            start = page_text.find(item_text, cursor)
+            if start < 0:
+                continue
+            end = start + len(item_text)
+            cursor = end
+            for provenance in getattr(item, "prov", []):
+                if provenance.page_no != page_number:
+                    continue
+                box = provenance.bbox
+                origin = getattr(box.coord_origin, "value", str(box.coord_origin))
+                regions.append({
+                    "page": page_number,
+                    "chars": [start, end],
+                    "bbox": [float(box.l), float(box.t), float(box.r), float(box.b)],
+                    "coord_origin": origin,
+                    "page_size": page_size,
+                    "element": getattr(getattr(item, "label", None), "value", "unknown"),
+                })
+    return pages, regions

@@ -78,6 +78,8 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
                 sources[-1]["page"] = clause["page"]
             if "source_path" in clause:
                 sources[-1]["source_path"] = clause["source_path"]
+            if "source_regions" in clause:
+                sources[-1]["source_regions"] = clause["source_regions"]
     result = {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"], "snapshot_status": snapshot["status"],
               "analysis_scope": "supplied_rules", "coverage_verified": False,
               "subject": subject, "action": action, "object": object_name, "as_of": as_of, "assumptions": assumptions,

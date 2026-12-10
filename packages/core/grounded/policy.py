@@ -196,10 +196,11 @@ def compile_text_policies(
         block_ranges: list[dict[str, Any]] | None = None
         text: str
         if path.suffix.lower() == ".pdf":
+            docling_regions: list[dict[str, Any]] = []
             if pdf_parser == "docling":
                 from grounded.docling_ingest import extract_pdf_pages
                 try:
-                    pages = extract_pdf_pages(path, artifacts_path=docling_artifacts)
+                    pages, docling_regions = extract_pdf_pages(path, artifacts_path=docling_artifacts)
                 except RuntimeError:
                     raise
                 except Exception as error:
@@ -218,7 +219,15 @@ def compile_text_policies(
                 raise ValueError(f"PDF has a page without extractable text after {pdf_parser} parsing; OCR or page review is required: {name}")
             page_ranges, offset = [], 0
             for page_number, page in enumerate(pages, 1):
-                page_ranges.append({"page": page_number, "chars": [offset, offset + len(page)]})
+                page_record: dict[str, Any] = {"page": page_number, "chars": [offset, offset + len(page)]}
+                if pdf_parser == "docling":
+                    page_regions = [region for region in docling_regions if region["page"] == page_number]
+                    page_record["size"] = page_regions[0]["page_size"] if page_regions else None
+                    page_record["regions"] = [
+                        {**region, "chars": [offset + region["chars"][0], offset + region["chars"][1]]}
+                        for region in page_regions
+                    ]
+                page_ranges.append(page_record)
                 offset += len(page) + 2
             text = "\n\n".join(pages)
         elif path.suffix.lower() == ".docx":
@@ -272,7 +281,17 @@ def compile_text_policies(
                     "content_hash": content_hash,
                 }
                 if clause_page_number is not None:
+                    if page_ranges is None:
+                        raise RuntimeError("PDF clause has no page mapping.")
                     clause["page"] = clause_page_number
+                    page_record = next(page for page in page_ranges if page["page"] == clause_page_number)
+                    overlapping_regions = [
+                        {key: value for key, value in region.items() if key != "page"}
+                        for region in page_record.get("regions") or []
+                        if region["chars"][0] < clause_end and clause_start < region["chars"][1]
+                    ]
+                    if overlapping_regions:
+                        clause["source_regions"] = overlapping_regions
                 if clause_source_path is not None:
                     clause["source_path"] = clause_source_path
                 clauses.append(clause)
@@ -297,7 +316,8 @@ def compile_text_policies(
     if has_pdf:
         if pdf_parser == "docling":
             snapshot["limitations"].append("Docling local OCR and layout extraction are enabled; verify source pages and clause boundaries before use")
-            snapshot["limitations"].append("Granite-Docling escalation and PDF coordinate highlighting are not yet available")
+            snapshot["limitations"].append("Granite-Docling escalation is not yet available")
+            snapshot["limitations"].append("PDF source boxes and dashboard highlights are included only when Docling element text maps exactly to the exported page text; unmatched elements remain page-only")
             snapshot["pdf_parser"] = {"name": "docling", "table_structure": True, "ocr": True, "remote_services": False}
         else:
             snapshot["limitations"].append("PDF text extraction is not layout-aware; OCR and visual verification are not available")
@@ -452,6 +472,29 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                     expected_start = end + 2
                     if number < len(pages) and text[end:end + 2] != "\n\n":
                         raise ValueError("Invalid PDF page mapping.")
+                    if "regions" in page:
+                        parser_config = snapshot.get("pdf_parser")
+                        if (not isinstance(parser_config, dict) or parser_config.get("name") != "docling" or
+                            not isinstance(page["regions"], list)):
+                            raise ValueError("Invalid PDF source regions.")
+                        page_size = page.get("size")
+                        if page["regions"] and (
+                            not isinstance(page_size, list) or len(page_size) != 2 or
+                            any(type(value) not in {int, float} or not math.isfinite(value) or value <= 0 for value in page_size)
+                        ):
+                            raise ValueError("Invalid PDF source page size.")
+                        for region in page["regions"]:
+                            region_start, region_end = region["chars"]
+                            bbox = region["bbox"]
+                            if (region["page"] != number or type(region_start) is not int or type(region_end) is not int or
+                                not start <= region_start < region_end <= end or region["page_size"] != page_size or
+                                region["coord_origin"] not in {"TOPLEFT", "BOTTOMLEFT"} or
+                                not isinstance(region["element"], str) or not region["element"] or
+                                not isinstance(bbox, list) or len(bbox) != 4 or
+                                any(type(value) not in {int, float} or not math.isfinite(value) for value in bbox) or
+                                not (0 <= bbox[0] < bbox[2] <= page_size[0]) or
+                                not (0 <= min(bbox[1], bbox[3]) < max(bbox[1], bbox[3]) <= page_size[1])):
+                                raise ValueError("Invalid PDF source region.")
                 if end != len(text):
                     raise ValueError("Invalid PDF page mapping.")
             if "blocks" in document:
@@ -496,8 +539,22 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
             if "pages" in document:
                 if type(clause.get("page")) is not int or not any(page["page"] == clause["page"] and page["chars"][0] <= start < end <= page["chars"][1] for page in document["pages"]):
                     raise ValueError("Clause page does not match its source span.")
+                if "source_regions" in clause:
+                    regions = clause["source_regions"]
+                    if not isinstance(regions, list) or not regions:
+                        raise ValueError("Invalid clause PDF source regions.")
+                    page = next(page for page in document["pages"] if page["page"] == clause["page"])
+                    for region in regions:
+                        region_start, region_end = region["chars"]
+                        if (not page["chars"][0] <= region_start < region_end <= page["chars"][1] or
+                            region_start >= end or start >= region_end or "page" in region or
+                            not any({key: value for key, value in source_region.items() if key != "page"} == region
+                                    for source_region in page.get("regions", []))):
+                            raise ValueError("Clause PDF source region does not match its source span.")
             elif "page" in clause:
                 raise ValueError("Plain text clause cannot have a PDF page.")
+            elif "source_regions" in clause:
+                raise ValueError("Plain text clause cannot have PDF source regions.")
             if "blocks" in document:
                 path = clause.get("source_path")
                 if (not isinstance(path, list) or any(type(part) is not int for part in path) or

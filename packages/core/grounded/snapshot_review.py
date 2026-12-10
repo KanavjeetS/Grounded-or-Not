@@ -110,6 +110,8 @@ def review_snapshot(snapshot: dict[str, Any], rules: dict[str, Any], answer: str
                         context_map[-1]["page"] = item["page"]
                     if "source_path" in item:
                         context_map[-1]["source_path"] = item["source_path"]
+                    if "source_regions" in item:
+                        context_map[-1]["source_regions"] = item["source_regions"]
                     offset += len(item["text"])
                 try:
                     signals = diagnose_ensemble(grounding_service, nli_service, "\n\n".join(context_parts), claim["text"], chunked=True)
