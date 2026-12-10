@@ -1,0 +1,195 @@
+"""Create and verify signed, immutable policy publication envelopes.
+
+Private keys stay with external reviewer tooling. This package prepares the
+exact approval message and verifies signatures against a caller-trusted keyring.
+"""
+
+from base64 import b64decode, b64encode
+from functools import lru_cache
+from hashlib import sha256
+from importlib.resources import files
+import json
+import re
+from typing import Any, cast
+
+import rfc8785
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from jsonschema import Draft202012Validator, FormatChecker
+
+from grounded.rule_validation import validate_rule_set
+
+
+_KEYRING_SCHEMA: dict[str, Any] = {
+    "type": "object", "required": ["reviewers"], "additionalProperties": False,
+    "properties": {
+        "reviewers": {
+            "type": "object", "minProperties": 2,
+            "propertyNames": {"type": "string", "minLength": 1, "pattern": r"\S"},
+            "additionalProperties": {"type": "string", "minLength": 1},
+        },
+    },
+}
+_APPROVALS_SCHEMA: dict[str, Any] = {
+    "type": "object", "required": ["schema_version", "bundle_hash", "approvals"],
+    "properties": {
+        "schema_version": {"const": "0.1"},
+        "bundle_hash": {"type": "string", "pattern": r"^sha256:[0-9a-f]{64}$"},
+        "approvals": {
+            "type": "array", "minItems": 2,
+            "items": {
+                "type": "object", "required": ["reviewer_id", "signature"],
+                "properties": {
+                    "reviewer_id": {"type": "string", "minLength": 1, "pattern": r"\S"},
+                    "signature": {"type": "string", "minLength": 1},
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    "additionalProperties": False,
+}
+_HASH_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+@lru_cache(maxsize=1)
+def _publication_schema() -> dict[str, Any]:
+    value = json.loads(files("grounded").joinpath("policy-publication.schema.json").read_text(encoding="utf-8"))
+    return cast(dict[str, Any], value)
+
+
+def canonical_bundle_bytes(
+    snapshot: dict[str, Any], rule_set: dict[str, Any], as_of: str | None = None,
+) -> bytes:
+    """Return RFC 8785 bytes for the exact snapshot, rules, and effective date."""
+    issues = validate_rule_set(snapshot, rule_set, as_of=as_of, for_publication=True)
+    if issues:
+        raise ValueError("Policy is not ready for signed publication: " + " ".join(issues))
+    try:
+        return rfc8785.dumps({"schema_version": "1.0", "snapshot": snapshot, "rules": rule_set, "as_of": as_of})
+    except (rfc8785.CanonicalizationError, TypeError, ValueError) as error:
+        raise ValueError("Policy bundle cannot be represented as canonical JSON.") from error
+
+
+def approval_message(bundle_hash: str) -> bytes:
+    """Return the domain-separated message reviewers must sign with Ed25519."""
+    if not _HASH_PATTERN.fullmatch(bundle_hash):
+        raise ValueError("Bundle hash must be a lowercase SHA-256 identifier.")
+    return rfc8785.dumps({"purpose": "grounded-policy-approval-v1", "bundle_hash": bundle_hash})
+
+
+def prepare_approval(
+    snapshot: dict[str, Any], rule_set: dict[str, Any], as_of: str | None = None,
+) -> dict[str, str]:
+    canonical = canonical_bundle_bytes(snapshot, rule_set, as_of)
+    bundle_hash = "sha256:" + sha256(canonical).hexdigest()
+    return {"bundle_hash": bundle_hash, "message_base64": b64encode(approval_message(bundle_hash)).decode("ascii")}
+
+
+def _validate_object(schema: dict[str, Any], value: object, label: str) -> dict[str, Any]:
+    errors = list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(value))
+    if errors:
+        error = sorted(errors, key=lambda item: list(map(str, item.absolute_path)))[0]
+        location = ".".join(map(str, error.absolute_path)) or "root"
+        raise ValueError(f"Invalid {label} at {location}: {error.message}")
+    return cast(dict[str, Any], value)
+
+
+def _verify_approvals(
+    bundle_hash: str, approvals: object, keyring: object, rule_set: dict[str, Any],
+) -> list[dict[str, str]]:
+    approval_document = _validate_object(_APPROVALS_SCHEMA, approvals, "approval document")
+    trust = _validate_object(_KEYRING_SCHEMA, keyring, "reviewer keyring")
+    if approval_document["bundle_hash"] != bundle_hash:
+        raise ValueError("Approval signatures are for a different policy bundle.")
+    reviewers = trust["reviewers"]
+    seen: set[str] = set()
+    verified: list[dict[str, str]] = []
+    message = approval_message(bundle_hash)
+    for entry in approval_document["approvals"]:
+        reviewer_id = entry["reviewer_id"]
+        if reviewer_id in seen:
+            raise ValueError(f"Duplicate approval from reviewer {reviewer_id!r}.")
+        seen.add(reviewer_id)
+        encoded_key = reviewers.get(reviewer_id)
+        if not isinstance(encoded_key, str):
+            raise ValueError(f"Reviewer {reviewer_id!r} is not present in the trusted keyring.")
+        try:
+            public_key_bytes = b64decode(encoded_key, validate=True)
+            signature = b64decode(entry["signature"], validate=True)
+            public_key = Ed25519PublicKey.from_public_bytes(public_key_bytes)
+            public_key.verify(signature, message)
+        except (ValueError, TypeError, InvalidSignature) as error:
+            raise ValueError(f"Invalid Ed25519 approval from reviewer {reviewer_id!r}.") from error
+        if len(signature) != 64:
+            raise ValueError(f"Invalid Ed25519 signature length for reviewer {reviewer_id!r}.")
+        verified.append({"reviewer_id": reviewer_id, "signature": entry["signature"]})
+
+    if len(verified) < 2:
+        raise ValueError("At least two distinct reviewer signatures are required.")
+    signers = {entry["reviewer_id"] for entry in verified}
+    for rule in rule_set["rules"]:
+        missing = sorted(signers - set(rule["review"]["by"]))
+        if missing:
+            raise ValueError(f"Rule {rule['rule_id']!r} is not approved by signing reviewer(s): {', '.join(missing)}.")
+    return sorted(verified, key=lambda item: item["reviewer_id"])
+
+
+def create_publication(
+    snapshot: dict[str, Any], rule_set: dict[str, Any], approvals: object,
+    keyring: object, as_of: str | None = None,
+) -> dict[str, Any]:
+    """Build a signed publication envelope after readiness and signature checks."""
+    bundle_hash = "sha256:" + sha256(canonical_bundle_bytes(snapshot, rule_set, as_of)).hexdigest()
+    verified = _verify_approvals(bundle_hash, approvals, keyring, rule_set)
+    artifact: dict[str, Any] = {
+        "schema_version": "1.0", "status": "published", "bundle_hash": bundle_hash,
+        "snapshot": snapshot, "rules": rule_set, "as_of": as_of, "approvals": verified,
+    }
+    try:
+        artifact["publication_hash"] = "sha256:" + sha256(rfc8785.dumps(artifact)).hexdigest()
+    except (rfc8785.CanonicalizationError, TypeError, ValueError) as error:
+        raise ValueError("Publication artifact cannot be represented as canonical JSON.") from error
+    _validate_object(_publication_schema(), artifact, "publication artifact")
+    return artifact
+
+
+def verify_publication(artifact: object, keyring: object) -> dict[str, Any]:
+    """Verify bundle identity, publication identity, readiness, and signatures."""
+    artifact = _validate_object(_publication_schema(), artifact, "publication artifact")
+    if not isinstance(artifact, dict) or set(artifact) != {
+        "schema_version", "status", "bundle_hash", "snapshot", "rules", "as_of", "approvals", "publication_hash",
+    }:
+        raise ValueError("Published artifact has an invalid root object or fields.")
+    if artifact["schema_version"] != "1.0" or artifact["status"] != "published":
+        raise ValueError("Expected a version 1.0 published policy artifact.")
+    claimed_publication_hash = artifact["publication_hash"]
+    if not isinstance(claimed_publication_hash, str) or not _HASH_PATTERN.fullmatch(claimed_publication_hash):
+        raise ValueError("Published artifact has an invalid publication hash.")
+    unsigned_artifact = {key: value for key, value in artifact.items() if key != "publication_hash"}
+    try:
+        actual_publication_hash = "sha256:" + sha256(rfc8785.dumps(unsigned_artifact)).hexdigest()
+    except (rfc8785.CanonicalizationError, TypeError, ValueError) as error:
+        raise ValueError("Published artifact cannot be represented as canonical JSON.") from error
+    if actual_publication_hash != claimed_publication_hash:
+        raise ValueError("Published artifact integrity check failed.")
+    snapshot, rule_set = artifact["snapshot"], artifact["rules"]
+    if not isinstance(snapshot, dict) or not isinstance(rule_set, dict):
+        raise ValueError("Published artifact needs snapshot and rule-set objects.")
+    as_of = artifact["as_of"]
+    if as_of is not None and not isinstance(as_of, str):
+        raise ValueError("Published artifact as_of must be a string or null.")
+    bundle_hash = "sha256:" + sha256(canonical_bundle_bytes(snapshot, rule_set, as_of)).hexdigest()
+    if bundle_hash != artifact["bundle_hash"]:
+        raise ValueError("Published policy bundle hash does not match its content.")
+    verified = _verify_approvals(
+        bundle_hash,
+        {"schema_version": "0.1", "bundle_hash": bundle_hash, "approvals": artifact["approvals"]},
+        keyring,
+        rule_set,
+    )
+    return {
+        "schema_version": "0.1", "valid": True, "publication_hash": actual_publication_hash,
+        "bundle_hash": bundle_hash, "snapshot_id": snapshot["snapshot_id"],
+        "reviewers": [entry["reviewer_id"] for entry in verified], "as_of": as_of,
+    }

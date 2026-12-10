@@ -16,7 +16,19 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.12",
 ]
-dependencies = ["typer>=0.15,<1", "jsonschema>=4.23,<5", "pydantic>=2.10,<3", "z3-solver==4.15.4.0", "PyYAML>=6,<7", "qdrant-edge-py==0.9.0", "filelock>=4.3.3,<5", "rfc8785==0.1.4", "pypdf==7.3.0", "python-docx==1.2.0"]
+dependencies = [
+    "typer>=0.15,<1",
+    "jsonschema>=4.23,<5",
+    "pydantic>=2.10,<3",
+    "z3-solver==4.15.4.0",
+    "PyYAML>=6,<7",
+    "qdrant-edge-py==0.9.0",
+    "filelock>=4.3.3,<5",
+    "rfc8785==0.1.4",
+    "pypdf==7.3.0",
+    "python-docx==1.2.0",
+    "cryptography>=51,<52",
+]
 
 [project.urls]
 Repository = "https://github.com/KanavjeetS/Grounded-or-Not"
@@ -51,4 +63,4 @@ grounded = "grounded.cli:app"
 where = ["packages/core"]
 
 [tool.setuptools.package-data]
-grounded = ["sample_report.json", "report.schema.json", "request.schema.json", "claim-diagnostic.schema.json", "policy-ir.schema.json", "policy-metadata.schema.json", "cli-interface.json", "cli-interface.schema.json"]
+grounded = ["sample_report.json", "report.schema.json", "request.schema.json", "claim-diagnostic.schema.json", "policy-ir.schema.json", "policy-publication.schema.json", "policy-metadata.schema.json", "cli-interface.json", "cli-interface.schema.json"]

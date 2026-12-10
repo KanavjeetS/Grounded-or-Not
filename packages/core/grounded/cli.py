@@ -13,8 +13,10 @@ import yaml
 from jsonschema import Draft202012Validator
 
 from grounded.verifier import verify
+from grounded.atomic_io import create_new_file_atomic
 from grounded.policy import compile_text_policies, read_draft_snapshot
 from grounded.rule_validation import validate_rule_set
+from grounded.policy_signing import create_publication, prepare_approval, verify_publication
 from grounded.rule_analysis import analyze_rules
 from grounded.evidence import close_evidence
 from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
@@ -315,17 +317,7 @@ def compile_policy(
                                          pdf_parser=pdf_parser, docling_artifacts=docling_artifacts,
                                          pdf_fallback=pdf_fallback)
         output = (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-        # Exclusive creation preserves any existing snapshot and prevents concurrent
-        # compilers from replacing one another's output.
-        with out.open("xb") as destination:
-            try:
-                destination.write(output)
-                destination.flush()
-                os.fsync(destination.fileno())
-            except BaseException:
-                destination.close()
-                out.unlink(missing_ok=True)
-                raise
+        create_new_file_atomic(out, output)
     except (OSError, UnicodeError, ValueError, RuntimeError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(2) from error
@@ -388,9 +380,64 @@ def validate_policy_rules(
             typer.echo(issue, err=True)
         raise typer.Exit(2)
     if for_publication:
-        typer.echo("Publication readiness checks passed. This does not authenticate reviewers or publish a signed snapshot.")
+        typer.echo("Publication readiness checks passed. This does not authenticate reviewer identities or publish a signed snapshot.")
     else:
         typer.echo("Rule structure, source references, and active precedence are valid. Review and publication are still required.")
+
+
+@app.command("approval-message")
+def policy_approval_message(
+    rules: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    snapshot: Path = typer.Option(..., "--snapshot", exists=True, dir_okay=False, readable=True),
+    as_of: str = typer.Option(None, "--as-of", help="Policy date in YYYY-MM-DD format."),
+) -> None:
+    """Print the canonical message for external Ed25519 reviewer signing."""
+    try:
+        rule_set = _read_json(rules)
+        draft = read_draft_snapshot(snapshot)
+        result = prepare_approval(draft, rule_set, as_of)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        typer.echo(f"Unable to prepare approval message: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("publish")
+def publish_policy(
+    rules: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    approvals: Path = typer.Option(..., "--approvals", exists=True, dir_okay=False, readable=True),
+    keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
+    snapshot: Path = typer.Option(..., "--snapshot", exists=True, dir_okay=False, readable=True),
+    out: Path = typer.Option(..., "--out", help="New immutable publication JSON file."),
+    as_of: str = typer.Option(None, "--as-of", help="Policy date in YYYY-MM-DD format."),
+) -> None:
+    """Publish a policy bundle after readiness and trusted signatures verify."""
+    try:
+        rule_set = _read_json(rules)
+        draft = read_draft_snapshot(snapshot)
+        signature_document = _read_json(approvals)
+        trusted_keys = _read_json(keyring)
+        artifact = create_publication(draft, rule_set, signature_document, trusted_keys, as_of)
+        output = (json.dumps(artifact, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        create_new_file_atomic(out, output)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        typer.echo(f"Unable to publish policy: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(f"Created signed policy publication {artifact['publication_hash']} at {out}")
+
+
+@app.command("verify-publication")
+def verify_policy_publication(
+    artifact: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
+) -> None:
+    """Verify a signed policy publication against the trusted reviewer keyring."""
+    try:
+        result = verify_publication(_read_json(artifact), _read_json(keyring))
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        typer.echo(f"Unable to verify publication: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 
 @app.command("analyze-rules")
