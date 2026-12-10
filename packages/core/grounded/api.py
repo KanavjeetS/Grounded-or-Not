@@ -12,6 +12,7 @@ import yaml
 from grounded.verifier import verify
 from grounded.evidence import close_evidence
 from grounded.policy import validate_draft_snapshot
+from grounded.rule_validation import validate_rule_set
 from grounded.evaluation import evaluate_gates, evaluate_suite
 from grounded.retrieval import search_index
 from grounded.action_reasoning import analyze_action
@@ -107,6 +108,13 @@ class SnapshotDiffRequest(BaseModel):
     after: dict[str, Any]
     before_rules: dict[str, Any] | None = None
     after_rules: dict[str, Any] | None = None
+
+
+class PublicationReadinessRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    snapshot: dict[str, Any]
+    rules: dict[str, Any]
+    as_of: str | None = Field(default=None, max_length=10)
 
 
 class EvidenceRequest(BaseModel):
@@ -285,6 +293,22 @@ def replay(request: ReplayRequest) -> dict[str, Any]:
 def snapshot_diff(request: SnapshotDiffRequest) -> dict[str, Any]:
     try:
         return compare_snapshots(request.before, request.after, request.before_rules, request.after_rules)
+    except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/publication-readiness")
+def publication_readiness(request: PublicationReadinessRequest) -> dict[str, Any]:
+    try:
+        issues = validate_rule_set(request.snapshot, request.rules, as_of=request.as_of, for_publication=True)
+        return {
+            "schema_version": "0.1",
+            "snapshot_id": request.snapshot.get("snapshot_id"),
+            "ready": not issues,
+            "issues": issues,
+            "reviewer_identities_authenticated": False,
+            "signed_snapshot_published": False,
+        }
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

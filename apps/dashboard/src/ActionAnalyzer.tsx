@@ -31,6 +31,12 @@ type Diagnostic = {
   required_alternatives_open_or_unsatisfied?: boolean;
   open_or_triggered_exceptions?: { rule_id: string; state: string }[];
 };
+type Readiness = {
+  ready: boolean;
+  issues: string[];
+  reviewer_identities_authenticated: false;
+  signed_snapshot_published: false;
+};
 
 function ScenarioView({ title, scenario }: { title: string; scenario: Scenario }) {
   return <div className="scenario"><strong>{title}</strong><dl>{Object.entries(scenario.facts).map(([key, value]) =>
@@ -50,17 +56,46 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
   const [registry, setRegistry] = useState('{"conditions":[],"exception_ids":[],"should_mention":{"conditions":[],"segments":[]}}');
   const [result, setResult] = useState<Analysis | null>(null);
   const [claimResult, setClaimResult] = useState<Diagnostic | null>(null);
+  const [readiness, setReadiness] = useState<Readiness | null>(null);
+  const [readinessError, setReadinessError] = useState('');
+  const [readinessBusy, setReadinessBusy] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const requestId = useRef(0);
+  const readinessRequestId = useRef(0);
 
   useEffect(() => {
     requestId.current += 1;
     setResult(null);
     setClaimResult(null);
+    setReadiness(null);
+    setReadinessError('');
     setError('');
     setBusy(false);
+    setReadinessBusy(false);
+    readinessRequestId.current += 1;
   }, [snapshot, rules]);
+
+  async function checkPublicationReadiness() {
+    if (!snapshot || !rules) return;
+    setReadiness(null);
+    setReadinessError('');
+    setReadinessBusy(true);
+    const currentRequest = ++readinessRequestId.current;
+    try {
+      const response = await fetch('/v1/publication-readiness', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ snapshot, rules, as_of: asOf || null }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Publication readiness check failed.');
+      if (currentRequest === readinessRequestId.current) setReadiness(body);
+    } catch (cause) {
+      if (currentRequest === readinessRequestId.current) setReadinessError(cause instanceof Error ? cause.message : 'Unable to check publication readiness.');
+    } finally {
+      if (currentRequest === readinessRequestId.current) setReadinessBusy(false);
+    }
+  }
 
   async function analyze(event: React.FormEvent) {
     event.preventDefault();
@@ -96,7 +131,7 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
 
   return <section className="action-analysis"><p className="eyebrow">DRAFT RULE ANALYSIS</p><h3>Analyze an action</h3>
     <p className="sub">Use the loaded snapshot and rules to explore what the policy permits under specific customer facts.</p>
-    <div className="explorer-grid"><form onSubmit={analyze} onChange={() => { setResult(null); setClaimResult(null); }}>
+    <div className="explorer-grid"><form onSubmit={analyze} onChange={() => { setResult(null); setClaimResult(null); setReadiness(null); setReadinessError(''); }}>
       <label><input type="checkbox" checked={diagnostic} onChange={event => setDiagnostic(event.target.checked)} disabled={busy} /> Diagnose a structured permission claim</label>
       <label htmlFor="analysis-subject">SUBJECT</label><input id="analysis-subject" value={subject} onChange={event => { setSubject(event.target.value); setResult(null); }} disabled={busy} required />
       <label htmlFor="analysis-action">ACTION</label><input id="analysis-action" value={action} onChange={event => { setAction(event.target.value); setResult(null); }} placeholder="e.g. receive_refund" disabled={busy} required />
@@ -105,10 +140,13 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
       <label htmlFor="analysis-assumptions">{diagnostic ? 'CLAIM CONDITIONS JSON' : 'ASSUMPTIONS JSON (OPTIONAL)'}</label><textarea id="analysis-assumptions" value={assumptions} onChange={event => { setAssumptions(event.target.value); setResult(null); }} disabled={busy} rows={4} />
       {diagnostic && <><label htmlFor="analysis-registry">FACTS REGISTRY JSON</label><textarea id="analysis-registry" value={registry} onChange={event => setRegistry(event.target.value)} disabled={busy} rows={4} /></>}
       <label htmlFor="analysis-date">AS-OF DATE (WHEN RULES OR SOURCES ARE DATED)</label><input id="analysis-date" type="date" value={asOf} onChange={event => { setAsOf(event.target.value); setResult(null); }} disabled={busy} />
+      <button type="button" onClick={checkPublicationReadiness} disabled={!snapshot || !rules || busy || readinessBusy}>{readinessBusy ? 'Checking…' : 'Check publication readiness'}</button>
       <button disabled={!snapshot || !rules || !subject.trim() || !action.trim() || !objectName.trim() || busy}>{busy ? 'Analyzing…' : diagnostic ? 'Diagnose claim' : 'Analyze action'}</button>
       {!snapshot || !rules ? <p className="sub">Load a snapshot and rules above to run this analysis.</p> : null}
       {error && <p className="error" role="alert">{error}</p>}
-    </form><div aria-live="polite">{result ? <><p className="label">RESULT WITHIN THE SUPPLIED RULES</p><h3 className="analysis-status">{result.status.toLowerCase().replaceAll('_', ' ')}</h3><p className="sub">Coverage of the source policy has not been verified.</p>
+    </form><div aria-live="polite">{readinessError && <p className="error" role="alert">{readinessError}</p>}{readiness && <section className="scenario" role="status"><strong>{readiness.ready ? 'Readiness checks passed' : 'Not ready for publication'}</strong>
+      {readiness.issues.length > 0 && <ul>{readiness.issues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul>}
+      <p className="sub">Reviewer identities are not authenticated and no signed snapshot was published.</p></section>}{result ? <><p className="label">RESULT WITHIN THE SUPPLIED RULES</p><h3 className="analysis-status">{result.status.toLowerCase().replaceAll('_', ' ')}</h3><p className="sub">Coverage of the source policy has not been verified.</p>
       {result.reason && <p className="sub">{result.reason}</p>}
       {result.conflicting_rules && <p className="error">Conflicting rules: {result.conflicting_rules.join(', ')}</p>}
       {result.source_metadata?.map(item => <p className="sub" key={item.rule_id}>Rule {item.rule_id}: source metadata {item.status.toLowerCase().replaceAll('_', ' ')}{item.precedence != null ? `, precedence ${item.precedence}` : ''} ({item.documents.join(', ')})</p>)}

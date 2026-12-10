@@ -13,7 +13,8 @@ import yaml
 from jsonschema import Draft202012Validator
 
 from grounded.verifier import verify
-from grounded.policy import compile_text_policies, read_draft_snapshot, validate_exception_graph, validate_rules
+from grounded.policy import compile_text_policies, read_draft_snapshot
+from grounded.rule_validation import validate_rule_set
 from grounded.rule_analysis import analyze_rules
 from grounded.evidence import close_evidence
 from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
@@ -378,26 +379,7 @@ def validate_policy_rules(
     try:
         rule_set = _read_json(rules)
         draft = read_draft_snapshot(snapshot)
-        errors = validate_rules(rule_set, draft)
-        if not errors and for_publication:
-            if not rule_set["rules"]:
-                errors.append("A publishable rule set must contain at least one rule.")
-            for rule in rule_set["rules"]:
-                if rule["review"]["status"] != "approved":
-                    errors.append(f"{rule['rule_id']}: rule is not approved.")
-                elif len(rule["review"]["by"]) < 2:
-                    errors.append(f"{rule['rule_id']}: approval requires two distinct reviewer IDs.")
-            errors.extend(validate_exception_graph(rule_set))
-        if not errors:
-            analysis = analyze_rules(rule_set, draft, as_of=as_of)
-            for overlap in analysis["opposing_rule_overlaps"]:
-                if overlap.get("resolution_status") in {
-                    "UNRESOLVED_PRECEDENCE", "UNRESOLVED_PRECEDENCE_TIE", "AMBIGUOUS_OVERRIDE_CYCLE", "UNKNOWN",
-                }:
-                    errors.append(
-                        f"Unresolved overlap between {', '.join(overlap['rules'])}: "
-                        f"{overlap['resolution_status']}."
-                    )
+        errors = validate_rule_set(draft, rule_set, as_of=as_of, for_publication=for_publication)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to validate rules: {error}", err=True)
         raise typer.Exit(2) from error
