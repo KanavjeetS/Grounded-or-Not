@@ -1,11 +1,15 @@
 """CLI file parsers return usage errors for structurally invalid data."""
 
 import json
+from pathlib import Path
 
 from typer.testing import CliRunner
 
 from grounded.cli import app
 from grounded.policy import compile_text_policies
+
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_check_rejects_non_object_context_json(tmp_path):
@@ -158,3 +162,33 @@ def test_replay_rejects_duplicate_keys_in_saved_report(tmp_path):
     assert result.exit_code == 2
     assert "Duplicate JSON object key: 'answer_verdict'." in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_object_file_inputs_reject_non_object_roots_without_tracebacks(tmp_path):
+    snapshot = ROOT / "examples/refunds/refund-snapshot.json"
+    answer = ROOT / "examples/refunds/answer-30-days.txt"
+    bad = tmp_path / "not-an-object.json"
+    bad.write_text("[]", encoding="utf-8")
+    out = tmp_path / "index"
+
+    commands = [
+        ["validate", str(bad)],
+        ["index", str(bad), "--out", str(out)],
+        ["diff", str(snapshot), str(bad)],
+        ["validate-rules", str(bad), "--snapshot", str(snapshot)],
+        ["analyze-rules", str(bad), "--snapshot", str(snapshot)],
+        ["inspect-evidence", str(bad), "--snapshot", str(snapshot)],
+        ["analyze-action", str(bad), "--snapshot", str(snapshot), "--subject", "customer",
+         "--action", "receive_refund", "--object", "item"],
+        ["diagnose-claim", str(bad), "--snapshot", str(snapshot), "--claim",
+         str(ROOT / "examples/refunds/structured-claim-30.json"), "--registry",
+         str(ROOT / "examples/refunds/required-facts.json")],
+        ["review-snapshot", "--snapshot", str(snapshot), "--rules", str(bad), "--answer", str(answer)],
+        ["replay", str(bad), "--request", str(bad)],
+        ["compare-reviews", str(bad), str(bad)],
+        ["compare-duration", "--claim", str(bad), "--policy", str(ROOT / "examples/refunds/duration-policy-14.json")],
+    ]
+    for args in commands:
+        result = CliRunner().invoke(app, args)
+        assert result.exit_code == 2, (args, result.stdout, result.stderr)
+        assert "Traceback" not in result.stderr, (args, result.stderr)
