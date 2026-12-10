@@ -7,6 +7,7 @@ const keyring = { reviewers: {} };
 const publication = { publication_hash: 'sha256:def', bundle_hash: 'sha256:abc', merkle_root: 'sha256:123',
   schema_version: '1.1', status: 'published', snapshot: { snapshot_id: 'refunds@draft' }, rules };
 let activePublication = 'sha256:old';
+let expectedHistoricalTimestamp = '';
 const history = [
   { sequence: 1, action: 'publish', publication_hash: 'sha256:old', recorded_at: '2026-12-09T12:00:00Z', event_hash: 'sha256:event1' },
 ];
@@ -68,7 +69,7 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   });
   await page.route('**/v1/policy-store/claim-diagnostic', async route => {
     expect(route.request().postDataJSON()).toMatchObject({
-      timestamp: '2026-12-10T07:00:00.000Z', keyring,
+      timestamp: expectedHistoricalTimestamp, keyring,
       claim: { subject: 'customer', action: 'receive_refund', object: 'item', conditions: [] },
       registry: { conditions: [], exception_ids: [] },
     });
@@ -105,6 +106,8 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   await page.locator('#policy-history-at').fill('2026-12-10T12:30');
   await page.getByRole('button', { name: 'Resolve historical publication' }).click();
   await expect(page.getByText(/HISTORICAL POLICY · sha256:def/)).toBeVisible();
+  expectedHistoricalTimestamp = await page.locator('#policy-history-at').evaluate(element =>
+    new Date((element as HTMLInputElement).value).toISOString());
   await page.getByRole('button', { name: 'Diagnose at this historical policy' }).click();
   await expect(page.getByText('Diagnostic candidate · supported')).toBeVisible();
 });
