@@ -28,7 +28,10 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
   expect(download.suggestedFilename()).toBe('grounded-label-set.json');
   const path = await download.path();
   if (!path) throw new Error('Playwright did not provide the downloaded label set.');
-  const labels = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+  const labels = JSON.parse(await readFile(path, 'utf8')) as {
+    schema_version: '1.0'; dataset_id: string; reviewer_id: string;
+    labels: { case_id: string; claim_id: string; claim_sha256: string; label: string }[];
+  };
   expect(labels).toEqual({
     schema_version: '1.0', dataset_id: datasetId, reviewer_id: 'sme-a',
     labels: [
@@ -36,6 +39,16 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
       { case_id: 'case-1', claim_id: 'c2', claim_sha256: claimHash('Clearance items are final sale. 📦'), label: 'CONTRADICTED' },
     ],
   });
+  const agreement = await page.request.post('http://127.0.0.1:18091/v1/review-agreement', {
+    data: { left: labels, right: { ...labels, reviewer_id: 'sme-b', labels: labels.labels.map(item => ({ ...item, label: 'SUPPORTED' })) } },
+  });
+  expect(agreement.status()).toBe(200);
+  const agreementResult = await agreement.json() as { paired_claims: number; coverage_complete: boolean; disagreements: unknown[] };
+  expect(agreementResult.paired_claims).toBe(2);
+  expect(agreementResult.coverage_complete).toBe(true);
+  expect(agreementResult.disagreements).toEqual([
+    { case_id: 'case-1', claim_id: 'c2', claim_sha256: claimHash('Clearance items are final sale. 📦'), left: 'CONTRADICTED', right: 'SUPPORTED' },
+  ]);
 });
 
 test('rejects duplicate JSON keys and duplicate claim identities', async ({ page }) => {
