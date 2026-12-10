@@ -1,7 +1,10 @@
 """Run a two-query diagnostic for caller-structured permission claims."""
 
 from collections import deque
-from typing import Any
+from functools import lru_cache
+from importlib.resources import files
+import json
+from typing import Any, cast
 
 import z3  # type: ignore[import-untyped]
 from jsonschema import Draft202012Validator
@@ -19,37 +22,10 @@ _INPUT_SCHEMA = {
                    "object": {"type": "string", "minLength": 1, "pattern": r"\S"},
                    "conditions": {"type": "array"}}
 }
-_REGISTRY_SCHEMA = {
-    "type": "object", "required": ["conditions", "exception_ids"], "additionalProperties": False,
-    "properties": {
-        "conditions": {"type": "array", "items": {"type": "object", "required": ["rule_id", "condition_index"],
-            "properties": {"rule_id": {"type": "string", "minLength": 1},
-                           "condition_index": {"type": "integer", "minimum": 0}}, "additionalProperties": False}},
-        "segments": {"type": "array", "items": {"type": "object", "required": ["rule_id", "variable"],
-            "properties": {"rule_id": {"type": "string", "minLength": 1},
-                           "variable": {"type": "string", "minLength": 1}}, "additionalProperties": False}},
-        "should_mention": {"type": "object", "additionalProperties": False,
-            "properties": {
-                "conditions": {"type": "array", "items": {"type": "object", "required": ["rule_id", "condition_index"],
-                    "properties": {"rule_id": {"type": "string", "minLength": 1},
-                                   "condition_index": {"type": "integer", "minimum": 0}}, "additionalProperties": False}},
-                "segments": {"type": "array", "items": {"type": "object", "required": ["rule_id", "variable"],
-                    "properties": {"rule_id": {"type": "string", "minLength": 1},
-                                   "variable": {"type": "string", "minLength": 1}}, "additionalProperties": False}}
-            }},
-        "alternatives": {"type": "array", "minItems": 1, "items": {"type": "object",
-            "required": ["conditions", "segments"], "additionalProperties": False,
-            "properties": {
-                "conditions": {"type": "array", "items": {"type": "object", "required": ["rule_id", "condition_index"],
-                    "properties": {"rule_id": {"type": "string", "minLength": 1},
-                                   "condition_index": {"type": "integer", "minimum": 0}}, "additionalProperties": False}},
-                "segments": {"type": "array", "items": {"type": "object", "required": ["rule_id", "variable"],
-                    "properties": {"rule_id": {"type": "string", "minLength": 1},
-                                   "variable": {"type": "string", "minLength": 1}}, "additionalProperties": False}}
-            }}},
-        "exception_ids": {"type": "array", "uniqueItems": True, "items": {"type": "string", "minLength": 1}}
-    }
-}
+@lru_cache(maxsize=1)
+def _registry_schema() -> dict[str, Any]:
+    value = json.loads(files("grounded").joinpath("claim-diagnostic.schema.json").read_text(encoding="utf-8"))
+    return cast(dict[str, Any], value)
 
 
 def diagnose_claim(
@@ -69,7 +45,7 @@ def diagnose_claim(
     rule_errors = validate_rules(rule_set, snapshot)
     if rule_errors:
         raise ValueError("Invalid rule set: " + " ".join(rule_errors))
-    for name, schema, value in (("claim", _INPUT_SCHEMA, claim), ("registry", _REGISTRY_SCHEMA, registry)):
+    for name, schema, value in (("claim", _INPUT_SCHEMA, claim), ("registry", _registry_schema(), registry)):
         errors = list(Draft202012Validator(schema).iter_errors(value))
         if errors:
             error = sorted(errors, key=lambda item: list(map(str, item.absolute_path)))[0]

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { PdfTarget } from './PdfSourceViewer';
 import { parseJsonStrict } from './contracts/json';
+import { parseClaimRegistry } from './contracts/claimRegistry';
 
 type Scenario = { facts: Record<string, unknown>; matching_rules: string[]; blocking_exceptions: string[] };
 type Analysis = {
@@ -74,8 +75,7 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
       if (typeof facts !== 'object' || facts === null || Array.isArray(facts)) throw new Error('Customer context must be a JSON object.');
       const constraints = parseJsonStrict(assumptions);
       if (!Array.isArray(constraints)) throw new Error('Assumptions must be a JSON array.');
-      const requiredFacts = diagnostic ? parseJsonStrict(registry) : null;
-      if (diagnostic && (typeof requiredFacts !== 'object' || requiredFacts === null || Array.isArray(requiredFacts))) throw new Error('Required facts must be a JSON object.');
+      const requiredFacts = diagnostic ? parseClaimRegistry(parseJsonStrict(registry)) : null;
       const scope = { subject: subject.trim(), action: action.trim(), object: objectName.trim() };
       const payload = diagnostic
         ? { snapshot, rules, claim: { ...scope, conditions: constraints }, registry: requiredFacts, customer_context: facts, as_of: asOf || null }

@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://grounded-or-not.dev/schemas/claim-diagnostic-0.1.json",
+  "title": "Structured claim diagnostic registry",
+  "type": "object",
+  "required": ["conditions", "exception_ids"],
+  "properties": {
+    "conditions": {"$ref": "#/$defs/conditionReferences"},
+    "segments": {"$ref": "#/$defs/segmentReferences"},
+    "exception_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "should_mention": {
+      "type": "object",
+      "properties": {
+        "conditions": {"$ref": "#/$defs/conditionReferences"},
+        "segments": {"$ref": "#/$defs/segmentReferences"}
+      },
+      "additionalProperties": false
+    },
+    "alternatives": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["conditions", "segments"],
+        "properties": {
+          "conditions": {"$ref": "#/$defs/conditionReferences"},
+          "segments": {"$ref": "#/$defs/segmentReferences"}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "conditionReferences": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["rule_id", "condition_index"],
+        "properties": {
+          "rule_id": {"type": "string", "minLength": 1},
+          "condition_index": {"type": "integer", "minimum": 0}
+        },
+        "additionalProperties": false
+      }
+    },
+    "segmentReferences": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["rule_id", "variable"],
+        "properties": {
+          "rule_id": {"type": "string", "minLength": 1},
+          "variable": {"type": "string", "minLength": 1}
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}
