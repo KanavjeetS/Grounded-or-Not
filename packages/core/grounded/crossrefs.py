@@ -39,11 +39,16 @@ def propose_crossrefs(
             if source in heading_spans and match.start() < heading_spans[source][1]:
                 continue
             numbers = match.group("words") or match.group("symbols")
-            for number_match in _REFERENCE_NUMBER.finditer(numbers):
+            number_matches = list(_REFERENCE_NUMBER.finditer(numbers))
+            group = "words" if match.group("words") is not None else "symbols"
+            marker = match.group(0)[:match.start(group) - match.start()].strip().casefold()
+            for number_match in number_matches:
                 number = number_match.group()
-                group = "words" if match.group("words") is not None else "symbols"
-                number_start = match.start(group) + number_match.start()
-                number_end = match.start(group) + number_match.end()
+                if len(number_matches) == 1 and marker in {"section", "clause", "§"}:
+                    number_start, number_end = match.span()
+                else:
+                    number_start = match.start(group) + number_match.start()
+                    number_end = match.start(group) + number_match.end()
                 targets = sorted(headings[(clause["document_id"], number)])
                 span = [clause["chars"][0] + number_start, clause["chars"][0] + number_end]
                 if len(targets) == 1:
