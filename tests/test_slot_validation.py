@@ -104,3 +104,11 @@ def test_closed_duration_range_works_through_cli_and_api(tmp_path):
     policy_path.write_text(json.dumps(policy), encoding="utf-8")
     result = CliRunner().invoke(cli, ["compare-duration", "--claim", str(claim_path), "--policy", str(policy_path)])
     assert result.exit_code == 0 and json.loads(result.stdout) == expected
+    openapi = TestClient(api).get("/openapi.json").json()
+    request_schema = openapi["components"]["schemas"]["DurationComparisonRequest"]["properties"]
+    assert {item["$ref"].rsplit("/", 1)[-1] for item in request_schema["claim"]["anyOf"]} == {
+        "ScalarDurationPredicate", "RangeDurationPredicate",
+    }
+    assert TestClient(api).post("/v1/duration-comparison", json={
+        "claim": {**claim, "range": [30, 5]}, "policy": policy,
+    }).status_code == 422

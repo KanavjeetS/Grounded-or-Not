@@ -3,10 +3,10 @@
 from collections.abc import Callable, Coroutine
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 from starlette.responses import Response
 import os
-from typing import Any
+from typing import Any, Literal
 import yaml
 
 from grounded.verifier import verify
@@ -42,10 +42,37 @@ class GroundingDiagnosticRequest(BaseModel):
     chunked: bool = Field(default=False, strict=True)
 
 
+class ScalarDurationPredicate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    variable: str = Field(min_length=1, max_length=200)
+    value: int = Field(ge=0, le=1_000_000_000_000, strict=True)
+    unit: Literal["calendar_day", "business_day"]
+    comparator: Literal["<", "<=", ">", ">=", "=="] | None
+    anchor: str | None = Field(min_length=1, max_length=200)
+
+
+class RangeDurationPredicate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    variable: str = Field(min_length=1, max_length=200)
+    range: tuple[StrictInt, StrictInt]
+    unit: Literal["calendar_day", "business_day"]
+    comparator: Literal[None]
+    anchor: str = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def range_is_ordered(self) -> "RangeDurationPredicate":
+        if self.range[0] < 0 or self.range[1] > 1_000_000_000_000 or self.range[0] > self.range[1]:
+            raise ValueError("range must contain two ordered nonnegative integers within the supported range.")
+        return self
+
+
+DurationPredicate = ScalarDurationPredicate | RangeDurationPredicate
+
+
 class DurationComparisonRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    claim: dict[str, Any]
-    policy: dict[str, Any]
+    claim: DurationPredicate
+    policy: DurationPredicate
 
 
 class SnapshotDiffRequest(BaseModel):
@@ -183,7 +210,7 @@ def _validated_request(request: GroundedVerificationRequest) -> GroundedVerifica
 @app.post("/v1/duration-comparison")
 def duration_comparison(request: DurationComparisonRequest) -> dict[str, Any]:
     try:
-        return compare_durations(request.claim, request.policy)
+        return compare_durations(request.claim.model_dump(), request.policy.model_dump())
     except (ValueError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
