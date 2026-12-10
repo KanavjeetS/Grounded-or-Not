@@ -152,3 +152,11 @@ def test_closed_duration_range_works_through_cli_and_api(tmp_path):
         "claim": {**claim, "anchor": None}, "policy": policy,
     })
     assert incomplete.status_code == 200 and incomplete.json()["status"] == "INCOMPLETE"
+
+
+def test_api_accepts_counterexample_one_day_above_maximum_input():
+    maximum = 1_000_000_000_000
+    claim, policy = slot(maximum, ">"), slot(maximum, "<=")
+    response = TestClient(api).post("/v1/duration-comparison", json={"claim": claim, "policy": policy})
+    assert response.status_code == 200
+    assert response.json()["counterexample"]["value"] == maximum + 1

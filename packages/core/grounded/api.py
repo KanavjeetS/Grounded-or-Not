@@ -77,7 +77,7 @@ class DurationComparisonRequest(BaseModel):
 
 class DurationCounterexample(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    value: int = Field(ge=0, le=1_000_000_000_000, strict=True)
+    value: int = Field(ge=0, le=1_000_000_000_001, strict=True)
     unit: Literal["calendar_day", "business_day"]
     anchor: str = Field(min_length=1, max_length=200)
 
