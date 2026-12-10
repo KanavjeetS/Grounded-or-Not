@@ -147,6 +147,8 @@ def check(
         typer.echo(f"Verdict: {report['answer_verdict']}")
         for claim in report["claims"]:
             typer.echo(f"Claim: {claim['verdict']}")
+            if claim["verdict"] == "NOT_CHECKWORTHY":
+                typer.echo("Standalone pleasantry matched the exact allowlist; it was not checked against policy.")
             if claim.get("no_evidence_reason"):
                 typer.echo(claim["no_evidence_reason"])
             if retrieval := claim.get("candidate_retrieval"):
