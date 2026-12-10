@@ -151,6 +151,10 @@ def check(
                 typer.echo("Standalone conversational phrase matched the exact allowlist; it was not checked against policy.")
             if claim.get("no_evidence_reason"):
                 typer.echo(claim["no_evidence_reason"])
+            slots = claim.get("slots") or {}
+            if slots.get("markers"):
+                markers = ", ".join(f"{marker['kind']}: {marker['text']}" for marker in slots["markers"])
+                typer.echo(f"Surface markers (scope not inferred): {markers}")
             if retrieval := claim.get("candidate_retrieval"):
                 typer.echo(f"Policy candidates: {retrieval['total_clauses']} paragraphs ({retrieval['status']}).")
     raise typer.Exit(check_exit_code(report["answer_verdict"], fail_on))

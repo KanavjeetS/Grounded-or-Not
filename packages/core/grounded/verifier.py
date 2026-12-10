@@ -15,8 +15,9 @@ from grounded.replay import report_hash
 from grounded.aggregation import aggregate_answer
 from grounded.segmentation import segment_answer
 from grounded.contracts import validate_report, validate_request
+from grounded.surface_markers import extract_surface_markers
 
-PIPELINE_VERSION = "0.8.0-conversational-filter"
+PIPELINE_VERSION = "0.9.0-surface-language-markers"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -65,14 +66,17 @@ def verify(answer: str, policy: str, question: str = "", *,
         text = answer[start:end]
         checkworthy = not is_standalone_nonclaim_phrase(text)
         durations = extract_durations(text)
+        markers = extract_surface_markers(text)
         for duration in durations:
             duration["span"] = [offset + start for offset in duration["span"]]
             if duration["anchor_span"] is not None:
                 duration["anchor_span"] = [offset + start for offset in duration["anchor_span"]]
+        for marker in markers:
+            marker["span"] = [offset + start for offset in marker["span"]]
         claim: dict[str, Any] = {
             "claim_id": f"c{index}", "text": text, "answer_span": [start, end],
             "verdict": "ABSTAIN" if checkworthy else "NOT_CHECKWORTHY",
-            "materiality": None, "slots": {"durations": durations}, "evidence": [],
+            "materiality": None, "slots": {"durations": durations, "markers": markers}, "evidence": [],
         }
         if checkworthy:
             claim["no_evidence_reason"] = "Policy compilation and evidence verification are not available yet."

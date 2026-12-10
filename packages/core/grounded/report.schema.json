@@ -55,6 +55,16 @@
       "required": ["clause", "role", "text"],
       "properties": {"clause": {"type": "string", "minLength": 1}, "role": {"enum": ["primary", "exception", "override", "definition", "sibling"]}, "text": {"type": "string"}, "chars": {"$ref": "#/$defs/span"}}
     },
+    "slot_marker": {
+      "type": "object",
+      "required": ["kind", "text", "span"],
+      "properties": {
+        "kind": {"enum": ["modality", "negation", "quantifier"]},
+        "text": {"type": "string", "minLength": 1},
+        "span": {"$ref": "#/$defs/span"}
+      },
+      "additionalProperties": false
+    },
     "claim": {
       "type": "object",
       "required": ["claim_id", "text", "answer_span", "verdict", "materiality", "evidence"],
@@ -64,7 +74,7 @@
         "answer_span": {"$ref": "#/$defs/span"},
         "verdict": {"enum": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "UNSUPPORTED", "OFF_TOPIC", "NOT_CHECKWORTHY", "ABSTAIN"]},
         "materiality": {"enum": ["money", "time_limit", "eligibility", "legal_right", "procedure", "informational", null]},
-        "slots": {"type": "object", "properties": {"durations": {"type": "array", "items": {"$ref": "#/$defs/duration"}}}},
+        "slots": {"type": "object", "properties": {"durations": {"type": "array", "items": {"$ref": "#/$defs/duration"}}, "markers": {"type": "array", "items": {"$ref": "#/$defs/slot_marker"}}}},
         "confidence": {"type": "number", "minimum": 0, "maximum": 1},
         "decided_by": {"type": "string"},
         "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},

@@ -14,6 +14,7 @@ export type Claim = {
   materiality: "money" | "time_limit" | "eligibility" | "legal_right" | "procedure" | "informational" | null;
   slots?: {
     durations?: Duration[];
+    markers?: SlotMarker[];
     [k: string]: unknown;
   };
   confidence?: number;
@@ -89,6 +90,11 @@ export interface GroundedVerificationReport {
   missing_required_facts: Finding[];
   provenance: Provenance;
   [k: string]: unknown;
+}
+export interface SlotMarker {
+  kind: "modality" | "negation" | "quantifier";
+  text: string;
+  span: Span;
 }
 export interface Evidence {
   clause: string;

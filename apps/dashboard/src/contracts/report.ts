@@ -41,6 +41,13 @@ function hasExactCodePointSpans(value: GroundedVerificationReport): string | nul
         }
       }
     }
+    for (const [markerIndex, marker] of (claim.slots?.markers ?? []).entries()) {
+      const [markerStart, markerEnd] = marker.span as [number, number];
+      if (markerStart > markerEnd || markerStart < start || markerEnd > end ||
+          markerEnd > answer.length || answer.slice(markerStart, markerEnd).join('') !== marker.text) {
+        return `claims[${claimIndex}].slots.markers[${markerIndex}].span`;
+      }
+    }
   }
   return null;
 }

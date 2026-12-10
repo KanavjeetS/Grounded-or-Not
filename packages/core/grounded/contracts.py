@@ -43,6 +43,14 @@ class Duration(ContractModel):
         return self
 
 
+class SurfaceMarker(ContractModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["modality", "negation", "quantifier"]
+    text: str = Field(min_length=1)
+    span: Span
+
+
 class Evidence(ContractModel):
     clause: str = Field(min_length=1)
     role: Literal["primary", "exception", "override", "definition", "sibling"]
@@ -69,6 +77,7 @@ class CandidateRetrieval(ContractModel):
 
 class ClaimSlots(ContractModel):
     durations: list[Duration] | None = None
+    markers: list[SurfaceMarker] | None = None
 
 
 class Claim(ContractModel):
@@ -136,6 +145,7 @@ class GroundedVerificationReport(ContractModel):
             if start > end or end > len(self.answer) or self.answer[start:end] != claim.text:
                 raise ValueError(f"Claim {claim.claim_id!r} answer_span does not select its exact text.")
             durations = claim.slots.durations if claim.slots and claim.slots.durations else []
+            markers = claim.slots.markers if claim.slots and claim.slots.markers else []
             for duration in durations:
                 duration_start, duration_end = duration.span
                 if (duration_start > duration_end or duration_start < start or duration_end > end
@@ -148,6 +158,11 @@ class GroundedVerificationReport(ContractModel):
                             or anchor_end > len(self.answer)
                             or self.answer[anchor_start:anchor_end].casefold() != duration.anchor):
                         raise ValueError(f"Claim {claim.claim_id!r} duration anchor_span is inconsistent.")
+            for marker in markers:
+                marker_start, marker_end = marker.span
+                if (marker_start > marker_end or marker_start < start or marker_end > end
+                        or marker_end > len(self.answer) or self.answer[marker_start:marker_end] != marker.text):
+                    raise ValueError(f"Claim {claim.claim_id!r} marker span does not select its exact text.")
         return self
 
 
