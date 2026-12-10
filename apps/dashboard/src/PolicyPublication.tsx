@@ -4,6 +4,11 @@ import { parseJsonStrict } from './contracts/json';
 type JsonObject = Record<string, unknown>;
 type PreparedApproval = { bundle_hash: string; merkle_root: string; message_base64: string };
 type Publication = JsonObject & { publication_hash: string; bundle_hash: string; merkle_root: string };
+type StoreState = {
+  valid: true; event_count: number; publication_count: number; current_publication_hash: string | null;
+  current_bundle_hash: string | null; current_snapshot_id: string | null;
+  events: { sequence: number; action: string; publication_hash: string; event_hash: string }[];
+};
 
 function asObject(value: unknown): JsonObject {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Expected a JSON object.');
@@ -21,6 +26,8 @@ export default function PolicyPublication() {
   const [proof, setProof] = useState<JsonObject | null>(null);
   const [proofKind, setProofKind] = useState<'clause' | 'rule'>('clause');
   const [proofItemId, setProofItemId] = useState('');
+  const [storeState, setStoreState] = useState<StoreState | null>(null);
+  const [storeBusy, setStoreBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -107,6 +114,46 @@ export default function PolicyPublication() {
     }
   }
 
+  async function refreshStore() {
+    if (!keyring) return;
+    setStoreBusy(true); setError('');
+    try {
+      setStoreState(await request('/v1/policy-store/inspect', { keyring }) as StoreState);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to inspect local policy history.');
+    } finally {
+      setStoreBusy(false);
+    }
+  }
+
+  async function installInStore() {
+    if (!publication || !keyring) return;
+    setStoreBusy(true); setError('');
+    try {
+      const result = await request('/v1/policy-store/install', { publication, keyring });
+      setStatus(`Local store action: ${String(result.action)}.`);
+      setStoreState(await request('/v1/policy-store/inspect', { keyring }) as StoreState);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to install the publication in local history.');
+    } finally {
+      setStoreBusy(false);
+    }
+  }
+
+  async function rollbackInStore(publicationHash: string) {
+    if (!keyring) return;
+    setStoreBusy(true); setError('');
+    try {
+      await request('/v1/policy-store/activate', { publication_hash: publicationHash, keyring });
+      setStoreState(await request('/v1/policy-store/inspect', { keyring }) as StoreState);
+      setStatus(`Local policy history now activates ${publicationHash}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to roll back local policy history.');
+    } finally {
+      setStoreBusy(false);
+    }
+  }
+
   function download() {
     if (!publication) return;
     const url = URL.createObjectURL(new Blob([`${JSON.stringify(publication, null, 2)}\n`], { type: 'application/json' }));
@@ -165,6 +212,17 @@ export default function PolicyPublication() {
       {error && <p className="error" role="alert">{error}</p>}
       {status && <p className="sub" role="status">{status}</p>}
       {publication && <div className="evidence"><span>VERIFIED PUBLICATION · {publication.publication_hash}</span><p>Bundle {publication.bundle_hash}</p><p>Signed Merkle root · {publication.merkle_root}</p><button type="button" onClick={download}>Download publication JSON</button>
+        <div className="policy-store-controls"><p className="label">LOCAL POLICY HISTORY</p>
+          <p className="sub">The API stores only under its configured <code>GROUNDED_POLICY_STORE_DIR</code>.</p>
+          <button type="button" disabled={!keyring || storeBusy} onClick={installInStore}>{storeBusy ? 'Saving…' : 'Install in local policy store'}</button>
+          <button type="button" disabled={!keyring || storeBusy} onClick={refreshStore}>Inspect local history</button>
+          {storeState && <><p className="sub" aria-live="polite">{storeState.event_count} events · {storeState.publication_count} versions · active {storeState.current_publication_hash ?? 'none'}</p>
+            {[...new Map([...storeState.events].reverse().map(item => [item.publication_hash, item])).values()].map(item => <div className="store-event" key={item.publication_hash}>
+              <span>{item.action} · {item.publication_hash}</span>
+              {item.publication_hash !== storeState.current_publication_hash && <button type="button" disabled={storeBusy} onClick={() => rollbackInStore(item.publication_hash)}>Activate this version</button>}
+            </div>)}
+          </>}
+        </div>
         <form onSubmit={prove}>
           <label htmlFor="proof-kind">INCLUSION PROOF ITEM TYPE</label>
           <select id="proof-kind" value={proofKind} onChange={event => { setProofKind(event.target.value as 'clause' | 'rule'); setProofItemId(''); setProof(null); }}>

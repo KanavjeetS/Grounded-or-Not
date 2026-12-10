@@ -5,8 +5,21 @@ const rules = { rules: [{ rule_id: 'refunds/R-4.2' }] };
 const approvals = { schema_version: '0.1', bundle_hash: 'sha256:abc', approvals: [] };
 const keyring = { reviewers: {} };
 const publication = { publication_hash: 'sha256:def', bundle_hash: 'sha256:abc', merkle_root: 'sha256:123', status: 'published' };
+let activePublication = 'sha256:old';
+const history = [
+  { sequence: 1, action: 'publish', publication_hash: 'sha256:old', event_hash: 'sha256:event1' },
+];
+
+function storeState() {
+  return { schema_version: '0.1', valid: true, event_count: history.length,
+    publication_count: new Set(history.map(item => item.publication_hash)).size,
+    current_publication_hash: activePublication, current_bundle_hash: 'sha256:abc', current_snapshot_id: 'refunds@draft', events: history };
+}
 
 test('prepares, verifies, and downloads a signed policy publication', async ({ page }) => {
+  activePublication = 'sha256:old';
+  history.splice(0, history.length,
+    { sequence: 1, action: 'publish', publication_hash: 'sha256:old', event_hash: 'sha256:event1' });
   await page.route('**/v1/approval-message', async route => {
     expect(route.request().postDataJSON()).toEqual({ snapshot, rules });
     await route.fulfill({ json: { bundle_hash: 'sha256:abc', merkle_root: 'sha256:123', message_base64: 'eyJwdXJwb3NlIjoidGVzdCJ9' } });
@@ -26,6 +39,23 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   });
   await page.route('**/v1/policy-publication/proof/verify', async route => {
     await route.fulfill({ json: { valid: true, merkle_root: publication.merkle_root } });
+  });
+  await page.route('**/v1/policy-store/install', async route => {
+    expect(route.request().postDataJSON()).toEqual({ publication, keyring });
+    activePublication = publication.publication_hash;
+    history.push({ sequence: history.length + 1, action: 'publish', publication_hash: activePublication, event_hash: 'sha256:event2' });
+    await route.fulfill({ json: { action: 'publish', current_publication_hash: activePublication } });
+  });
+  await page.route('**/v1/policy-store/inspect', async route => {
+    expect(route.request().postDataJSON()).toEqual({ keyring });
+    await route.fulfill({ json: storeState() });
+  });
+  await page.route('**/v1/policy-store/activate', async route => {
+    const body = route.request().postDataJSON() as { publication_hash: string; keyring: typeof keyring };
+    expect(body.keyring).toEqual(keyring);
+    activePublication = body.publication_hash;
+    history.push({ sequence: history.length + 1, action: 'activate', publication_hash: activePublication, event_hash: 'sha256:event3' });
+    await route.fulfill({ json: { action: 'activate', current_publication_hash: activePublication } });
   });
 
   await page.goto('/');
@@ -47,4 +77,9 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download publication JSON' }).click();
   expect((await download).suggestedFilename()).toBe('policy-publication-abc.json');
+
+  await page.getByRole('button', { name: 'Install in local policy store' }).click();
+  await expect(page.getByText(/2 events · 2 versions · active sha256:def/)).toBeVisible();
+  await page.getByRole('button', { name: 'Activate this version' }).click();
+  await expect(page.getByText(/active sha256:old/)).toBeVisible();
 });

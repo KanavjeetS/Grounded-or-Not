@@ -26,6 +26,7 @@ from grounded.model_review import review_with_models
 from grounded.snapshot_review import review_snapshot
 from grounded.policy_signing import prepare_approval, create_publication, verify_publication
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
+from grounded.policy_store import activate_publication, install_publication, inspect_policy_store
 from grounded.review_agreement import compare_reviews
 from grounded.contracts import GroundedVerificationRequest, validate_request
 from grounded.serialization import load_json, load_yaml
@@ -146,6 +147,21 @@ class VerifyPublicationProofRequest(VerifyPublicationRequest):
     proof: dict[str, Any]
 
 
+class PolicyStoreInstallRequest(VerifyPublicationRequest):
+    pass
+
+
+class PolicyStoreActivateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    publication_hash: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    keyring: dict[str, Any]
+
+
+class PolicyStoreInspectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    keyring: dict[str, Any]
+
+
 class EvidenceRequest(BaseModel):
     snapshot: dict[str, Any]
     rules: dict[str, Any]
@@ -231,6 +247,16 @@ app = FastAPI(title="Grounded local development API", version="0.1.0")
 app.router.route_class = StrictJSONRoute
 grounding_service = LocalGroundingService(os.environ.get("GROUNDED_FACTCG_MODEL_DIR"))
 nli_service = LocalNliService(os.environ.get("GROUNDED_NLI_MODEL_DIR"))
+
+
+def _policy_store_root() -> Path:
+    configured = os.environ.get("GROUNDED_POLICY_STORE_DIR")
+    if not configured:
+        raise HTTPException(status_code=503, detail="Set GROUNDED_POLICY_STORE_DIR to enable local policy history.")
+    root = Path(configured).expanduser()
+    if not root.is_absolute():
+        raise HTTPException(status_code=503, detail="GROUNDED_POLICY_STORE_DIR must be an absolute path.")
+    return root
 
 
 @app.post("/v1/verify")
@@ -398,6 +424,36 @@ def verify_policy_publication_proof(request: VerifyPublicationProofRequest) -> d
             "item_id": request.proof.get("item_id"),
         }
     except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-store/install")
+def install_policy_store_publication(request: PolicyStoreInstallRequest) -> dict[str, Any]:
+    """Install a signed publication into the explicitly configured local store."""
+    root = _policy_store_root()
+    try:
+        return install_publication(root, request.publication, request.keyring)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-store/inspect")
+def inspect_policy_store_history(request: PolicyStoreInspectRequest) -> dict[str, Any]:
+    """Verify configured local policy history with the supplied reviewer keyring."""
+    root = _policy_store_root()
+    try:
+        return inspect_policy_store(root, request.keyring)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-store/activate")
+def activate_policy_store_publication(request: PolicyStoreActivateRequest) -> dict[str, Any]:
+    """Activate a previously stored publication in the configured local store."""
+    root = _policy_store_root()
+    try:
+        return activate_publication(root, request.publication_hash, request.keyring)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 

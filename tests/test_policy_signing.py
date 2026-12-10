@@ -281,3 +281,27 @@ def test_policy_store_cli_installs_and_inspects_publication(signed_policy_case, 
     ])
     assert inspected.exit_code == 0, inspected.output
     assert json.loads(inspected.output)["valid"] is True
+
+
+def test_policy_store_api_uses_only_configured_absolute_directory(signed_policy_case, tmp_path, monkeypatch):
+    snapshot, rule_set, keyring, approvals, _ = signed_policy_case
+    artifact = create_publication(snapshot, rule_set, approvals, keyring)
+    client = TestClient(app)
+    monkeypatch.delenv("GROUNDED_POLICY_STORE_DIR", raising=False)
+    assert client.post("/v1/policy-store/inspect", json={"keyring": keyring}).status_code == 503
+
+    store = tmp_path / "configured-store"
+    monkeypatch.setenv("GROUNDED_POLICY_STORE_DIR", str(store))
+    installed = client.post("/v1/policy-store/install", json={"publication": artifact, "keyring": keyring})
+    assert installed.status_code == 200
+    inspected = client.post("/v1/policy-store/inspect", json={"keyring": keyring})
+    assert inspected.status_code == 200
+    assert inspected.json()["current_publication_hash"] == artifact["publication_hash"]
+    activation = client.post("/v1/policy-store/activate", json={
+        "publication_hash": artifact["publication_hash"], "keyring": keyring,
+    })
+    assert activation.status_code == 200
+    assert activation.json()["action"] == "unchanged"
+
+    monkeypatch.setenv("GROUNDED_POLICY_STORE_DIR", "relative/store")
+    assert client.post("/v1/policy-store/inspect", json={"keyring": keyring}).status_code == 503
