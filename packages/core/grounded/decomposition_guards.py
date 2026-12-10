@@ -3,6 +3,7 @@
 from typing import Any
 
 from grounded.normalization import extract_durations
+from grounded.conditions import extract_condition_spans
 from grounded.surface_markers import extract_surface_markers
 
 
@@ -33,6 +34,7 @@ def guard_segmentation(answer: str, segmentation: dict[str, Any]) -> dict[str, A
     ] + [
         tuple(marker["span"]) for marker in extract_surface_markers(answer)
     ]
+    critical_spans.extend(tuple(span) for span in extract_condition_spans(answer))
     if any(not any(start <= slot_start and slot_end <= end for start, end in normalized_spans)
            for slot_start, slot_end in critical_spans):
         return _fallback(answer, "Critical source slot falls outside a claim span.")

@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 from grounded.normalization import extract_durations
 from grounded.money import extract_money
 from grounded.dates import extract_dates
+from grounded.conditions import extract_condition_spans
 from grounded.surface_markers import extract_surface_markers
 
 
@@ -114,6 +115,7 @@ class Claim(ContractModel):
     ] | None = None
     source_text: str | None = Field(default=None, min_length=1)
     answer_span: Span
+    condition_spans: list[Span] | None = None
     verdict: ClaimVerdict
     materiality: Materiality | None
     slots: ClaimSlots | None = None
@@ -181,6 +183,10 @@ class GroundedVerificationReport(ContractModel):
             expected_source = claim.source_text if claim.source_text is not None else claim.text
             if start > end or end > len(self.answer) or self.answer[start:end] != expected_source:
                 raise ValueError(f"Claim {claim.claim_id!r} answer_span does not select its exact text.")
+            for condition_start, condition_end in claim.condition_spans or []:
+                if (condition_start > condition_end or condition_start < start or condition_end > end
+                        or self.answer[condition_start:condition_end].strip() == ""):
+                    raise ValueError(f"Claim {claim.claim_id!r} condition span is outside its exact source text.")
             durations = claim.slots.durations if claim.slots and claim.slots.durations else []
             markers = claim.slots.markers if claim.slots and claim.slots.markers else []
             for duration in durations:
@@ -215,6 +221,14 @@ class GroundedVerificationReport(ContractModel):
                         or self.answer[date_start:date_end] != calendar_date.text):
                     raise ValueError(f"Claim {claim.claim_id!r} date span does not select its exact text.")
             if claim.slots is not None:
+                source_conditions = [
+                    [offset + start, offset_end + start]
+                    for offset, offset_end in extract_condition_spans(expected_source)
+                ]
+                if claim.condition_spans is not None and [
+                    list(span) for span in claim.condition_spans
+                ] != source_conditions:
+                    raise ValueError(f"Claim {claim.claim_id!r} condition spans are incomplete or inconsistent with source text.")
                 source_durations = extract_durations(expected_source)
                 for source_duration in source_durations:
                     source_duration["span"] = [offset + start for offset in source_duration["span"]]

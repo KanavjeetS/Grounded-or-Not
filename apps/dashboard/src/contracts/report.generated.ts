@@ -19,6 +19,7 @@ export type Claim = {
     | null;
   source_text?: string;
   answer_span: Span;
+  condition_spans?: Span1[];
   verdict:
     "SUPPORTED" | "CONDITION_OMITTED" | "CONTRADICTED" | "UNSUPPORTED" | "OFF_TOPIC" | "NOT_CHECKWORTHY" | "ABSTAIN";
   materiality: "money" | "time_limit" | "eligibility" | "legal_right" | "procedure" | "informational" | null;
@@ -63,6 +64,13 @@ export type Claim = {
  * @maxItems 2
  */
 export type Span = [unknown, unknown];
+/**
+ * Half-open [start, end) offsets measured in Unicode code points in the referenced text.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+export type Span1 = [unknown, unknown];
 export type Duration =
   | {
       value: number;
@@ -86,13 +94,6 @@ export type Duration =
       anchor_span: Span1 | null;
       text: string;
     };
-/**
- * Half-open [start, end) offsets measured in Unicode code points in the referenced text.
- *
- * @minItems 2
- * @maxItems 2
- */
-export type Span1 = [unknown, unknown];
 
 export interface GroundedVerificationReport {
   schema_version: "2.0";

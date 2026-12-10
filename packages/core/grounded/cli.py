@@ -149,6 +149,9 @@ def check(
             typer.echo(f"Claim: {claim['verdict']}")
             if claim.get("claim_kind"):
                 typer.echo(f"Content type (provisional): {claim['claim_kind']} via {claim['classification_method']}")
+            if claim.get("condition_spans"):
+                conditions = ", ".join(answer_text[start:end] for start, end in claim["condition_spans"])
+                typer.echo(f"Detected condition phrases (scope not inferred): {conditions}")
             if claim.get("source_text") and claim["source_text"] != claim["text"]:
                 typer.echo(f"Source wording: {claim['source_text']}")
             if claim["verdict"] == "NOT_CHECKWORTHY":

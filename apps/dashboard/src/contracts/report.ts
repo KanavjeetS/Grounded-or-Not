@@ -28,6 +28,13 @@ function hasExactCodePointSpans(value: GroundedVerificationReport): string | nul
     if (start > end || end > answer.length || answer.slice(start, end).join('') !== sourceText) {
       return `claims[${claimIndex}].answer_span`;
     }
+    for (const [conditionIndex, conditionSpan] of (claim.condition_spans ?? []).entries()) {
+      const [conditionStart, conditionEnd] = conditionSpan as [number, number];
+      if (conditionStart > conditionEnd || conditionStart < start || conditionEnd > end ||
+          conditionEnd > answer.length || answer.slice(conditionStart, conditionEnd).join('').trim() === '') {
+        return `claims[${claimIndex}].condition_spans[${conditionIndex}]`;
+      }
+    }
     for (const [durationIndex, duration] of (claim.slots?.durations ?? []).entries()) {
       const [durationStart, durationEnd] = duration.span as [number, number];
       if (durationStart > durationEnd || durationStart < start || durationEnd > end ||
