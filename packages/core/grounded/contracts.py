@@ -9,6 +9,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from grounded.normalization import extract_durations
+from grounded.money import extract_money
 from grounded.surface_markers import extract_surface_markers
 
 
@@ -54,6 +55,15 @@ class SurfaceMarker(ContractModel):
     span: Span
 
 
+class MoneyAmount(ContractModel):
+    model_config = ConfigDict(extra="forbid")
+
+    value: str = Field(pattern=r"^-?\d+(?:\.\d+)?$")
+    currency: Literal["USD", "CAD", "AUD", "EUR", "GBP", "INR", "JPY"] | None
+    text: str = Field(min_length=1)
+    span: Span
+
+
 class Evidence(ContractModel):
     clause: str = Field(min_length=1)
     role: Literal["primary", "exception", "override", "definition", "sibling"]
@@ -81,6 +91,7 @@ class CandidateRetrieval(ContractModel):
 class ClaimSlots(ContractModel):
     durations: list[Duration] | None = None
     markers: list[SurfaceMarker] | None = None
+    amounts: list[MoneyAmount] | None = None
 
 
 class Claim(ContractModel):
@@ -168,6 +179,13 @@ class GroundedVerificationReport(ContractModel):
                 if (marker_start > marker_end or marker_start < start or marker_end > end
                         or marker_end > len(self.answer) or self.answer[marker_start:marker_end] != marker.text):
                     raise ValueError(f"Claim {claim.claim_id!r} marker span does not select its exact text.")
+            amounts = claim.slots.amounts if claim.slots and claim.slots.amounts else []
+            for amount in amounts:
+                amount_start, amount_end = amount.span
+                if (amount_start > amount_end or amount_start < start or amount_end > end
+                        or amount_end > len(self.answer)
+                        or self.answer[amount_start:amount_end] != amount.text):
+                    raise ValueError(f"Claim {claim.claim_id!r} money span does not select its exact text.")
             if claim.slots is not None:
                 source_durations = extract_durations(expected_source)
                 for source_duration in source_durations:
@@ -177,6 +195,9 @@ class GroundedVerificationReport(ContractModel):
                 source_markers = extract_surface_markers(expected_source)
                 for source_marker in source_markers:
                     source_marker["span"] = [offset + start for offset in source_marker["span"]]
+                source_amounts = extract_money(expected_source)
+                for source_amount in source_amounts:
+                    source_amount["span"] = [offset + start for offset in source_amount["span"]]
                 actual_durations = []
                 if claim.slots.durations is not None:
                     for item in claim.slots.durations:
@@ -191,6 +212,9 @@ class GroundedVerificationReport(ContractModel):
                 actual_markers = [item.model_dump(mode="json") for item in claim.slots.markers or []]
                 if claim.slots.markers is not None and actual_markers != source_markers:
                     raise ValueError(f"Claim {claim.claim_id!r} surface marker slots are incomplete or inconsistent with source text.")
+                actual_amounts = [item.model_dump(mode="json") for item in claim.slots.amounts or []]
+                if claim.slots.amounts is not None and actual_amounts != source_amounts:
+                    raise ValueError(f"Claim {claim.claim_id!r} money slots are incomplete or inconsistent with source text.")
         return self
 
 

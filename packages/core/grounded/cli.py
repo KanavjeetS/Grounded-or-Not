@@ -157,6 +157,12 @@ def check(
             if slots.get("markers"):
                 markers = ", ".join(f"{marker['kind']}: {marker['text']}" for marker in slots["markers"])
                 typer.echo(f"Surface markers (scope not inferred): {markers}")
+            if slots.get("amounts"):
+                amounts = ", ".join(
+                    f"{amount['text']} → {amount['value']} {amount['currency'] or '(currency unresolved)'}"
+                    for amount in slots["amounts"]
+                )
+                typer.echo(f"Normalized money: {amounts}")
             if retrieval := claim.get("candidate_retrieval"):
                 typer.echo(f"Policy candidates: {retrieval['total_clauses']} paragraphs ({retrieval['status']}).")
     raise typer.Exit(check_exit_code(report["answer_verdict"], fail_on))

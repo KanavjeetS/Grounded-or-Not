@@ -16,6 +16,7 @@ export type Claim = {
   slots?: {
     durations?: Duration[];
     markers?: SlotMarker[];
+    amounts?: MoneyAmount[];
     [k: string]: unknown;
   };
   confidence?: number;
@@ -101,6 +102,12 @@ export interface GroundedVerificationReport {
 }
 export interface SlotMarker {
   kind: "modality" | "negation" | "quantifier" | "money" | "date" | "quantity";
+  text: string;
+  span: Span1;
+}
+export interface MoneyAmount {
+  value: string;
+  currency: "USD" | "CAD" | "AUD" | "EUR" | "GBP" | "INR" | "JPY" | null;
   text: string;
   span: Span1;
 }
