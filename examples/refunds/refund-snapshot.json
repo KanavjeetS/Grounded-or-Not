@@ -38,5 +38,6 @@
     "Document owner, effective dates and precedence were not supplied",
     "Source dates and precedence are used only by structured draft diagnostics; they do not certify, publish, or fully resolve policy rules"
   ],
-  "snapshot_id": "sha256:9b4263e9a58412b097608ff4fdcca4dd80f8064456a0897264dc9ace0b4cf2e3"
+  "snapshot_hash_format": "RFC8785",
+  "snapshot_id": "sha256:9800592e8b1fe22b61d75ff32a39e47fd6664a333796b736def38847ee4675c7"
 }
