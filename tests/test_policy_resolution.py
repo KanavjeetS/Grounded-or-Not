@@ -248,6 +248,29 @@ def test_narrower_segment_scope_precedes_document_rank(tmp_path):
     assert overlap["resolution_status"] == "RESOLVED_BY_RULE_SCOPE_SPECIFICITY"
 
 
+def test_specificity_uses_intersections_across_segment_variables(tmp_path):
+    snapshot, rules = policy_pair(tmp_path, permission_rank=100, prohibition_rank=0)
+    rules["ontology"].update({
+        "region": {"type": "enum", "values": ["EU", "UK"]},
+        "plan": {"type": "enum", "values": ["basic", "premium"]},
+    })
+    permission, prohibition = rules["rules"]
+    permission["applies_to"] = {"region": ["EU", "UK"], "plan": ["basic", "premium"]}
+    prohibition["applies_to"] = {"region": ["EU"], "plan": ["premium"]}
+
+    open_result = analyze_action(snapshot, rules, "customer", "return", "item", as_of="2026-06-01")
+    assert open_result["status"] == "DEPENDS_ON_CONTEXT"
+    assert open_result["rule_conflict_resolutions"][0]["resolution_basis"] == "RULE_SCOPE_SPECIFICITY"
+    assert analyze_action(snapshot, rules, "customer", "return", "item",
+                          {"region": "EU", "plan": "premium"}, "2026-06-01")["status"] == "ALWAYS_DENIED"
+    assert analyze_action(snapshot, rules, "customer", "return", "item",
+                          {"region": "EU", "plan": "basic"}, "2026-06-01")["status"] == "ALWAYS_ALLOWED"
+    assert analyze_action(snapshot, rules, "customer", "return", "item",
+                          {"region": "UK", "plan": "premium"}, "2026-06-01")["status"] == "ALWAYS_ALLOWED"
+    overlap = analyze_rules(rules, snapshot, as_of="2026-06-01")["opposing_rule_overlaps"][0]
+    assert overlap["resolution_status"] == "RESOLVED_BY_RULE_SCOPE_SPECIFICITY"
+
+
 def test_a_rule_with_mixed_source_dates_or_ranks_is_not_selected(tmp_path):
     (tmp_path / "a.txt").write_text("First source.", encoding="utf-8")
     (tmp_path / "b.txt").write_text("Second source.", encoding="utf-8")
