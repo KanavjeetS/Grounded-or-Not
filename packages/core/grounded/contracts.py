@@ -12,6 +12,7 @@ from grounded.normalization import extract_durations
 from grounded.money import extract_money
 from grounded.dates import extract_dates
 from grounded.conditions import extract_condition_spans
+from grounded.quantities import extract_quantities
 from grounded.surface_markers import extract_surface_markers
 
 
@@ -74,6 +75,16 @@ class CalendarDate(ContractModel):
     span: Span
 
 
+class QuantitySlot(ContractModel):
+    model_config = ConfigDict(extra="forbid")
+
+    value: str = Field(pattern=r"^-?\d+(?:\.\d+)?$")
+    comparator: Literal["<", "<=", ">", ">=", "=="] | None
+    unit: Literal["item", "product", "order", "attempt", "customer", "account", "payment", "person", "user", "claim", "ticket", "percent"] | None
+    text: str = Field(min_length=1)
+    span: Span
+
+
 class Evidence(ContractModel):
     clause: str = Field(min_length=1)
     role: Literal["primary", "exception", "override", "definition", "sibling"]
@@ -103,6 +114,7 @@ class ClaimSlots(ContractModel):
     markers: list[SurfaceMarker] | None = None
     amounts: list[MoneyAmount] | None = None
     dates: list[CalendarDate] | None = None
+    quantities: list[QuantitySlot] | None = None
 
 
 class Claim(ContractModel):
@@ -220,6 +232,13 @@ class GroundedVerificationReport(ContractModel):
                         or date_end > len(self.answer)
                         or self.answer[date_start:date_end] != calendar_date.text):
                     raise ValueError(f"Claim {claim.claim_id!r} date span does not select its exact text.")
+            quantities = claim.slots.quantities if claim.slots and claim.slots.quantities else []
+            for quantity in quantities:
+                quantity_start, quantity_end = quantity.span
+                if (quantity_start > quantity_end or quantity_start < start or quantity_end > end
+                        or quantity_end > len(self.answer)
+                        or self.answer[quantity_start:quantity_end] != quantity.text):
+                    raise ValueError(f"Claim {claim.claim_id!r} quantity span does not select its exact text.")
             if claim.slots is not None:
                 source_conditions = [
                     [offset + start, offset_end + start]
@@ -243,6 +262,9 @@ class GroundedVerificationReport(ContractModel):
                 source_dates = extract_dates(expected_source)
                 for source_date in source_dates:
                     source_date["span"] = [offset + start for offset in source_date["span"]]
+                source_quantities = extract_quantities(expected_source)
+                for source_quantity in source_quantities:
+                    source_quantity["span"] = [offset + start for offset in source_quantity["span"]]
                 actual_durations = []
                 if claim.slots.durations is not None:
                     for item in claim.slots.durations:
@@ -263,6 +285,9 @@ class GroundedVerificationReport(ContractModel):
                 actual_dates = [item.model_dump(mode="json") for item in claim.slots.dates or []]
                 if claim.slots.dates is not None and actual_dates != source_dates:
                     raise ValueError(f"Claim {claim.claim_id!r} date slots are incomplete or inconsistent with source text.")
+                actual_quantities = [item.model_dump(mode="json") for item in claim.slots.quantities or []]
+                if claim.slots.quantities is not None and actual_quantities != source_quantities:
+                    raise ValueError(f"Claim {claim.claim_id!r} quantity slots are incomplete or inconsistent with source text.")
         return self
 
 

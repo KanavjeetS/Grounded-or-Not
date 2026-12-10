@@ -171,6 +171,12 @@ def check(
             if slots.get("dates"):
                 dates = ", ".join(f"{item['text']} → {item['value']}" for item in slots["dates"])
                 typer.echo(f"Normalized dates: {dates}")
+            if slots.get("quantities"):
+                quantities = ", ".join(
+                    f"{item['text']} → {f'{item['comparator']} ' if item['comparator'] else ''}{item['value']} {item['unit'] or ''}".strip()
+                    for item in slots["quantities"]
+                )
+                typer.echo(f"Normalized quantities: {quantities}")
             if retrieval := claim.get("candidate_retrieval"):
                 typer.echo(f"Policy candidates: {retrieval['total_clauses']} paragraphs ({retrieval['status']}).")
     raise typer.Exit(check_exit_code(report["answer_verdict"], fail_on))

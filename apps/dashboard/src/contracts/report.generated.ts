@@ -28,6 +28,7 @@ export type Claim = {
     markers?: SlotMarker[];
     amounts?: MoneyAmount[];
     dates?: CalendarDate[];
+    quantities?: QuantitySlot[];
     [k: string]: unknown;
   };
   confidence?: number;
@@ -124,6 +125,26 @@ export interface MoneyAmount {
 }
 export interface CalendarDate {
   value: string;
+  text: string;
+  span: Span1;
+}
+export interface QuantitySlot {
+  value: string;
+  comparator: "<" | "<=" | ">" | ">=" | "==" | null;
+  unit:
+    | "item"
+    | "product"
+    | "order"
+    | "attempt"
+    | "customer"
+    | "account"
+    | "payment"
+    | "person"
+    | "user"
+    | "claim"
+    | "ticket"
+    | "percent"
+    | null;
   text: string;
   span: Span1;
 }

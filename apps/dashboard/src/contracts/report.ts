@@ -70,6 +70,13 @@ function hasExactCodePointSpans(value: GroundedVerificationReport): string | nul
         return `claims[${claimIndex}].slots.dates[${dateIndex}].span`;
       }
     }
+    for (const [quantityIndex, quantity] of (claim.slots?.quantities ?? []).entries()) {
+      const [quantityStart, quantityEnd] = quantity.span as [number, number];
+      if (quantityStart > quantityEnd || quantityStart < start || quantityEnd > end ||
+          quantityEnd > answer.length || answer.slice(quantityStart, quantityEnd).join('') !== quantity.text) {
+        return `claims[${claimIndex}].slots.quantities[${quantityIndex}].span`;
+      }
+    }
   }
   return null;
 }

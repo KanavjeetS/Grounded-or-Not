@@ -14,6 +14,7 @@ from grounded.normalization import extract_durations
 from grounded.money import extract_money
 from grounded.dates import extract_dates
 from grounded.conditions import extract_condition_spans
+from grounded.quantities import extract_quantities
 from grounded.policy import text_paragraphs
 from grounded.replay import report_hash
 from grounded.aggregation import aggregate_answer
@@ -22,7 +23,7 @@ from grounded.contracts import validate_report, validate_request
 from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import guard_segmentation
 
-PIPELINE_VERSION = "0.17.0-condition-source-spans"
+PIPELINE_VERSION = "0.18.0-typed-quantity-slots"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -78,6 +79,7 @@ def verify(answer: str, policy: str, question: str = "", *,
         condition_spans = [
             [offset + start, end + start] for offset, end in extract_condition_spans(text)
         ]
+        quantities = extract_quantities(text)
         for duration in durations:
             duration["span"] = [offset + start for offset in duration["span"]]
             if duration["anchor_span"] is not None:
@@ -88,12 +90,14 @@ def verify(answer: str, policy: str, question: str = "", *,
             amount["span"] = [offset + start for offset in amount["span"]]
         for calendar_date in dates:
             calendar_date["span"] = [offset + start for offset in calendar_date["span"]]
+        for quantity in quantities:
+            quantity["span"] = [offset + start for offset in quantity["span"]]
         claim: dict[str, Any] = {
             "claim_id": f"c{index}", "text": text, "claim_kind": claim_kind,
             "classification_method": classification_method, "answer_span": [start, end],
             "condition_spans": condition_spans,
             "verdict": "ABSTAIN" if checkworthy else "NOT_CHECKWORTHY",
-            "materiality": None, "slots": {"durations": durations, "markers": markers, "amounts": amounts, "dates": dates}, "evidence": [],
+            "materiality": None, "slots": {"durations": durations, "markers": markers, "amounts": amounts, "dates": dates, "quantities": quantities}, "evidence": [],
         }
         if checkworthy:
             claim["no_evidence_reason"] = "Policy compilation and evidence verification are not available yet."
