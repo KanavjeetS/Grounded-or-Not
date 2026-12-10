@@ -180,6 +180,39 @@ def test_invalid_or_uncertain_inputs_abstain_or_fail(inputs, monkeypatch):
     assert diagnose_claim(snapshot, rules, claim, registry)["diagnostic_verdict"] == "ABSTAIN"
 
 
+def test_required_fact_conflict_returns_deletion_minimal_clause_core(inputs):
+    snapshot, rules, registry, claim = inputs
+    rules["ontology"]["switch"] = {"type": "boolean"}
+    permission = rules["rules"][0]
+    conflicting_true = deepcopy(permission)
+    conflicting_true.update({"rule_id": "refunds/R-true", "conditions": [
+        {"var": "switch", "op": "==", "value": True}], "exceptions": []})
+    conflicting_false = deepcopy(permission)
+    conflicting_false.update({"rule_id": "refunds/R-false", "conditions": [
+        {"var": "switch", "op": "==", "value": False}], "exceptions": []})
+    redundant = deepcopy(permission)
+    redundant.update({"rule_id": "refunds/R-redundant", "conditions": [
+        {"var": "days_since_delivery", "op": "<=", "value": 14,
+         "unit": "calendar_day", "anchor": "delivery"}], "exceptions": []})
+    rules["rules"] = [conflicting_true, conflicting_false, redundant]
+    registry["conditions"] = [
+        {"rule_id": "refunds/R-true", "condition_index": 0},
+        {"rule_id": "refunds/R-false", "condition_index": 0},
+        {"rule_id": "refunds/R-redundant", "condition_index": 0},
+    ]
+
+    result = diagnose_claim(snapshot, rules, claim, registry)
+
+    assert result["diagnostic_verdict"] == "ABSTAIN"
+    assert result["conflict_core"]["method"] == "deletion_minimization"
+    assert result["conflict_core"]["minimality_proven"] is True
+    assert result["conflict_core"]["ontology_constraints_included"] is True
+    assert [item["reference"]["rule_id"] for item in result["conflict_core"]["items"]] == [
+        "refunds/R-true", "refunds/R-false",
+    ]
+    assert result["conflict_core"]["source_clauses"] == [rules["rules"][0]["source"][0]["clause"]]
+
+
 def test_cli_and_api_match(inputs, tmp_path):
     snapshot, rules, registry, claim = inputs
     registry["alternatives"] = [{"conditions": [{"rule_id": "refunds/R-4.2", "condition_index": 1}], "segments": []}]

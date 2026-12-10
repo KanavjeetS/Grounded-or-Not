@@ -44,6 +44,8 @@ An opt-in Tier A path now uses a pinned local spaCy dependency parser for a narr
 
 **Gate 2.** SME rule faithfulness ≥ 0.97, ontology-link precision ≥ 0.98, and material condition-omission recall ≥ 0.95. Block production publication if approval, integrity, or generated regression checks fail. Verify snapshot rollback and historical replay, and measure reviewer minutes per policy page.
 
+The structured claim diagnostic now emits a deterministic minimized core of required registry facts when they are inconsistent in the ontology, mapped to their source clause IDs and marked with whether minimality was proven. Natural-language binding, complete source coverage, and SME review remain necessary before this trace can drive production decisions.
+
 ## Phase 3 — Enterprise service and operations, weeks 19–26
 
 - **Service and interfaces.** Harden synchronous REST and gRPC, reports and snapshots, idempotency, quotas, and tier-specific worker queues. Deliver Python and TypeScript SDKs and GitHub Actions and GitLab CI examples. Back the service with Postgres, Qdrant, Valkey, and object storage. Provide a local `grounded serve` workflow and signed service images.

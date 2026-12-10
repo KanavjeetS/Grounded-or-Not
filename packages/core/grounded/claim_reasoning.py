@@ -171,10 +171,14 @@ def diagnose_claim(
         result["nested_exception_mapping"] = "complete_for_active_paths"
 
     symbolic = SymbolicPolicy(ontology)
-    required_terms: list[Any] = [
-        symbolic.predicate({"conditions": [condition]})
-        for condition in required_conditions + required_segments
-    ]
+    required_terms: list[Any] = []
+    required_term_sources: list[dict[str, Any]] = []
+    for reference, condition in zip(registry["conditions"], required_conditions):
+        required_terms.append(symbolic.predicate({"conditions": [condition]}))
+        required_term_sources.append({"kind": "required_condition", "reference": reference})
+    for reference, condition in zip(registry.get("segments", []), required_segments):
+        required_terms.append(symbolic.predicate({"conditions": [condition]}))
+        required_term_sources.append({"kind": "required_segment", "reference": reference})
     alternative_term: Any | None = (
         z3.Or([symbolic.predicate({"conditions": group}) for group in alternatives])
         if alternatives
@@ -182,10 +186,45 @@ def diagnose_claim(
     )
     if alternative_term is not None:
         required_terms.append(alternative_term)
-    required_terms.extend(z3.Not(symbolic.predicate(active[identifier])) for identifier in sorted(registry["exception_ids"]))
+        required_term_sources.append({"kind": "required_alternatives", "references": registry["alternatives"]})
+    for identifier in sorted(registry["exception_ids"]):
+        required_terms.append(z3.Not(symbolic.predicate(active[identifier])))
+        required_term_sources.append({"kind": "required_exception_absence", "rule_id": identifier})
     registry_status, _ = symbolic.check(*required_terms)
     if registry_status == z3.unsat:
-        return {**result, "diagnostic_verdict": "ABSTAIN", "reason": "Required facts are mutually inconsistent within the ontology."}
+        # Remove redundant registry facts one at a time. The solver status says
+        # whether deletion-minimality was proven; ontology bounds remain active.
+        core_indices = list(range(len(required_terms)))
+        minimality_proven = True
+        for index in tuple(core_indices):
+            candidate_indices = [item for item in core_indices if item != index]
+            candidate_status, _ = symbolic.check(*(required_terms[item] for item in candidate_indices))
+            if candidate_status == z3.unsat:
+                core_indices = candidate_indices
+            elif candidate_status == z3.unknown:
+                minimality_proven = False
+        core_items: list[dict[str, Any]] = []
+        core_clauses: set[str] = set()
+        for index in core_indices:
+            item = required_term_sources[index]
+            if item["kind"] == "required_condition":
+                rule_ids = [item["reference"]["rule_id"]]
+            elif item["kind"] == "required_segment":
+                rule_ids = [item["reference"]["rule_id"]]
+            elif item["kind"] == "required_alternatives":
+                rule_ids = [reference["rule_id"] for group in item["references"]
+                            for field in ("conditions", "segments") for reference in group.get(field, [])]
+            else:
+                rule_ids = [item["rule_id"]]
+            source_clauses = sorted({source["clause"] for rule_id in rule_ids
+                                     for source in active[rule_id]["source"]})
+            core_clauses.update(source_clauses)
+            core_items.append({**item, "source_clauses": source_clauses})
+        return {**result, "diagnostic_verdict": "ABSTAIN",
+                "reason": "Required facts are mutually inconsistent within the ontology.",
+                "conflict_core": {"method": "deletion_minimization", "minimality_proven": minimality_proven,
+                                  "ontology_constraints_included": True,
+                                  "items": core_items, "source_clauses": sorted(core_clauses)}}
     if registry_status == z3.unknown:
         return {**result, "diagnostic_verdict": "ABSTAIN", "reason": "The solver could not validate required facts within its resource limit."}
 
