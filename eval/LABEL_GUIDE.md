@@ -1,6 +1,6 @@
 # Claim and answer label guide
 
-This guide defines the working labels used by the synthetic refund suite and by reviewer-agreement files. It is a starting annotation protocol, not a claim that the current verifier can reliably assign these labels. The live verifier recognizes only exact standalone English pleasantries from a small allowlist as `NOT_CHECKWORTHY`; all other candidates abstain. Human labels and model outputs must remain separate.
+This guide defines the working labels used by the synthetic refund suite and by reviewer-agreement files. It is a starting annotation protocol, not a claim that the current verifier can reliably assign these labels. The live verifier recognizes only exact standalone English greetings, empathy, and procedural filler from a small allowlist as `NOT_CHECKWORTHY`; all other candidates abstain. Human labels and model outputs must remain separate.
 
 ## Claim labels
 
@@ -41,4 +41,4 @@ The comparison tool checks supplied hashes and unique reviewer IDs but does not 
 
 ## Synthetic suite and current system behavior
 
-`eval/suites/refunds-canonical.yaml` contains fourteen hand-written regression cases, including one replay case that is skipped until the two-replica replay harness exists. These labels illustrate coverage and expected distinctions; they are not independent human annotations or a representative quality sample. The captured local smoke baseline predates the pleasantry allowlist and reports `NEEDS_REVIEW` on all thirteen evaluated cases. This is a reproducible limitation report, not quality or release evidence.
+`eval/suites/refunds-canonical.yaml` contains fourteen hand-written regression cases, including one replay case that is skipped until the two-replica replay harness exists. These labels illustrate coverage and expected distinctions; they are not independent human annotations or a representative quality sample. The captured local smoke baseline predates the conversational allowlist and reports `NEEDS_REVIEW` on all thirteen evaluated cases. This is a reproducible limitation report, not quality or release evidence.

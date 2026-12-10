@@ -8,7 +8,7 @@ from hashlib import sha256
 import json
 from typing import Any
 
-from grounded.checkworthiness import is_standalone_pleasantry
+from grounded.checkworthiness import is_standalone_nonclaim_phrase
 from grounded.normalization import extract_durations
 from grounded.policy import text_paragraphs
 from grounded.replay import report_hash
@@ -16,7 +16,7 @@ from grounded.aggregation import aggregate_answer
 from grounded.segmentation import segment_answer
 from grounded.contracts import validate_report, validate_request
 
-PIPELINE_VERSION = "0.7.0-pleasantry-checkworthiness"
+PIPELINE_VERSION = "0.8.0-conversational-filter"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -63,7 +63,7 @@ def verify(answer: str, policy: str, question: str = "", *,
     retrieval_attached = False
     for index, (start, end) in enumerate(segmentation["spans"], start=1):
         text = answer[start:end]
-        checkworthy = not is_standalone_pleasantry(text)
+        checkworthy = not is_standalone_nonclaim_phrase(text)
         durations = extract_durations(text)
         for duration in durations:
             duration["span"] = [offset + start for offset in duration["span"]]
