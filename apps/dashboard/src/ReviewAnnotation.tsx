@@ -219,6 +219,18 @@ export default function ReviewAnnotation() {
           <p className="label">CLAIM {index + 1} OF {dataset?.claims.length}</p>
           <p className="sub">{claim.case_id} / {claim.claim_id}</p>
           <blockquote className="annotation-claim">{claim.claim_text}</blockquote>
+          <details className="annotation-guide"><summary>Label definitions</summary>
+            <dl>
+              <dt>SUPPORTED</dt><dd>Policy supports the claim with its stated conditions, scope, and context.</dd>
+              <dt>CONDITION_OMITTED</dt><dd>The policy supports the proposition only under a material condition that the answer leaves out.</dd>
+              <dt>CONTRADICTED</dt><dd>The claim conflicts with an applicable policy rule, resolved exception, override, or explicit limit.</dd>
+              <dt>UNSUPPORTED</dt><dd>Policy evidence does not support the claim, and no applicable rule establishes a contradiction.</dd>
+              <dt>OFF_TOPIC</dt><dd>The claim is outside the policy question or subject being evaluated.</dd>
+              <dt>NOT_CHECKWORTHY</dt><dd>The text makes no factual or policy proposition to verify, such as a standalone pleasantry.</dd>
+              <dt>ABSTAIN</dt><dd>Missing, ambiguous, or conflicting evidence prevents a defensible label.</dd>
+            </dl>
+            <p className="sub">Do not infer contradiction from silence. Keep material conditions attached to the claims they qualify. When evidence or applicability is uncertain, abstain.</p>
+          </details>
           <p className="sub">Choose one label. Keyboard shortcuts: 1–7 labels, ← previous, → next.</p>
           <div className="annotation-labels">{LABELS.map((label, labelIndex) => <button type="button" key={label}
             aria-pressed={saved?.label === label} disabled={busy || !reviewerId.trim()} onClick={() => void labelClaim(label)}>
