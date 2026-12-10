@@ -14,9 +14,13 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
     name: 'frozen-claims.json', mimeType: 'application/json', buffer: Buffer.from(datasetText, 'utf8'),
   });
   await expect(page.getByText('CLAIM 1 OF 2')).toBeVisible();
-  await page.getByLabel('REVIEWER ID').fill('sme-a');
   const queue = page.getByLabel('Claim annotation queue');
   await queue.focus();
+  const firstLabel = page.getByRole('button', { name: /1 SUPPORTED/ });
+  await page.keyboard.press('1');
+  await expect(firstLabel).toHaveAttribute('aria-pressed', 'false');
+  await page.getByLabel('REVIEWER ID').fill('sme-a');
+  await firstLabel.focus();
   await page.keyboard.press('1');
   await expect(page.getByLabel('REVIEWER ID')).toHaveAttribute('readonly', '');
   await page.keyboard.press('ArrowRight');

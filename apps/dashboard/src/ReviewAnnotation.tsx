@@ -145,7 +145,7 @@ export default function ReviewAnnotation() {
   }
 
   function handleKeys(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (event.target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(event.target.tagName)) return;
+    if (event.target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) return;
     if (/^[1-7]$/.test(event.key)) {
       event.preventDefault();
       void labelClaim(LABELS[Number(event.key) - 1]);
