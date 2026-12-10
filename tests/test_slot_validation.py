@@ -140,6 +140,10 @@ def test_closed_duration_range_works_through_cli_and_api(tmp_path):
     assert {item["$ref"].rsplit("/", 1)[-1] for item in request_schema["claim"]["anyOf"]} == {
         "ScalarDurationPredicate", "RangeDurationPredicate",
     }
+    range_schema = openapi["components"]["schemas"]["RangeDurationPredicate"]["properties"]["range"]
+    assert range_schema["description"] == "Ordered inclusive minimum and maximum whole-day values."
+    assert all(item["minimum"] == 0 and item["maximum"] == 1_000_000_000_000
+               for item in range_schema["prefixItems"])
     response_schema_ref = openapi["paths"]["/v1/duration-comparison"]["post"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
     response_schema = openapi["components"]["schemas"][response_schema_ref.rsplit("/", 1)[-1]]
     assert set(response_schema["properties"]["status"]["enum"]) == {

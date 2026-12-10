@@ -6,7 +6,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 from starlette.responses import Response
 import os
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 import yaml
 
 from grounded.verifier import verify
@@ -54,7 +54,10 @@ class ScalarDurationPredicate(BaseModel):
 class RangeDurationPredicate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     variable: str = Field(min_length=1, max_length=200)
-    range: tuple[StrictInt, StrictInt]
+    range: tuple[
+        Annotated[StrictInt, Field(ge=0, le=1_000_000_000_000)],
+        Annotated[StrictInt, Field(ge=0, le=1_000_000_000_000)],
+    ] = Field(description="Ordered inclusive minimum and maximum whole-day values.")
     unit: Literal["calendar_day", "business_day"]
     comparator: Literal[None]
     anchor: str | None = Field(min_length=1, max_length=200)
