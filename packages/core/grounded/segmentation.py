@@ -15,7 +15,8 @@ _DEPENDENT_START = re.compile(
     r"this|that|these|those|it|its|they|their|them|he|she|his|her|which|who|where|"
     r"and|or|also|therefore|instead|subject|provided|as\s+long\s+as)\b", re.IGNORECASE)
 _CROSS_SENTENCE_REFERENCE = re.compile(
-    r"\b(?:this|that|these|those|it|its|they|their|them|he|she|his|her|which|who)\b",
+    r"\b(?:i|me|my|mine|we|us|our|ours|you|your|yours|this|that|these|those|"
+    r"it|its|they|their|them|he|she|his|her|which|who)\b",
     re.IGNORECASE,
 )
 _LIMIT = 32
@@ -42,8 +43,8 @@ def segment_answer(answer: str) -> dict[str, Any]:
     if len(spans) == 1:
         return {"method": "full_answer_fallback", "reason": "No independent sentence boundary was selected.", "spans": [[0, len(answer)]]}
     if any(_CROSS_SENTENCE_REFERENCE.search(answer[candidate_start:candidate_end])
-           for candidate_start, candidate_end in spans[1:]):
+           for candidate_start, candidate_end in spans):
         return {"method": "full_answer_fallback",
-                "reason": "A later sentence contains a reference that may depend on earlier answer context.",
+                "reason": "A sentence contains a reference that may depend on customer or answer context.",
                 "spans": [[0, len(answer)]]}
     return {"method": "provisional_sentence_boundaries", "reason": "Sentence candidates have not been semantically verified.", "spans": spans}
