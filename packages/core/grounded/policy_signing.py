@@ -148,7 +148,7 @@ def create_publication(
     root = merkle_root(snapshot, rule_set)
     verified = _verify_approvals(bundle_hash, root, approvals, keyring, rule_set)
     artifact: dict[str, Any] = {
-        "schema_version": "1.0", "status": "published", "bundle_hash": bundle_hash, "merkle_root": root,
+        "schema_version": "1.1", "status": "published", "bundle_hash": bundle_hash, "merkle_root": root,
         "snapshot": snapshot, "rules": rule_set, "as_of": as_of, "approvals": verified,
     }
     try:
@@ -166,8 +166,8 @@ def verify_publication(artifact: object, keyring: object) -> dict[str, Any]:
         "schema_version", "status", "bundle_hash", "merkle_root", "snapshot", "rules", "as_of", "approvals", "publication_hash",
     }:
         raise ValueError("Published artifact has an invalid root object or fields.")
-    if artifact["schema_version"] != "1.0" or artifact["status"] != "published":
-        raise ValueError("Expected a version 1.0 published policy artifact.")
+    if artifact["schema_version"] != "1.1" or artifact["status"] != "published":
+        raise ValueError("Expected a version 1.1 published policy artifact.")
     claimed_publication_hash = artifact["publication_hash"]
     if not isinstance(claimed_publication_hash, str) or not _HASH_PATTERN.fullmatch(claimed_publication_hash):
         raise ValueError("Published artifact has an invalid publication hash.")

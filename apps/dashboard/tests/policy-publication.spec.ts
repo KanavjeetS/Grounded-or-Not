@@ -5,7 +5,7 @@ const rules = { rules: [{ rule_id: 'refunds/R-4.2' }] };
 const approvals = { schema_version: '0.1', bundle_hash: 'sha256:abc', approvals: [] };
 const keyring = { reviewers: {} };
 const publication = { publication_hash: 'sha256:def', bundle_hash: 'sha256:abc', merkle_root: 'sha256:123',
-  status: 'published', snapshot: { snapshot_id: 'refunds@draft' }, rules };
+  schema_version: '1.1', status: 'published', snapshot: { snapshot_id: 'refunds@draft' }, rules };
 let activePublication = 'sha256:old';
 const history = [
   { sequence: 1, action: 'publish', publication_hash: 'sha256:old', recorded_at: '2026-12-09T12:00:00Z', event_hash: 'sha256:event1' },
