@@ -4,6 +4,32 @@ import { readFileSync } from 'node:fs';
 const sampleReportPath = new URL('../../../packages/core/grounded/sample_report.json', import.meta.url);
 const answerVerdicts = ['GROUNDED', 'PARTIALLY_GROUNDED', 'POLICY_VIOLATION', 'NEEDS_REVIEW'] as const;
 
+test('renders a structured duration range from the verification API', async ({ page }) => {
+  await page.route('**/v1/verify', async route => {
+    const report = JSON.parse(readFileSync(sampleReportPath, 'utf8')) as Record<string, unknown>;
+    const claims = report.claims as Array<{ slots?: unknown }>;
+    claims[0].slots = { durations: [{ range: [5, 7], unit: 'calendar_day', comparator: null,
+      anchor: null, span: [0, 8], anchor_span: null, text: '5–7 days' }] };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(report) });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Check answer' }).click();
+  await expect(page.locator('.slots')).toContainText('5–7');
+});
+
+test('rejects a reversed duration range from the verification API', async ({ page }) => {
+  await page.route('**/v1/verify', async route => {
+    const report = JSON.parse(readFileSync(sampleReportPath, 'utf8')) as Record<string, unknown>;
+    const claims = report.claims as Array<{ slots?: unknown }>;
+    claims[0].slots = { durations: [{ range: [7, 5], unit: 'calendar_day', comparator: null,
+      anchor: null, span: [0, 8], anchor_span: null, text: '7–5 days' }] };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(report) });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Check answer' }).click();
+  await expect(page.getByRole('alert')).toContainText('invalid report at claims.slots.durations.range');
+});
+
 test('renders the shared, schema-validated sample report', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Example result' })).toBeVisible();

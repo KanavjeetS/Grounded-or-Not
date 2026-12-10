@@ -25,13 +25,22 @@ class ContractModel(BaseModel):
 class Duration(ContractModel):
     model_config = ConfigDict(extra="forbid")
 
-    value: int = Field(ge=0)
+    value: int | None = Field(default=None, ge=0)
+    range: Span | None = None
     unit: Literal["calendar_day", "business_day"]
     comparator: Literal["<", "<=", ">", ">=", "=="] | None
     anchor: Literal["delivery", "purchase", "request", "order"] | None
     span: Span
     anchor_span: Span | None
     text: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def exactly_one_value_form(self) -> "Duration":
+        if (self.value is None) == (self.range is None):
+            raise ValueError("A duration needs exactly one of value or range.")
+        if self.range is not None and self.range[0] > self.range[1]:
+            raise ValueError("A duration range must be ordered from minimum to maximum.")
+        return self
 
 
 class Evidence(ContractModel):

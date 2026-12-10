@@ -48,6 +48,29 @@ export type Claim = {
  * @maxItems 2
  */
 export type Span = [unknown, unknown];
+export type Duration =
+  | {
+      value: number;
+      unit: "calendar_day" | "business_day";
+      comparator: "<" | "<=" | ">" | ">=" | "==" | null;
+      anchor: "delivery" | "purchase" | "request" | "order" | null;
+      span: Span;
+      anchor_span: Span | null;
+      text: string;
+    }
+  | {
+      /**
+       * @minItems 2
+       * @maxItems 2
+       */
+      range: [number, number];
+      unit: "calendar_day" | "business_day";
+      comparator: "<" | "<=" | ">" | ">=" | "==" | null;
+      anchor: "delivery" | "purchase" | "request" | "order" | null;
+      span: Span;
+      anchor_span: Span | null;
+      text: string;
+    };
 
 export interface GroundedVerificationReport {
   schema_version: "2.0";
@@ -64,15 +87,6 @@ export interface GroundedVerificationReport {
   missing_required_facts: Finding[];
   provenance: Provenance;
   [k: string]: unknown;
-}
-export interface Duration {
-  value: number;
-  unit: "calendar_day" | "business_day";
-  comparator: "<" | "<=" | ">" | ">=" | "==" | null;
-  anchor: "delivery" | "purchase" | "request" | "order" | null;
-  span: Span;
-  anchor_span: Span | null;
-  text: string;
 }
 export interface Evidence {
   clause: string;

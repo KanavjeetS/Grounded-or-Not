@@ -19,18 +19,36 @@
   "$defs": {
     "span": {"type": "array", "prefixItems": [{"type": "integer", "minimum": 0}, {"type": "integer", "minimum": 0}], "minItems": 2, "maxItems": 2},
     "duration": {
-      "type": "object",
-      "required": ["value", "unit", "comparator", "anchor", "span", "anchor_span", "text"],
-      "properties": {
-        "value": {"type": "integer", "minimum": 0},
-        "unit": {"enum": ["calendar_day", "business_day"]},
-        "comparator": {"enum": ["<", "<=", ">", ">=", "==", null]},
-        "anchor": {"enum": ["delivery", "purchase", "request", "order", null]},
-        "span": {"$ref": "#/$defs/span"},
-        "anchor_span": {"anyOf": [{"$ref": "#/$defs/span"}, {"type": "null"}]},
-        "text": {"type": "string", "minLength": 1}
-      },
-      "additionalProperties": false
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["value", "unit", "comparator", "anchor", "span", "anchor_span", "text"],
+          "properties": {
+            "value": {"type": "integer", "minimum": 0},
+            "unit": {"enum": ["calendar_day", "business_day"]},
+            "comparator": {"enum": ["<", "<=", ">", ">=", "==", null]},
+            "anchor": {"enum": ["delivery", "purchase", "request", "order", null]},
+            "span": {"$ref": "#/$defs/span"},
+            "anchor_span": {"anyOf": [{"$ref": "#/$defs/span"}, {"type": "null"}]},
+            "text": {"type": "string", "minLength": 1}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["range", "unit", "comparator", "anchor", "span", "anchor_span", "text"],
+          "properties": {
+            "range": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2},
+            "unit": {"enum": ["calendar_day", "business_day"]},
+            "comparator": {"enum": ["<", "<=", ">", ">=", "==", null]},
+            "anchor": {"enum": ["delivery", "purchase", "request", "order", null]},
+            "span": {"$ref": "#/$defs/span"},
+            "anchor_span": {"anyOf": [{"$ref": "#/$defs/span"}, {"type": "null"}]},
+            "text": {"type": "string", "minLength": 1}
+          },
+          "additionalProperties": false
+        }
+      ]
     },
     "evidence": {
       "type": "object",

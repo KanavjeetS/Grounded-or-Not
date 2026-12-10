@@ -25,10 +25,21 @@ _DURATION = re.compile(
     rf"(?<![\w.\-−–—])(?P<number>{_NUMBER})\s+(?:(?P<basis>business|calendar)\s+)?(?P<unit>days?|weeks?)\b",
     re.IGNORECASE,
 )
+_RANGE_DURATION = re.compile(
+    rf"(?<![\w.\-−–—])(?P<lower>{_NUMBER})\s*(?P<separator>[-−–—]|to|through)\s*"
+    rf"(?P<upper>{_NUMBER})\s+(?:(?P<basis>business|calendar)\s+)?(?P<unit>days?|weeks?)\b",
+    re.IGNORECASE,
+)
+_BETWEEN_DURATION = re.compile(
+    rf"\bbetween\s+(?P<lower>{_NUMBER})\s+and\s+(?P<upper>{_NUMBER})\s+"
+    rf"(?:(?P<basis>business|calendar)\s+)?(?P<unit>days?|weeks?)\b",
+    re.IGNORECASE,
+)
 _COMPARATOR = re.compile(
     r"\b(?P<term>within|up\s+to|at\s+most|at\s+least|more\s+than|less\s+than|over|under|exactly)\s*$",
     re.IGNORECASE,
 )
+_RANGE_NEGATION = re.compile(r"\b(?:not|never|no|no\s+more\s+than|no\s+less\s+than)\s*$", re.IGNORECASE)
 _COMPARATORS = {"within": "<=", "up to": "<=", "at most": "<=", "at least": ">=",
                 "more than": ">", "less than": "<", "over": ">", "under": "<", "exactly": "=="}
 _ANCHOR = re.compile(r"\s+(?:of|from|after)\s+(?:the\s+)?(?P<anchor>delivery|purchase|request|order)\b", re.IGNORECASE)
@@ -45,9 +56,48 @@ def _number(text: str) -> int:
 
 
 def extract_durations(text: str) -> list[dict[str, Any]]:
-    """Extract simple day and week durations without inferring missing facts."""
+    """Extract explicit day and week durations without inferring missing facts."""
     durations = []
+    covered_ranges: list[tuple[int, int]] = []
+    range_matches = list(_RANGE_DURATION.finditer(text)) + list(_BETWEEN_DURATION.finditer(text))
+    for match in sorted(range_matches, key=lambda item: item.start()):
+        prefix = text[max(0, match.start() - 80):match.start()]
+        if _COMPARATOR.search(prefix) or _RANGE_NEGATION.search(prefix):
+            continue
+        lower_text, upper_text = match.group("lower"), match.group("upper")
+        if any(value.isdigit() and len(value) > 12 for value in (lower_text, upper_text)):
+            continue
+        lower, upper = _number(lower_text), _number(upper_text)
+        if lower > upper:
+            continue
+        basis = (match.group("basis") or "calendar").lower()
+        unit = match.group("unit").lower()
+        if unit.startswith("week") and basis == "business":
+            continue
+        factor = 7 if unit.startswith("week") else 1
+        lower, upper = lower * factor, upper * factor
+        start = match.start()
+        anchor = None
+        anchor_span = None
+        anchor_match = _ANCHOR.match(text, match.end())
+        ambiguous_anchor = r"\s+(?:or\b|and\s+(?:the\s+)?(?:delivery|purchase|request|order)\b)"
+        if anchor_match and not re.match(ambiguous_anchor, text[anchor_match.end():], re.IGNORECASE):
+            anchor = anchor_match.group("anchor").lower()
+            anchor_span = list(anchor_match.span("anchor"))
+        durations.append({
+            "range": [lower, upper],
+            "unit": "business_day" if basis == "business" else "calendar_day",
+            "comparator": None,
+            "anchor": anchor,
+            "span": [start, match.end()],
+            "anchor_span": anchor_span,
+            "text": text[start:match.end()],
+        })
+        covered_ranges.append((match.start(), match.end()))
+
     for match in _DURATION.finditer(text):
+        if any(start <= match.start() < end for start, end in covered_ranges):
+            continue
         prefix = text[max(0, match.start() - 80):match.start()]
         # Do not turn the final number of a range or a negative number into a
         # standalone deadline. Range and negation binding need separate analysis.

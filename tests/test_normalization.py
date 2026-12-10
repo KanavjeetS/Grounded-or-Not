@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from jsonschema import Draft202012Validator
 
+from grounded.contracts import validate_report
 from grounded.normalization import extract_durations
 from grounded.verifier import verify
 
@@ -38,11 +39,38 @@ def test_multiple_durations_keep_unicode_codepoint_offsets():
     Draft202012Validator(schema).validate(report)
 
 
+@pytest.mark.parametrize("text,expected,unit,anchor", [
+    ("Refunds take 5–7 business days of delivery.", [5, 7], "business_day", "delivery"),
+    ("Refunds take 5 - 7 days from purchase.", [5, 7], "calendar_day", "purchase"),
+    ("Refunds take five to seven days after the request.", [5, 7], "calendar_day", "request"),
+    ("Refunds take between five and seven days.", [5, 7], "calendar_day", None),
+    ("Refunds take 1 to 2 weeks.", [7, 14], "calendar_day", None),
+])
+def test_duration_ranges_preserve_full_surface_and_offsets(text, expected, unit, anchor):
+    duration, = extract_durations(text)
+    assert duration["range"] == expected
+    assert "value" not in duration
+    assert duration["unit"] == unit
+    assert duration["comparator"] is None
+    assert duration["anchor"] == anchor
+    assert text[slice(*duration["span"])] == duration["text"]
+    if anchor:
+        assert text[slice(*duration["anchor_span"])].lower() == anchor
+    report = verify(text, "Example policy")
+    assert report["claims"][0]["slots"]["durations"] == [duration]
+    schema = json.loads((Path(__file__).resolve().parents[1] / "schemas/report.schema.json").read_text(encoding="utf-8"))
+    Draft202012Validator(schema).validate(report)
+    report["claims"][0]["slots"]["durations"][0]["range"] = [expected[1], expected[0]]
+    with pytest.raises(ValueError, match="ordered"):
+        validate_report(report)
+
+
 @pytest.mark.parametrize("text", [
-    "Refunds take 5–7 business days.", "Refunds take 5 - 7 days.",
-    "Refunds take between five and seven days.", "Refunds take 5 or 7 days.",
+    "Refunds take 5 or 7 days.", "Refunds take 7–5 business days.",
     "Refunds take 1.5 days.", "Refunds take minus 3 days.",
     "Not within 14 days.", "Refunds take two business weeks.",
+    "Not between five and seven days.", "No more than 5–7 days.",
+    "Not 5–7 days.", "Within 5–7 days.",
     "Refunds take 9999999999999999999999 days.",
 ])
 def test_ambiguous_or_unsupported_duration_is_not_invented(text):
