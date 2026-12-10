@@ -164,11 +164,10 @@ def test_replay_rejects_duplicate_keys_in_saved_report(tmp_path):
     assert "Traceback" not in result.stderr
 
 
-def test_object_file_inputs_reject_non_object_roots_without_tracebacks(tmp_path):
+def test_object_file_inputs_reject_malformed_documents_without_tracebacks(tmp_path):
     snapshot = ROOT / "examples/refunds/refund-snapshot.json"
     answer = ROOT / "examples/refunds/answer-30-days.txt"
     bad = tmp_path / "not-an-object.json"
-    bad.write_text("[]", encoding="utf-8")
     out = tmp_path / "index"
 
     commands = [
@@ -188,7 +187,18 @@ def test_object_file_inputs_reject_non_object_roots_without_tracebacks(tmp_path)
         ["compare-reviews", str(bad), str(bad)],
         ["compare-duration", "--claim", str(bad), "--policy", str(ROOT / "examples/refunds/duration-policy-14.json")],
     ]
-    for args in commands:
-        result = CliRunner().invoke(app, args)
-        assert result.exit_code == 2, (args, result.stdout, result.stderr)
-        assert "Traceback" not in result.stderr, (args, result.stderr)
+    malformed_documents = [
+        ("array root", b"[]"),
+        ("scalar root", b"null"),
+        ("missing required fields", b"{}"),
+        ("wrong field type", b'{"schema_version":[]}'),
+        ("truncated JSON", b'{"status":'),
+        ("non-standard numeric constant", b'{"score":NaN}'),
+        ("invalid UTF-8", b"\xff"),
+    ]
+    for description, payload in malformed_documents:
+        bad.write_bytes(payload)
+        for args in commands:
+            result = CliRunner().invoke(app, args)
+            assert result.exit_code == 2, (description, args, result.stdout, result.stderr)
+            assert "Traceback" not in result.stderr, (description, args, result.stderr)
