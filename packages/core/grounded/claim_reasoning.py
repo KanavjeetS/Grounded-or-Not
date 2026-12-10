@@ -1,5 +1,6 @@
 """Run a two-query diagnostic for caller-structured permission claims."""
 
+from collections import deque
 from typing import Any
 
 import z3  # type: ignore[import-untyped]
@@ -141,6 +142,41 @@ def diagnose_claim(
     if not set(registry["exception_ids"]).issubset(linked & active.keys()):
         raise ValueError("Required exceptions must reference active linked exceptions in scope.")
 
+    exception_children = {
+        identifier: [target for target in rule["exceptions"] if target in active]
+        for identifier, rule in active.items()
+    }
+    required_exception_ids = set(registry["exception_ids"])
+    nested_roots = sorted({
+        child
+        for permission in active.values() if permission["kind"] == "PERMISSION"
+        for child in exception_children[permission["rule_id"]]
+        if exception_children[child]
+    })
+    nested_paths_by_id: dict[str, list[str]] = {}
+    pending_paths = deque((identifier, [identifier]) for identifier in nested_roots)
+    while pending_paths:
+        identifier, path = pending_paths.popleft()
+        if identifier in nested_paths_by_id:
+            continue
+        nested_paths_by_id[identifier] = path
+        pending_paths.extend(
+            (child, [*path, child])
+            for child in sorted(exception_children[identifier])
+            if child not in nested_paths_by_id
+        )
+    unmapped_nested_ids = sorted(set(nested_paths_by_id) - required_exception_ids)
+    if unmapped_nested_ids:
+        reported_ids = unmapped_nested_ids[:100]
+        return {**result, "diagnostic_verdict": "ABSTAIN",
+                "reason": "Claim diagnosis does not yet map nested exception trees: every must-mention exception on each active path must be included.",
+                "unmapped_nested_exception_ids": reported_ids,
+                "unmapped_nested_exception_paths": [nested_paths_by_id[identifier] for identifier in reported_ids],
+                "unmapped_nested_exception_count": len(unmapped_nested_ids),
+                "unmapped_nested_exception_paths_truncated": len(unmapped_nested_ids) > len(reported_ids)}
+    if nested_roots:
+        result["nested_exception_mapping"] = "complete_for_active_paths"
+
     symbolic = SymbolicPolicy(ontology)
     required_terms: list[Any] = [
         symbolic.predicate({"conditions": [condition]})
@@ -163,9 +199,6 @@ def diagnose_claim(
     first = analyze_action(snapshot, rule_set, *scope, context, as_of, claim["conditions"],
                            favorable_open_exceptions=True, required_exception_ids=registry["exception_ids"])
     result["initial_analysis"] = first
-    if first.get("exception_tree_depth", 0) > 1:
-        return {**result, "diagnostic_verdict": "ABSTAIN",
-                "reason": "Claim diagnosis does not yet map nested exception trees to must-mention facts."}
     if first["status"] not in {"ALWAYS_ALLOWED", "ALWAYS_DENIED", "DEPENDS_ON_CONTEXT"}:
         return {**result, "diagnostic_verdict": "ABSTAIN", "reason": first.get("reason", first["status"])}
 
@@ -216,7 +249,14 @@ def diagnose_claim(
     if second["status"] == "ALWAYS_ALLOWED":
         verdict = "CONDITION_OMITTED"
     elif second["status"] in {"ALWAYS_DENIED", "DEPENDS_ON_CONTEXT", "INCONSISTENT_ASSUMPTIONS"}:
-        verdict = "CONTRADICTED"
+        open_nested_exceptions = {
+            item["rule_id"] for item in open_exceptions if item["state"] == "open"
+        } & required_exception_ids
+        verdict = (
+            "CONDITION_OMITTED"
+            if first["status"] == "DEPENDS_ON_CONTEXT" and open_nested_exceptions
+            else "CONTRADICTED"
+        )
     else:
         return {**result, "diagnostic_verdict": "ABSTAIN", "reason": second.get("reason", second["status"])}
     return {**result, "diagnostic_verdict": verdict}
