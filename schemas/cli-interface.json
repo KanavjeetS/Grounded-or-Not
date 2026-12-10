@@ -743,7 +743,7 @@
     },
     {
       "name": "compile",
-      "help": "Compile text, text-based PDF, DOCX, and HTML policies into an unapproved draft snapshot.",
+      "help": "Compile text, PDF, DOCX, and HTML policies into an unapproved draft snapshot.",
       "parameters": [
         {
           "name": "directory",
@@ -827,6 +827,43 @@
           "multiple": false,
           "help": "Create an unapproved draft without extracted rules.",
           "default": false
+        },
+        {
+          "name": "pdf_parser",
+          "kind": "option",
+          "flags": [
+            "--pdf-parser"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "PDF parser: pypdf or docling (local OCR and layout extraction).",
+          "default": "pypdf"
+        },
+        {
+          "name": "docling_artifacts",
+          "kind": "option",
+          "flags": [
+            "--docling-artifacts"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Pre-fetched local Docling model artifacts directory.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
         }
       ],
       "exit_codes": {

@@ -243,8 +243,11 @@ def compile_policy(
     metadata: Path = typer.Option(None, "--metadata", exists=True, dir_okay=False, readable=True,
                                   help="JSON manifest with ownership, effective dates, and precedence for every source."),
     no_rules: bool = typer.Option(False, "--no-rules", help="Create an unapproved draft without extracted rules."),
+    pdf_parser: str = typer.Option("pypdf", "--pdf-parser", help="PDF parser: pypdf or docling (local OCR and layout extraction)."),
+    docling_artifacts: Path = typer.Option(None, "--docling-artifacts", exists=True, file_okay=False, readable=True,
+                                           help="Pre-fetched local Docling model artifacts directory."),
 ) -> None:
-    """Compile text, text-based PDF, DOCX, and HTML policies into an unapproved draft snapshot."""
+    """Compile text, PDF, DOCX, and HTML policies into an unapproved draft snapshot."""
     if not no_rules:
         typer.echo("Rule extraction is not available. Use --no-rules to create a draft.", err=True)
         raise typer.Exit(2)
@@ -252,7 +255,8 @@ def compile_policy(
         metadata_manifest = _read_json(metadata) if metadata else None
         if metadata is not None and not isinstance(metadata_manifest, dict):
             raise ValueError("Policy metadata manifest root must be a JSON object.")
-        snapshot = compile_text_policies(directory, include_pdf=True, metadata=metadata_manifest)
+        snapshot = compile_text_policies(directory, include_pdf=True, metadata=metadata_manifest,
+                                         pdf_parser=pdf_parser, docling_artifacts=docling_artifacts)
         output = (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         # Exclusive creation preserves any existing snapshot and prevents concurrent
         # compilers from replacing one another's output.
@@ -265,7 +269,7 @@ def compile_policy(
                 destination.close()
                 out.unlink(missing_ok=True)
                 raise
-    except (OSError, UnicodeError, ValueError) as error:
+    except (OSError, UnicodeError, ValueError, RuntimeError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(2) from error
     typer.echo(f"Created draft snapshot {snapshot['snapshot_id']} at {out}")

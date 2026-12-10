@@ -140,7 +140,7 @@ def text_paragraphs(text: str) -> list[dict[str, Any]]:
 
 
 _NUMBERED_HEADING = re.compile(
-    r"^[ \t]*(?:(?:section|clause)[ \t]+\d+(?:\.\d+)*|§[ \t]*\d+(?:\.\d+)*|\d+\.\d+(?:\.\d+)*)(?=[.): \t]|$)",
+    r"^[ \t]*(?:#{1,6}[ \t]+)?(?:(?:section|clause)[ \t]+\d+(?:\.\d+)*|§[ \t]*\d+(?:\.\d+)*|\d+\.\d+(?:\.\d+)*)(?=[.): \t]|$)",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -162,9 +162,17 @@ def policy_clauses(text: str) -> list[dict[str, Any]]:
 
 
 def compile_text_policies(
-    directory: Path, *, include_pdf: bool = False, metadata: dict[str, Any] | None = None
+    directory: Path, *, include_pdf: bool = False, metadata: dict[str, Any] | None = None,
+    pdf_parser: str = "pypdf", docling_artifacts: Path | None = None,
 ) -> dict[str, Any]:
-    """Create a reproducible, unapproved snapshot from supported documents."""
+    """Create a reproducible, unapproved snapshot from supported documents.
+
+    ``pypdf`` retains the original lightweight extraction behavior. ``docling``
+    enables local OCR and layout-aware PDF parsing when the optional extra is
+    installed.
+    """
+    if pdf_parser not in {"pypdf", "docling"}:
+        raise ValueError("PDF parser must be 'pypdf' or 'docling'.")
     if not directory.is_dir():
         raise ValueError("Policy input must be a directory.")
     entries = sorted(directory.rglob("*"), key=lambda path: path.relative_to(directory).as_posix())
@@ -188,17 +196,26 @@ def compile_text_policies(
         block_ranges: list[dict[str, Any]] | None = None
         text: str
         if path.suffix.lower() == ".pdf":
-            from pypdf import PdfReader
-            from pypdf.errors import PdfReadError
-            try:
-                reader = PdfReader(BytesIO(source), strict=True)
-                if reader.is_encrypted:
-                    raise ValueError(f"Encrypted PDF is not supported: {name}")
-                pages = [page.extract_text() for page in reader.pages]
-            except (PdfReadError, OSError, EOFError, KeyError, TypeError, IndexError) as error:
-                raise ValueError(f"Unable to extract PDF text: {name}") from error
+            if pdf_parser == "docling":
+                from grounded.docling_ingest import extract_pdf_pages
+                try:
+                    pages = extract_pdf_pages(path, artifacts_path=docling_artifacts)
+                except RuntimeError:
+                    raise
+                except Exception as error:
+                    raise ValueError(f"Unable to extract PDF with Docling: {name}") from error
+            else:
+                from pypdf import PdfReader
+                from pypdf.errors import PdfReadError
+                try:
+                    reader = PdfReader(BytesIO(source), strict=True)
+                    if reader.is_encrypted:
+                        raise ValueError(f"Encrypted PDF is not supported: {name}")
+                    pages = [page.extract_text() for page in reader.pages]
+                except (PdfReadError, OSError, EOFError, KeyError, TypeError, IndexError) as error:
+                    raise ValueError(f"Unable to extract PDF text: {name}") from error
             if not pages or any(not page.strip() for page in pages):
-                raise ValueError(f"PDF has a page without extractable text; OCR or page review is required: {name}")
+                raise ValueError(f"PDF has a page without extractable text after {pdf_parser} parsing; manual review is required: {name}")
             page_ranges, offset = [], 0
             for page_number, page in enumerate(pages, 1):
                 page_ranges.append({"page": page_number, "chars": [offset, offset + len(page)]})
@@ -268,6 +285,7 @@ def compile_text_policies(
         "schema_version": "0.1",
         "compiler": ("html-clauses-0.1" if any(path.suffix.lower() in {".html", ".htm"} for path in files) else
                      "docx-clauses-0.3" if any(path.suffix.lower() == ".docx" for path in files) else
+                     "docling-pdf-clauses-0.1" if pdf_parser == "docling" and any(path.suffix.lower() == ".pdf" for path in files) else
                      "pdf-clauses-0.2" if any(path.suffix.lower() == ".pdf" for path in files) else "text-clauses-0.2"),
         "status": "draft",
         "documents": documents,
@@ -275,8 +293,14 @@ def compile_text_policies(
         "rules": [],
         "limitations": limitations,
     }
-    if any(path.suffix.lower() == ".pdf" for path in files):
-        snapshot["limitations"].append("PDF text extraction is not layout-aware; OCR and visual verification are not available")
+    has_pdf = any(path.suffix.lower() == ".pdf" for path in files)
+    if has_pdf:
+        if pdf_parser == "docling":
+            snapshot["limitations"].append("Docling local OCR and layout extraction are enabled; verify source pages and clause boundaries before use")
+            snapshot["limitations"].append("Granite-Docling escalation and PDF coordinate highlighting are not yet available")
+            snapshot["pdf_parser"] = {"name": "docling", "table_structure": True, "ocr": True, "remote_services": False}
+        else:
+            snapshot["limitations"].append("PDF text extraction is not layout-aware; OCR and visual verification are not available")
     if any(path.suffix.lower() in {".html", ".htm"} for path in files):
         snapshot["limitations"].append("HTML extraction uses semantic text blocks; CSS layout, external resources, script-generated content and visual rendering are not evaluated")
     if metadata is None:
@@ -388,7 +412,7 @@ def validate_exception_graph(rule_set: dict[str, Any]) -> list[str]:
 
 def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     """Check the content hash and text spans of a supported draft snapshot."""
-    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"}:
+    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"}:
         raise ValueError("Expected a draft snapshot from a supported policy compiler.")
     claimed_id = snapshot.get("snapshot_id")
     content = {key: value for key, value in snapshot.items() if key != "snapshot_id"}
@@ -408,11 +432,17 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                 _validate_document_metadata(document["metadata"])
             if "pages" in document:
                 pages = document["pages"]
-                if (snapshot["compiler"] not in {"pdf-text-0.1", "pdf-clauses-0.2", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"} or
+                if (snapshot["compiler"] not in {"pdf-text-0.1", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"} or
                     not isinstance(pages, list) or not pages or
                     not isinstance(document.get("source_sha256"), str) or
                     not re.fullmatch(r"[0-9a-f]{64}", document["source_sha256"])):
                     raise ValueError("Invalid PDF page mapping.")
+                if "pdf_parser" in snapshot and snapshot["pdf_parser"] != {
+                    "name": "docling", "table_structure": True, "ocr": True, "remote_services": False,
+                }:
+                    raise ValueError("Invalid PDF parser configuration.")
+                if snapshot["compiler"] == "docling-pdf-clauses-0.1" and "pdf_parser" not in snapshot:
+                    raise ValueError("Docling parser configuration is missing.")
                 expected_start = 0
                 for number, page in enumerate(pages, 1):
                     start, end = page["chars"]
