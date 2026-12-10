@@ -20,8 +20,8 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
 
     This is a diagnostic over draft rules, not a verdict on natural-language text.
     Precedence follows explicit overrides, predicate scope, source-document rank,
-    then later effective date. Ties and unsupported nested exceptions stop the
-    analysis instead of being resolved implicitly.
+    then later effective date. Ties, cycles, and exception trees deeper than
+    32 stop the analysis instead of being resolved implicitly.
     """
     validate_draft_snapshot(snapshot)
     errors = validate_rules(rule_set, snapshot)
@@ -109,36 +109,95 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
         return {**result, "status": "UNSUPPORTED_RULESET", "reason": "Action analysis requires permission and prohibition rules with at least one permission."}
 
     all_rules = {rule["rule_id"]: rule for rule in rule_set["rules"]}
-    if any(rule["exceptions"] for rule in prohibitions):
-        return {**result, "status": "UNSUPPORTED_RULESET", "reason": "Nested exceptions are not implemented."}
     for rule in relevant:
         for target_id in rule["overridden_by"]:
             target = all_rules[target_id]
             if (target["subject"], target["action"], target["object"]) != (subject, action, object_name):
                 return {**result, "status": "UNSUPPORTED_RULESET",
                         "reason": "An explicit override must target a rule with the same action scope."}
-    for permission in permissions:
-        for target in permission["exceptions"]:
-            exception = all_rules[target]
-            if (exception["kind"] != "PROHIBITION" or
-                (exception["subject"], exception["action"], exception["object"]) != (subject, action, object_name) or
-                exception["exceptions"]):
-                return {**result, "status": "UNSUPPORTED_RULESET", "reason": "An exception has unsupported type, scope, or nested precedence."}
-
     expressions = {rule["rule_id"]: symbolic.predicate(rule) for rule in active}
     segment_expressions = {
         rule["rule_id"]: symbolic.predicate({"conditions": [], "applies_to": rule.get("applies_to", {})})
         for rule in active
     }
     active_ids = set(expressions)
-    linked_exceptions = {target for permission in permissions for target in permission["exceptions"] if target in active_ids}
+    exception_children: dict[str, list[str]] = {identifier: [] for identifier in active_ids}
+    for rule in active:
+        for target_id in rule["exceptions"]:
+            exception = all_rules[target_id]
+            if ((exception["subject"], exception["action"], exception["object"]) != (subject, action, object_name) or
+                exception["kind"] == rule["kind"]):
+                return {**result, "status": "UNSUPPORTED_RULESET",
+                        "reason": "Exception edges must connect opposite rule kinds with the same action scope."}
+            if target_id in active_ids:
+                exception_children[rule["rule_id"]].append(target_id)
+
+    colors: dict[str, int] = {}
+    exception_depths: dict[str, int] = {}
+    cycle_found = False
+    depth_exceeded = False
+
+    def measure_exception_depth(identifier: str, depth: int) -> int:
+        nonlocal cycle_found, depth_exceeded
+        if depth > 32:
+            depth_exceeded = True
+            return 0
+        if colors.get(identifier) == 1:
+            cycle_found = True
+            return 0
+        if colors.get(identifier) == 2:
+            depth_exceeded = depth_exceeded or depth + exception_depths[identifier] > 32
+            return exception_depths[identifier]
+        colors[identifier] = 1
+        maximum = 0
+        for target_id in exception_children[identifier]:
+            maximum = max(maximum, 1 + measure_exception_depth(target_id, depth + 1))
+        colors[identifier] = 2
+        exception_depths[identifier] = maximum
+        return maximum
+
+    for identifier in sorted(active_ids):
+        measure_exception_depth(identifier, 1)
+    if cycle_found:
+        return {**result, "status": "UNSUPPORTED_RULESET", "reason": "The active exception graph contains a cycle."}
+    if depth_exceeded:
+        return {**result, "status": "UNSUPPORTED_RULESET", "reason": "The active exception graph exceeds the depth limit of 32."}
+
+    direct_exceptions = {target for permission in permissions for target in exception_children[permission["rule_id"]]}
+    linked_exceptions: set[str] = set()
+    pending = list(direct_exceptions)
+    while pending:
+        identifier = pending.pop()
+        if identifier in linked_exceptions:
+            continue
+        linked_exceptions.add(identifier)
+        pending.extend(exception_children[identifier])
+
+    def build_effective_expressions(base: dict[str, Any]) -> dict[str, Any]:
+        cache: dict[str, Any] = {}
+
+        def build(identifier: str) -> Any:
+            if identifier not in cache:
+                children = [build(target) for target in exception_children[identifier]]
+                cache[identifier] = (z3.And(base[identifier], z3.Not(z3.Or(children)))
+                                     if children else base[identifier])
+            return cache[identifier]
+
+        for identifier in sorted(active_ids):
+            build(identifier)
+        return cache
+
+    raw_effective_expressions = build_effective_expressions(expressions)
+    result["exception_tree_depth"] = max(
+        (1 + exception_depths[identifier] for identifier in direct_exceptions), default=0
+    )
     required = [] if required_exception_ids is None else required_exception_ids
     absent = [] if assume_exceptions_absent is None else assume_exceptions_absent
     for name, identifiers in (("required exceptions", required), ("assumed absent exceptions", absent)):
         if (not isinstance(identifiers, list) or any(not isinstance(item, str) for item in identifiers) or
             len(identifiers) != len(set(identifiers)) or not set(identifiers).issubset(linked_exceptions)):
             raise ValueError(f"Invalid {name}: each ID must refer to a distinct active linked exception.")
-    context_terms.extend(z3.Not(expressions[identifier]) for identifier in sorted(absent))
+    context_terms.extend(z3.Not(raw_effective_expressions[identifier]) for identifier in sorted(absent))
     absent_status, _ = symbolic.check(*context_terms)
     if absent_status == z3.unsat:
         return {**result, "status": "INCONSISTENT_ASSUMPTIONS", "reason": "The supplied facts conflict with an assumed absent exception."}
@@ -148,18 +207,30 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
     if favorable_open_exceptions:
         mentioned_variables = {condition["var"] for condition in assumptions}
         mentioned_variables.update(condition["var"] for alternative in (assumption_alternatives or []) for condition in alternative)
-        for identifier in sorted(linked_exceptions - set(required) - set(absent)):
+        parent_ids: dict[str, list[str]] = {identifier: [] for identifier in active_ids}
+        for source, targets in exception_children.items():
+            for target in targets:
+                parent_ids[target].append(source)
+        protected = set(required)
+        pending_required = list(required)
+        while pending_required:
+            child = pending_required.pop()
+            for parent in parent_ids[child]:
+                if parent not in protected:
+                    protected.add(parent)
+                    pending_required.append(parent)
+        for identifier in sorted(direct_exceptions - protected - set(absent)):
             exception = all_rules[identifier]
             exception_variables = set(exception.get("applies_to", {})) | {condition["var"] for condition in exception["conditions"]}
             if exception_variables & mentioned_variables:
                 continue
-            triggered, _ = symbolic.check(*context_terms, expressions[identifier])
-            untriggered, _ = symbolic.check(*context_terms, z3.Not(expressions[identifier]))
+            triggered, _ = symbolic.check(*context_terms, raw_effective_expressions[identifier])
+            untriggered, _ = symbolic.check(*context_terms, z3.Not(raw_effective_expressions[identifier]))
             if triggered == z3.unknown or untriggered == z3.unknown:
                 return {**result, "status": "UNKNOWN", "reason": "The solver reached its resource limit while checking an open exception."}
             if triggered == z3.sat and untriggered == z3.sat:
                 defaulted.append(identifier)
-        context_terms.extend(z3.Not(expressions[identifier]) for identifier in defaulted)
+        context_terms.extend(z3.Not(raw_effective_expressions[identifier]) for identifier in defaulted)
         default_status, _ = symbolic.check(*context_terms)
         if default_status == z3.unsat:
             return {**result, "status": "INCONSISTENT_DEFAULTS", "reason": "Open exceptions have no jointly favorable scenario."}
@@ -188,9 +259,13 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
                 facts[name] = fraction.numerator if fraction.denominator == 1 else str(fraction)
             else:
                 facts[name] = value.as_string()
-        matching = [rule["rule_id"] for rule in active if z3.is_true(model.eval(expressions[rule["rule_id"]], model_completion=True))]
-        blocked = sorted({target for rule in permissions if rule["rule_id"] in matching
-                          for target in rule["exceptions"] if target in active_ids and target in matching})
+        effective = build_effective_expressions(expressions)
+        matching = [rule["rule_id"] for rule in active
+                    if z3.is_true(model.eval(effective[rule["rule_id"]], model_completion=True))]
+        blocked = sorted({target for rule in permissions
+                          if z3.is_true(model.eval(expressions[rule["rule_id"]], model_completion=True))
+                          for target in exception_children[rule["rule_id"]]
+                          if z3.is_true(model.eval(effective[target], model_completion=True))})
         return {"facts": facts, "matching_rules": matching, "blocking_exceptions": blocked}
 
     conflict_resolutions = []
@@ -199,7 +274,8 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
         for prohibition in prohibitions:
             permission_overridden = prohibition["rule_id"] in permission["overridden_by"]
             prohibition_overridden = permission["rule_id"] in prohibition["overridden_by"]
-            if (prohibition["rule_id"] in permission["exceptions"] and
+            if ((prohibition["rule_id"] in permission["exceptions"] or
+                 permission["rule_id"] in prohibition["exceptions"]) and
                 not permission_overridden and not prohibition_overridden):
                 continue
             status, _ = symbolic.check(*context_terms, expressions[permission["rule_id"]], expressions[prohibition["rule_id"]])
@@ -287,7 +363,8 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
                     "conflicting_rules": sorted(cycle)}
     for permission in permissions:
         for prohibition in prohibitions:
-            if prohibition["rule_id"] in permission["exceptions"]:
+            if (prohibition["rule_id"] in permission["exceptions"] or
+                permission["rule_id"] in prohibition["exceptions"]):
                 continue
             status, model = symbolic.check(*context_terms, expressions[permission["rule_id"]], expressions[prohibition["rule_id"]])
             if status == z3.unknown:
@@ -296,14 +373,8 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
                 return {**result, "status": "AMBIGUOUS", "reason": "Overlapping permission and prohibition lack explicit precedence.",
                         "conflicting_rules": [permission["rule_id"], prohibition["rule_id"]], "example": scenario(model)}
 
-    effective_permissions = []
-    for permission in permissions:
-        exceptions = [expressions[target] for target in permission["exceptions"] if target in active_ids]
-        if exceptions:
-            effective_permissions.append(z3.And(expressions[permission["rule_id"]], z3.Not(z3.Or(exceptions))))
-        else:
-            effective_permissions.append(expressions[permission["rule_id"]])
-    allowed = z3.Or(effective_permissions)
+    effective_expressions = build_effective_expressions(expressions)
+    allowed = z3.Or([effective_expressions[permission["rule_id"]] for permission in permissions])
     allow_status, allow_model = symbolic.check(*context_terms, allowed)
     deny_status, deny_model = symbolic.check(*context_terms, z3.Not(allowed))
     if allow_status == z3.unknown or deny_status == z3.unknown:

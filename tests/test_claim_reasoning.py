@@ -54,6 +54,21 @@ def test_exception_handling_and_context(inputs):
     assert result["open_or_triggered_exceptions"][0]["state"] == "triggered"
 
 
+def test_nested_exception_claim_diagnosis_abstains_until_facts_are_mapped(inputs):
+    snapshot, rules, registry, claim = inputs
+    permission, prohibition = rules["rules"]
+    rules["ontology"]["item.defective"] = {"type": "boolean"}
+    prohibition["exceptions"] = ["refunds/R-4.4"]
+    nested = deepcopy(permission)
+    nested.update({"rule_id": "refunds/R-4.4",
+                   "conditions": [{"var": "item.defective", "op": "==", "value": True}],
+                   "exceptions": [], "overridden_by": []})
+    rules["rules"].append(nested)
+    result = diagnose_claim(snapshot, rules, claim, registry)
+    assert result["diagnostic_verdict"] == "ABSTAIN"
+    assert "nested exception trees" in result["reason"]
+
+
 def test_partially_known_exception_defaults_only_when_claim_does_not_constrain_it(inputs):
     snapshot, rules, registry, claim = inputs
     rules["ontology"]["special"] = {"type": "boolean"}

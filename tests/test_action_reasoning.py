@@ -67,6 +67,39 @@ def test_unlinked_overlap_is_ambiguous_instead_of_silently_resolved(refund_polic
     assert result["example"]["facts"]["item.category"] in {"clearance", "final_sale"}
 
 
+def test_nested_exceptions_compose_recursively(refund_policy):
+    snapshot, rules = refund_policy
+    permission, prohibition = rules["rules"]
+    permission["conditions"] = []
+    prohibition["exceptions"] = ["refunds/R-4.4"]
+    rules["ontology"]["item.defective"] = {"type": "boolean"}
+    nested_permission = deepcopy(permission)
+    nested_permission.update({
+        "rule_id": "refunds/R-4.4",
+        "conditions": [{"var": "item.defective", "op": "==", "value": True}],
+        "exceptions": [],
+        "overridden_by": [],
+    })
+    rules["rules"].append(nested_permission)
+
+    assert analyze(snapshot, rules, {"item.category": "clearance", "item.defective": False})["status"] == "ALWAYS_DENIED"
+    allowed = analyze(snapshot, rules, {"item.category": "clearance", "item.defective": True})
+    assert allowed["status"] == "ALWAYS_ALLOWED"
+    assert allowed["exception_tree_depth"] == 2
+    assert allowed["allowed_example"]["matching_rules"] == ["refunds/R-4.2", "refunds/R-4.4"]
+    assert analyze(snapshot, rules)["status"] == "DEPENDS_ON_CONTEXT"
+
+
+def test_exception_cycles_fail_closed(refund_policy):
+    snapshot, rules = refund_policy
+    permission, prohibition = rules["rules"]
+    permission["conditions"] = []
+    prohibition["exceptions"] = [permission["rule_id"]]
+    result = analyze(snapshot, rules)
+    assert result["status"] == "UNSUPPORTED_RULESET"
+    assert "cycle" in result["reason"]
+
+
 def test_explicit_precedence_and_ungoverned_actions(refund_policy):
     snapshot, rules = refund_policy
     assert analyze_action(snapshot, rules, "customer", "repair", "item")["status"] == "UNGOVERNED"

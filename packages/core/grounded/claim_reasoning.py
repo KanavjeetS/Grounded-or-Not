@@ -129,7 +129,15 @@ def diagnose_claim(
         if not conditions and not segments:
             raise ValueError("Each required-fact alternative must contain a condition or segment.")
         alternatives.append(conditions + segments)
-    linked = {identifier for rule in active.values() if rule["kind"] == "PERMISSION" for identifier in rule["exceptions"]}
+    linked: set[str] = set()
+    pending = [identifier for rule in active.values() if rule["kind"] == "PERMISSION"
+               for identifier in rule["exceptions"] if identifier in active]
+    while pending:
+        identifier = pending.pop()
+        if identifier in linked:
+            continue
+        linked.add(identifier)
+        pending.extend(target for target in active[identifier]["exceptions"] if target in active)
     if not set(registry["exception_ids"]).issubset(linked & active.keys()):
         raise ValueError("Required exceptions must reference active linked exceptions in scope.")
 
@@ -155,6 +163,9 @@ def diagnose_claim(
     first = analyze_action(snapshot, rule_set, *scope, context, as_of, claim["conditions"],
                            favorable_open_exceptions=True, required_exception_ids=registry["exception_ids"])
     result["initial_analysis"] = first
+    if first.get("exception_tree_depth", 0) > 1:
+        return {**result, "diagnostic_verdict": "ABSTAIN",
+                "reason": "Claim diagnosis does not yet map nested exception trees to must-mention facts."}
     if first["status"] not in {"ALWAYS_ALLOWED", "ALWAYS_DENIED", "DEPENDS_ON_CONTEXT"}:
         return {**result, "diagnostic_verdict": "ABSTAIN", "reason": first.get("reason", first["status"])}
 
