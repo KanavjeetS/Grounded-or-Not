@@ -7,10 +7,13 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import pytest
 from fastapi.testclient import TestClient
+from typer.testing import CliRunner
 
 from grounded.api import app
+from grounded.cli import app as cli_app
 from grounded.policy import compile_text_policies
 from grounded.policy_signing import create_publication, prepare_approval, verify_publication
+from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
 
 
 @pytest.fixture
@@ -35,6 +38,7 @@ def signed_policy_case():
     approvals = {
         "schema_version": "0.1",
         "bundle_hash": prepared["bundle_hash"],
+        "merkle_root": prepared["merkle_root"],
         "approvals": [
             {"reviewer_id": reviewer_id, "signature": b64encode(key.sign(message)).decode("ascii")}
             for reviewer_id, key in private_keys.items()
@@ -51,6 +55,7 @@ def test_signed_publication_verifies_against_trusted_reviewer_keys(signed_policy
 
     assert verified["valid"] is True
     assert verified["bundle_hash"] == artifact["bundle_hash"]
+    assert verified["merkle_root"] == artifact["merkle_root"]
     assert verified["reviewers"] == ["reviewer-a", "reviewer-b"]
 
 
@@ -82,6 +87,7 @@ def test_publication_requires_signing_reviewers_on_every_rule(signed_policy_case
     rule_set["rules"][0]["review"]["by"] = ["reviewer-a", "reviewer-c"]
     prepared = prepare_approval(snapshot, rule_set)
     approvals["bundle_hash"] = prepared["bundle_hash"]
+    approvals["merkle_root"] = prepared["merkle_root"]
     message = b64decode(prepared["message_base64"], validate=True)
     approvals["approvals"] = [
         {"reviewer_id": reviewer_id, "signature": b64encode(key.sign(message)).decode("ascii")}
@@ -126,3 +132,88 @@ def test_signed_publication_api_matches_core_workflow(signed_policy_case):
     assert client.post("/v1/policy-publication", json={
         "snapshot": snapshot, "rules": rule_set, "approvals": {}, "keyring": keyring,
     }).status_code == 422
+
+    clause_id = snapshot["clauses"][0]["clause_id"]
+    proof_response = client.post("/v1/policy-publication/proof", json={
+        "publication": publication, "keyring": keyring, "kind": "clause", "item_id": clause_id,
+    })
+    assert proof_response.status_code == 200
+    proof = proof_response.json()
+    check_response = client.post("/v1/policy-publication/proof/verify", json={
+        "publication": publication, "keyring": keyring, "proof": proof["proof"],
+    })
+    assert check_response.status_code == 200
+    assert check_response.json()["valid"] is True
+
+
+def test_merkle_proof_binds_complete_clause_and_rule_records(signed_policy_case):
+    snapshot, rule_set, _, _ = signed_policy_case
+    entries = [("clause", clause["clause_id"]) for clause in snapshot["clauses"]]
+    entries.extend(("rule", rule["rule_id"]) for rule in rule_set["rules"])
+    for kind, item_id in entries:
+        proof = create_inclusion_proof(snapshot, rule_set, kind, item_id)
+        assert verify_inclusion_proof(proof, proof["merkle_root"]) is True
+        changed = deepcopy(proof)
+        changed["leaf"]["value"]["text" if kind == "clause" else "subject"] += " tampered"
+        assert verify_inclusion_proof(changed, proof["merkle_root"]) is False
+
+
+def test_merkle_proof_rejects_wrong_root_and_path(signed_policy_case):
+    snapshot, rule_set, _, _ = signed_policy_case
+    last_rule_id = sorted(rule_set["rules"], key=lambda rule: rule["rule_id"])[-1]["rule_id"]
+    proof = create_inclusion_proof(snapshot, rule_set, "rule", last_rule_id)
+    with pytest.raises(ValueError, match="different root"):
+        verify_inclusion_proof(proof, "sha256:" + "0" * 64)
+    changed_path = deepcopy(proof)
+    changed_path["siblings"][0]["side"] = "left" if changed_path["siblings"][0]["side"] == "right" else "right"
+    with pytest.raises(ValueError, match="direction"):
+        verify_inclusion_proof(changed_path, proof["merkle_root"])
+
+
+
+def test_merkle_duplicate_last_leaf_is_required_for_odd_tree():
+    snapshot = {"clauses": [{"clause_id": f"c{i}", "text": f"text {i}"} for i in range(3)]}
+    rule_set = {"rules": []}
+    proof = create_inclusion_proof(snapshot, rule_set, "clause", "c2")
+    assert proof["leaf_count"] == 3
+    assert verify_inclusion_proof(proof, proof["merkle_root"]) is True
+
+    changed = deepcopy(proof)
+    changed["siblings"][0]["hash"] = "sha256:" + "0" * 64
+    with pytest.raises(ValueError, match="repeat its own hash"):
+        verify_inclusion_proof(changed, proof["merkle_root"])
+
+
+def test_cli_proves_and_verifies_signed_policy_inclusion(signed_policy_case, tmp_path):
+    snapshot, rule_set, keyring, approvals = signed_policy_case
+    publication = create_publication(snapshot, rule_set, approvals, keyring)
+    publication_path = tmp_path / "publication.json"
+    keyring_path = tmp_path / "keyring.json"
+    publication_path.write_text(json.dumps(publication), encoding="utf-8")
+    keyring_path.write_text(json.dumps(keyring), encoding="utf-8")
+    item_id = snapshot["clauses"][0]["clause_id"]
+
+    runner = CliRunner()
+    proof_result = runner.invoke(cli_app, [
+        "prove-publication", str(publication_path), "--keyring", str(keyring_path),
+        "--kind", "clause", "--item-id", item_id,
+    ])
+    assert proof_result.exit_code == 0, proof_result.output
+    proof_path = tmp_path / "proof.json"
+    proof_path.write_text(proof_result.output, encoding="utf-8")
+
+    verified = runner.invoke(cli_app, [
+        "verify-proof", str(publication_path), str(proof_path), "--keyring", str(keyring_path),
+    ])
+    assert verified.exit_code == 0, verified.output
+    assert json.loads(verified.output)["valid"] is True
+
+    tampered = json.loads(proof_result.output)
+    tampered["proof"]["leaf"]["value"]["text"] += " tampered"
+    tampered_path = tmp_path / "tampered-proof.json"
+    tampered_path.write_text(json.dumps(tampered), encoding="utf-8")
+    rejected = runner.invoke(cli_app, [
+        "verify-proof", str(publication_path), str(tampered_path), "--keyring", str(keyring_path),
+    ])
+    assert rejected.exit_code == 2
+    assert json.loads(rejected.output)["valid"] is False

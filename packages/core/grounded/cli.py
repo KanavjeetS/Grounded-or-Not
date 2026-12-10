@@ -6,7 +6,7 @@ from importlib.metadata import PackageNotFoundError, version as package_version
 import os
 from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import typer
 import yaml
@@ -17,6 +17,7 @@ from grounded.atomic_io import create_new_file_atomic
 from grounded.policy import compile_text_policies, read_draft_snapshot
 from grounded.rule_validation import validate_rule_set
 from grounded.policy_signing import create_publication, prepare_approval, verify_publication
+from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
 from grounded.rule_analysis import analyze_rules
 from grounded.evidence import close_evidence
 from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
@@ -438,6 +439,49 @@ def verify_policy_publication(
         typer.echo(f"Unable to verify publication: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("prove-publication")
+def prove_policy_publication(
+    artifact: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
+    kind: Literal["clause", "rule"] = typer.Option(..., "--kind"),
+    item_id: str = typer.Option(..., "--item-id"),
+) -> None:
+    """Create a Merkle inclusion proof for a clause or rule in a verified publication."""
+    try:
+        publication = _read_json(artifact)
+        summary = verify_publication(publication, _read_json(keyring))
+        proof = create_inclusion_proof(publication["snapshot"], publication["rules"], kind, item_id)
+        result = {"schema_version": "0.1", "publication_hash": summary["publication_hash"],
+                  "bundle_hash": summary["bundle_hash"], "merkle_root": summary["merkle_root"], "proof": proof}
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        typer.echo(f"Unable to prove policy inclusion: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("verify-proof")
+def verify_policy_proof(
+    artifact: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    proof: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
+) -> None:
+    """Verify a Merkle proof after authenticating the publication root."""
+    try:
+        publication = _read_json(artifact)
+        summary = verify_publication(publication, _read_json(keyring))
+        proof_document = _read_json(proof)
+        value = proof_document.get("proof") if isinstance(proof_document, dict) and "proof" in proof_document else proof_document
+        valid = verify_inclusion_proof(value, summary["merkle_root"])
+        result = {"schema_version": "0.1", "valid": valid,
+                  "publication_hash": summary["publication_hash"], "merkle_root": summary["merkle_root"]}
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        typer.echo(f"Unable to verify policy proof: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    if not valid:
+        raise typer.Exit(2)
 
 
 @app.command("analyze-rules")

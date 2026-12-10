@@ -34,6 +34,8 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "approval-message": {"success": 0, "invalid_input": 2},
     "publish": {"success": 0, "invalid_input": 2},
     "verify-publication": {"success": 0, "invalid_input": 2},
+    "prove-publication": {"success": 0, "invalid_input": 2},
+    "verify-proof": {"success": 0, "invalid_input": 2},
     "analyze-rules": {"success": 0, "invalid_input": 2},
     "inspect-evidence": {"success": 0, "invalid_input": 2},
     "index": {"success": 0, "invalid_input": 2, "runtime_failure": 3},

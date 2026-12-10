@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from jsonschema import Draft202012Validator, FormatChecker
 
 from grounded.rule_validation import validate_rule_set
+from grounded.merkle import merkle_root
 
 
 _KEYRING_SCHEMA: dict[str, Any] = {
@@ -31,10 +32,11 @@ _KEYRING_SCHEMA: dict[str, Any] = {
     },
 }
 _APPROVALS_SCHEMA: dict[str, Any] = {
-    "type": "object", "required": ["schema_version", "bundle_hash", "approvals"],
+    "type": "object", "required": ["schema_version", "bundle_hash", "merkle_root", "approvals"],
     "properties": {
         "schema_version": {"const": "0.1"},
         "bundle_hash": {"type": "string", "pattern": r"^sha256:[0-9a-f]{64}$"},
+        "merkle_root": {"type": "string", "pattern": r"^sha256:[0-9a-f]{64}$"},
         "approvals": {
             "type": "array", "minItems": 2,
             "items": {
@@ -71,11 +73,11 @@ def canonical_bundle_bytes(
         raise ValueError("Policy bundle cannot be represented as canonical JSON.") from error
 
 
-def approval_message(bundle_hash: str) -> bytes:
-    """Return the domain-separated message reviewers must sign with Ed25519."""
-    if not _HASH_PATTERN.fullmatch(bundle_hash):
-        raise ValueError("Bundle hash must be a lowercase SHA-256 identifier.")
-    return rfc8785.dumps({"purpose": "grounded-policy-approval-v1", "bundle_hash": bundle_hash})
+def approval_message(bundle_hash: str, root: str) -> bytes:
+    """Return the domain-separated bundle and Merkle root reviewers sign."""
+    if not _HASH_PATTERN.fullmatch(bundle_hash) or not _HASH_PATTERN.fullmatch(root):
+        raise ValueError("Bundle hash and Merkle root must be lowercase SHA-256 identifiers.")
+    return rfc8785.dumps({"purpose": "grounded-policy-approval-v1", "bundle_hash": bundle_hash, "merkle_root": root})
 
 
 def prepare_approval(
@@ -83,7 +85,9 @@ def prepare_approval(
 ) -> dict[str, str]:
     canonical = canonical_bundle_bytes(snapshot, rule_set, as_of)
     bundle_hash = "sha256:" + sha256(canonical).hexdigest()
-    return {"bundle_hash": bundle_hash, "message_base64": b64encode(approval_message(bundle_hash)).decode("ascii")}
+    root = merkle_root(snapshot, rule_set)
+    return {"bundle_hash": bundle_hash, "merkle_root": root,
+            "message_base64": b64encode(approval_message(bundle_hash, root)).decode("ascii")}
 
 
 def _validate_object(schema: dict[str, Any], value: object, label: str) -> dict[str, Any]:
@@ -96,16 +100,16 @@ def _validate_object(schema: dict[str, Any], value: object, label: str) -> dict[
 
 
 def _verify_approvals(
-    bundle_hash: str, approvals: object, keyring: object, rule_set: dict[str, Any],
+    bundle_hash: str, root: str, approvals: object, keyring: object, rule_set: dict[str, Any],
 ) -> list[dict[str, str]]:
     approval_document = _validate_object(_APPROVALS_SCHEMA, approvals, "approval document")
     trust = _validate_object(_KEYRING_SCHEMA, keyring, "reviewer keyring")
-    if approval_document["bundle_hash"] != bundle_hash:
+    if approval_document["bundle_hash"] != bundle_hash or approval_document["merkle_root"] != root:
         raise ValueError("Approval signatures are for a different policy bundle.")
     reviewers = trust["reviewers"]
     seen: set[str] = set()
     verified: list[dict[str, str]] = []
-    message = approval_message(bundle_hash)
+    message = approval_message(bundle_hash, root)
     for entry in approval_document["approvals"]:
         reviewer_id = entry["reviewer_id"]
         if reviewer_id in seen:
@@ -141,9 +145,10 @@ def create_publication(
 ) -> dict[str, Any]:
     """Build a signed publication envelope after readiness and signature checks."""
     bundle_hash = "sha256:" + sha256(canonical_bundle_bytes(snapshot, rule_set, as_of)).hexdigest()
-    verified = _verify_approvals(bundle_hash, approvals, keyring, rule_set)
+    root = merkle_root(snapshot, rule_set)
+    verified = _verify_approvals(bundle_hash, root, approvals, keyring, rule_set)
     artifact: dict[str, Any] = {
-        "schema_version": "1.0", "status": "published", "bundle_hash": bundle_hash,
+        "schema_version": "1.0", "status": "published", "bundle_hash": bundle_hash, "merkle_root": root,
         "snapshot": snapshot, "rules": rule_set, "as_of": as_of, "approvals": verified,
     }
     try:
@@ -158,7 +163,7 @@ def verify_publication(artifact: object, keyring: object) -> dict[str, Any]:
     """Verify bundle identity, publication identity, readiness, and signatures."""
     artifact = _validate_object(_publication_schema(), artifact, "publication artifact")
     if not isinstance(artifact, dict) or set(artifact) != {
-        "schema_version", "status", "bundle_hash", "snapshot", "rules", "as_of", "approvals", "publication_hash",
+        "schema_version", "status", "bundle_hash", "merkle_root", "snapshot", "rules", "as_of", "approvals", "publication_hash",
     }:
         raise ValueError("Published artifact has an invalid root object or fields.")
     if artifact["schema_version"] != "1.0" or artifact["status"] != "published":
@@ -180,16 +185,20 @@ def verify_publication(artifact: object, keyring: object) -> dict[str, Any]:
     if as_of is not None and not isinstance(as_of, str):
         raise ValueError("Published artifact as_of must be a string or null.")
     bundle_hash = "sha256:" + sha256(canonical_bundle_bytes(snapshot, rule_set, as_of)).hexdigest()
+    root = merkle_root(snapshot, rule_set)
     if bundle_hash != artifact["bundle_hash"]:
         raise ValueError("Published policy bundle hash does not match its content.")
+    if root != artifact["merkle_root"]:
+        raise ValueError("Published policy Merkle root does not match its clauses and rules.")
     verified = _verify_approvals(
         bundle_hash,
-        {"schema_version": "0.1", "bundle_hash": bundle_hash, "approvals": artifact["approvals"]},
+        root,
+        {"schema_version": "0.1", "bundle_hash": bundle_hash, "merkle_root": root, "approvals": artifact["approvals"]},
         keyring,
         rule_set,
     )
     return {
         "schema_version": "0.1", "valid": True, "publication_hash": actual_publication_hash,
-        "bundle_hash": bundle_hash, "snapshot_id": snapshot["snapshot_id"],
+        "bundle_hash": bundle_hash, "merkle_root": root, "snapshot_id": snapshot["snapshot_id"],
         "reviewers": [entry["reviewer_id"] for entry in verified], "as_of": as_of,
     }

@@ -2,8 +2,8 @@ import React, { useRef, useState } from 'react';
 import { parseJsonStrict } from './contracts/json';
 
 type JsonObject = Record<string, unknown>;
-type PreparedApproval = { bundle_hash: string; message_base64: string };
-type Publication = JsonObject & { publication_hash: string; bundle_hash: string };
+type PreparedApproval = { bundle_hash: string; merkle_root: string; message_base64: string };
+type Publication = JsonObject & { publication_hash: string; bundle_hash: string; merkle_root: string };
 
 function asObject(value: unknown): JsonObject {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Expected a JSON object.');
@@ -18,6 +18,9 @@ export default function PolicyPublication() {
   const [asOf, setAsOf] = useState('');
   const [prepared, setPrepared] = useState<PreparedApproval | null>(null);
   const [publication, setPublication] = useState<Publication | null>(null);
+  const [proof, setProof] = useState<JsonObject | null>(null);
+  const [proofKind, setProofKind] = useState<'clause' | 'rule'>('clause');
+  const [proofItemId, setProofItemId] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -27,7 +30,7 @@ export default function PolicyPublication() {
     const current = (readIds.current.get(field) ?? 0) + 1;
     readIds.current.set(field, current);
     if (changesBundle) { setPrepared(null); setApprovals(null); setKeyring(null); }
-    setPublication(null); setStatus(''); setError('');
+    setPublication(null); setProof(null); setStatus(''); setError('');
     setter(null);
     if (!file) return;
     try {
@@ -52,7 +55,7 @@ export default function PolicyPublication() {
   async function prepare(event: React.FormEvent) {
     event.preventDefault();
     if (!snapshot || !rules) return;
-    setBusy(true); setError(''); setStatus(''); setPrepared(null); setPublication(null);
+    setBusy(true); setError(''); setStatus(''); setPrepared(null); setPublication(null); setProof(null);
     try {
       const result = await request('/v1/approval-message', { snapshot, rules, ...(asOf ? { as_of: asOf } : {}) });
       setPrepared(result as PreparedApproval);
@@ -67,7 +70,7 @@ export default function PolicyPublication() {
   async function publish(event: React.FormEvent) {
     event.preventDefault();
     if (!snapshot || !rules || !approvals || !keyring) return;
-    setBusy(true); setError(''); setStatus(''); setPublication(null);
+    setBusy(true); setError(''); setStatus(''); setPublication(null); setProof(null);
     try {
       const artifact = await request('/v1/policy-publication', { snapshot, rules, approvals, keyring, ...(asOf ? { as_of: asOf } : {}) }) as Publication;
       const verified = await request('/v1/policy-publication/verify', { publication: artifact, keyring });
@@ -83,12 +86,52 @@ export default function PolicyPublication() {
     }
   }
 
+  async function prove(event: React.FormEvent) {
+    event.preventDefault();
+    if (!publication || !keyring || !proofItemId) return;
+    setBusy(true); setError(''); setProof(null);
+    try {
+      const result = await request('/v1/policy-publication/proof', {
+        publication, keyring, kind: proofKind, item_id: proofItemId,
+      });
+      const verified = await request('/v1/policy-publication/proof/verify', {
+        publication, keyring, proof: result.proof as JsonObject,
+      });
+      if (verified.valid !== true) throw new Error('The inclusion proof did not match the signed Merkle root.');
+      setProof(result);
+      setStatus(`Verified ${proofKind} inclusion for ${proofItemId}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to create and verify the inclusion proof.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function download() {
     if (!publication) return;
     const url = URL.createObjectURL(new Blob([`${JSON.stringify(publication, null, 2)}\n`], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url; link.download = `policy-publication-${publication.bundle_hash.slice(7, 19)}.json`;
     link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
+  function downloadProof() {
+    if (!proof) return;
+    const result = proof.proof as JsonObject;
+    const filename = `policy-${String(result.kind)}-${String(result.item_id).replaceAll(/[^a-zA-Z0-9._-]/g, '_')}-proof.json`;
+    const url = URL.createObjectURL(new Blob([`${JSON.stringify(proof, null, 2)}\n`], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url; link.download = filename; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
+  function getLeafIds(kind: 'clause' | 'rule') {
+    const values = kind === 'clause' ? snapshot?.clauses : rules?.rules;
+    if (!Array.isArray(values)) return [];
+    const property = kind === 'clause' ? 'clause_id' : 'rule_id';
+    return values.flatMap(value => {
+      if (typeof value !== 'object' || value === null || !(property in value) || typeof value[property] !== 'string') return [];
+      return [value[property]];
+    });
   }
 
   return <section className="card explorer policy-publication">
@@ -102,11 +145,12 @@ export default function PolicyPublication() {
         <input id="publication-rules" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], 'rules', setRules, true)} />
         <label htmlFor="publication-as-of">POLICY EFFECTIVE DATE (OPTIONAL)</label>
         <input id="publication-as-of" type="date" value={asOf} onChange={event => {
-          setAsOf(event.target.value); setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setStatus(''); setError('');
+          setAsOf(event.target.value); setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
         }} />
         <button disabled={!snapshot || !rules || busy}>{busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
       </form>
       {prepared && <div className="evidence" aria-live="polite"><span>SHA-256 POLICY BUNDLE · {prepared.bundle_hash}</span>
+        <p className="sub">Signed Merkle root · {prepared.merkle_root}</p>
         <label htmlFor="approval-message">BASE64 MESSAGE FOR EXTERNAL SIGNING</label>
         <textarea id="approval-message" readOnly value={prepared.message_base64} rows={4} onFocus={event => event.currentTarget.select()} />
         <p className="sub">Sign the decoded message bytes with each reviewer’s authorized external tool. Do not provide private keys here.</p>
@@ -120,7 +164,20 @@ export default function PolicyPublication() {
       </form>}
       {error && <p className="error" role="alert">{error}</p>}
       {status && <p className="sub" role="status">{status}</p>}
-      {publication && <div className="evidence"><span>VERIFIED PUBLICATION · {publication.publication_hash}</span><p>Bundle {publication.bundle_hash}</p><button type="button" onClick={download}>Download publication JSON</button></div>}
+      {publication && <div className="evidence"><span>VERIFIED PUBLICATION · {publication.publication_hash}</span><p>Bundle {publication.bundle_hash}</p><p>Signed Merkle root · {publication.merkle_root}</p><button type="button" onClick={download}>Download publication JSON</button>
+        <form onSubmit={prove}>
+          <label htmlFor="proof-kind">INCLUSION PROOF ITEM TYPE</label>
+          <select id="proof-kind" value={proofKind} onChange={event => { setProofKind(event.target.value as 'clause' | 'rule'); setProofItemId(''); setProof(null); }}>
+            <option value="clause">Clause</option><option value="rule">Rule</option>
+          </select>
+          <label htmlFor="proof-item">POLICY ITEM</label>
+          <select id="proof-item" value={proofItemId} onChange={event => { setProofItemId(event.target.value); setProof(null); }} required>
+            <option value="">Choose an item</option>{getLeafIds(proofKind).map(id => <option key={id} value={id}>{id}</option>)}
+          </select>
+          <button disabled={!proofItemId || busy}>{busy ? 'Verifying…' : 'Create inclusion proof'}</button>
+        </form>
+        {proof && <button type="button" onClick={downloadProof}>Download verified inclusion proof</button>}
+      </div>}
     </div><div>
       <p className="label">REVIEWER WORKFLOW</p>
       <ol><li>Load a draft snapshot and its rules.</li><li>Prepare the canonical approval message and send the bytes to each authorized reviewer’s signing tool.</li><li>Load the approval signatures and trusted public-key registry.</li><li>Verify all signatures and download the immutable publication envelope.</li></ol>

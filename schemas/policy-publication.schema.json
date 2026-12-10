@@ -3,11 +3,12 @@
   "$id": "https://grounded-or-not.dev/schemas/policy-publication-1.0.json",
   "title": "Signed policy publication envelope",
   "type": "object",
-  "required": ["schema_version", "status", "bundle_hash", "snapshot", "rules", "as_of", "approvals", "publication_hash"],
+  "required": ["schema_version", "status", "bundle_hash", "merkle_root", "snapshot", "rules", "as_of", "approvals", "publication_hash"],
   "properties": {
     "schema_version": {"const": "1.0"},
     "status": {"const": "published"},
     "bundle_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "merkle_root": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
     "snapshot": {"type": "object"},
     "rules": {"type": "object"},
     "as_of": {"type": ["string", "null"], "format": "date"},

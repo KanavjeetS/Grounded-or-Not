@@ -1385,6 +1385,169 @@
       }
     },
     {
+      "name": "prove-publication",
+      "help": "Create a Merkle inclusion proof for a clause or rule in a verified publication.",
+      "parameters": [
+        {
+          "name": "artifact",
+          "kind": "argument",
+          "flags": [
+            "artifact"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "keyring",
+          "kind": "option",
+          "flags": [
+            "--keyring"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "kind",
+          "kind": "option",
+          "flags": [
+            "--kind"
+          ],
+          "python_types": [
+            "object"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "default": null
+        },
+        {
+          "name": "item_id",
+          "kind": "option",
+          "flags": [
+            "--item-id"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "verify-proof",
+      "help": "Verify a Merkle proof after authenticating the publication root.",
+      "parameters": [
+        {
+          "name": "artifact",
+          "kind": "argument",
+          "flags": [
+            "artifact"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "proof",
+          "kind": "argument",
+          "flags": [
+            "proof"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "keyring",
+          "kind": "option",
+          "flags": [
+            "--keyring"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
       "name": "analyze-rules",
       "help": "Analyze proposed rules for applicability and conflicting overlaps.",
       "parameters": [

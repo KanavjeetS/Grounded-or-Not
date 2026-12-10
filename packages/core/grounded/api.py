@@ -25,6 +25,7 @@ from grounded.ensemble_diagnostic import LocalNliService, diagnose_ensemble
 from grounded.model_review import review_with_models
 from grounded.snapshot_review import review_snapshot
 from grounded.policy_signing import prepare_approval, create_publication, verify_publication
+from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
 from grounded.review_agreement import compare_reviews
 from grounded.contracts import GroundedVerificationRequest, validate_request
 from grounded.serialization import load_json, load_yaml
@@ -134,6 +135,15 @@ class VerifyPublicationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     publication: dict[str, Any]
     keyring: dict[str, Any]
+
+
+class PublicationProofRequest(VerifyPublicationRequest):
+    kind: Literal["clause", "rule"]
+    item_id: str = Field(min_length=1, max_length=500)
+
+
+class VerifyPublicationProofRequest(VerifyPublicationRequest):
+    proof: dict[str, Any]
 
 
 class EvidenceRequest(BaseModel):
@@ -355,6 +365,38 @@ def verify_policy_publication(request: VerifyPublicationRequest) -> dict[str, An
     """Verify a signed envelope against the caller-supplied trusted keyring."""
     try:
         return verify_publication(request.publication, request.keyring)
+    except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-publication/proof")
+def create_policy_publication_proof(request: PublicationProofRequest) -> dict[str, Any]:
+    """Prove that a clause or rule belongs to a verified published Merkle root."""
+    try:
+        summary = verify_publication(request.publication, request.keyring)
+        proof = create_inclusion_proof(
+            request.publication["snapshot"], request.publication["rules"], request.kind, request.item_id,
+        )
+        return {
+            "schema_version": "0.1", "bundle_hash": summary["bundle_hash"],
+            "publication_hash": summary["publication_hash"], "merkle_root": summary["merkle_root"], "proof": proof,
+        }
+    except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-publication/proof/verify")
+def verify_policy_publication_proof(request: VerifyPublicationProofRequest) -> dict[str, Any]:
+    """Verify a Merkle path only after authenticating its root via publication signatures."""
+    try:
+        summary = verify_publication(request.publication, request.keyring)
+        valid = verify_inclusion_proof(request.proof, summary["merkle_root"])
+        return {
+            "schema_version": "0.1", "valid": valid,
+            "publication_hash": summary["publication_hash"], "bundle_hash": summary["bundle_hash"],
+            "merkle_root": summary["merkle_root"], "kind": request.proof.get("kind"),
+            "item_id": request.proof.get("item_id"),
+        }
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
