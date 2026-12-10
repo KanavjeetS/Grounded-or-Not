@@ -27,6 +27,7 @@ from grounded.retrieval import build_index, search_index
 from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
 from grounded.policy_test_generation import generate_policy_test_candidates
+from grounded.published_claim_diagnostic import diagnose_published_claim_at
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
 from grounded.factcg import FactCGScorer, benchmark_cases, validate_benchmark_cases
@@ -562,6 +563,25 @@ def resolve_stored_publication(
         result = resolve_publication_at(store, at, _read_json(keyring))
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to resolve historical policy publication: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("diagnose-published-claim")
+def diagnose_claim_against_stored_policy(
+    claim: Path = typer.Option(..., "--claim", exists=True, dir_okay=False, readable=True),
+    registry: Path = typer.Option(..., "--registry", exists=True, dir_okay=False, readable=True),
+    keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
+    store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    at: str = typer.Option(..., "--at", help="ISO-8601 UTC instant for policy activation and evaluation."),
+    context: Path = typer.Option(None, "--context", exists=True, dir_okay=False, readable=True),
+) -> None:
+    """Diagnose a structured claim against the signed publication active at a time."""
+    try:
+        result = diagnose_published_claim_at(store, at, _read_json(keyring), _read_json(claim),
+                                            _read_json(registry), _read_json(context) if context else {})
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
+        typer.echo(f"Unable to diagnose claim against historical policy: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 

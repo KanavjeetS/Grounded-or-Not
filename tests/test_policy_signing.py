@@ -17,6 +17,7 @@ from grounded.policy import compile_text_policies
 from grounded.policy_signing import approval_message, canonical_bundle_bytes, create_publication, prepare_approval, verify_publication
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
 from grounded.policy_store import activate_publication, install_publication, inspect_policy_store, resolve_publication_at
+from grounded.published_claim_diagnostic import diagnose_published_claim_at
 
 
 @pytest.fixture
@@ -326,6 +327,46 @@ def test_local_policy_store_installs_verifies_and_rolls_back(signed_policy_case,
     event_path.write_text(json.dumps(tampered_event), encoding="utf-8")
     with pytest.raises(ValueError, match="integrity check failed"):
         inspect_policy_store(store, keyring)
+
+
+def test_published_claim_diagnostic_uses_verified_historical_policy(signed_policy_case, tmp_path, monkeypatch):
+    snapshot, rule_set, keyring, approvals, _ = signed_policy_case
+    artifact = create_publication(snapshot, rule_set, approvals, keyring)
+    store = tmp_path / "policy-store-for-diagnostic"
+    install_publication(store, artifact, keyring)
+    timestamp = inspect_policy_store(store, keyring)["events"][0]["recorded_at"]
+    claim = {"subject": "customer", "action": "receive_refund", "object": "item",
+             "conditions": deepcopy(rule_set["rules"][0]["conditions"])}
+    registry = json.loads((Path(__file__).resolve().parents[1] / "examples/refunds/required-facts.json").read_text(encoding="utf-8"))
+
+    result = diagnose_published_claim_at(store, timestamp, keyring, claim, registry)
+    assert result["diagnostic_status"] == "UNVERIFIED_STRUCTURED_CLAIM_CANDIDATE"
+    assert result["policy_resolution"]["publication_hash"] == artifact["publication_hash"]
+    assert result["policy_resolution"]["activation_event"]["recorded_at"] == timestamp
+    assert result["policy_resolution"]["policy_as_of"] == timestamp[:10]
+    assert result["policy_resolution"]["signature_verification"] == "verified_against_caller_supplied_keyring"
+    assert result["claim_diagnostic"]["diagnostic_verdict"] == "SUPPORTED"
+    assert result["natural_language_mapping_verified"] is False
+    assert result["registry_review_verified"] is False
+
+    monkeypatch.setenv("GROUNDED_POLICY_STORE_DIR", str(store))
+    response = TestClient(app).post("/v1/policy-store/claim-diagnostic", json={
+        "timestamp": timestamp, "keyring": keyring, "claim": claim, "registry": registry,
+    })
+    assert response.status_code == 200
+    assert response.json()["claim_diagnostic"]["diagnostic_verdict"] == "SUPPORTED"
+
+    input_paths = {}
+    for name, value in {"claim": claim, "registry": registry, "keyring": keyring}.items():
+        input_paths[name] = tmp_path / f"published-diagnostic-{name}.json"
+        input_paths[name].write_text(json.dumps(value), encoding="utf-8")
+    cli_result = CliRunner().invoke(cli_app, [
+        "diagnose-published-claim", "--claim", str(input_paths["claim"]),
+        "--registry", str(input_paths["registry"]), "--keyring", str(input_paths["keyring"]),
+        "--store", str(store), "--at", timestamp,
+    ])
+    assert cli_result.exit_code == 0, cli_result.output
+    assert json.loads(cli_result.output)["claim_diagnostic"]["diagnostic_verdict"] == "SUPPORTED"
 
 
 def test_policy_store_cli_installs_and_inspects_publication(signed_policy_case, tmp_path):

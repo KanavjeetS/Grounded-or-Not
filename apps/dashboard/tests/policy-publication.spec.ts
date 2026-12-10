@@ -66,6 +66,17 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
     await route.fulfill({ json: { schema_version: '0.1', resolved_at: body.timestamp,
       activation_event: history[0], publication } });
   });
+  await page.route('**/v1/policy-store/claim-diagnostic', async route => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      timestamp: '2026-12-10T07:00:00.000Z', keyring,
+      claim: { subject: 'customer', action: 'receive_refund', object: 'item', conditions: [] },
+      registry: { conditions: [], exception_ids: [] },
+    });
+    await route.fulfill({ json: { diagnostic_status: 'UNVERIFIED_STRUCTURED_CLAIM_CANDIDATE',
+      policy_resolution: { publication_hash: publication.publication_hash },
+      claim_diagnostic: { diagnostic_verdict: 'SUPPORTED' }, natural_language_mapping_verified: false,
+      registry_review_verified: false, policy_coverage_verified: false } });
+  });
 
   await page.goto('/');
   await page.locator('#publication-snapshot').setInputFiles({ name: 'snapshot.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(snapshot)) });
@@ -94,4 +105,6 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   await page.locator('#policy-history-at').fill('2026-12-10T12:30');
   await page.getByRole('button', { name: 'Resolve historical publication' }).click();
   await expect(page.getByText(/HISTORICAL POLICY · sha256:def/)).toBeVisible();
+  await page.getByRole('button', { name: 'Diagnose at this historical policy' }).click();
+  await expect(page.getByText('Diagnostic candidate · supported')).toBeVisible();
 });

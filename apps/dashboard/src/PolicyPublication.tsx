@@ -29,6 +29,10 @@ export default function PolicyPublication() {
   const [storeState, setStoreState] = useState<StoreState | null>(null);
   const [resolutionAt, setResolutionAt] = useState('');
   const [resolvedPublication, setResolvedPublication] = useState<Publication | null>(null);
+  const [historicalClaim, setHistoricalClaim] = useState('{"subject":"customer","action":"receive_refund","object":"item","conditions":[]}');
+  const [historicalRegistry, setHistoricalRegistry] = useState('{"conditions":[],"exception_ids":[]}');
+  const [historicalDiagnostic, setHistoricalDiagnostic] = useState<JsonObject | null>(null);
+  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
   const [storeBusy, setStoreBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -165,12 +169,28 @@ export default function PolicyPublication() {
         keyring, timestamp: new Date(resolutionAt).toISOString(),
       });
       setResolvedPublication(result.publication as Publication);
+      setHistoricalDiagnostic(null);
       setStatus(`Resolved activation event ${String((result.activation_event as JsonObject).recorded_at)}.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to resolve policy history at that time.');
     } finally {
       setStoreBusy(false);
     }
+  }
+
+  async function diagnoseAtResolvedPolicy(event: React.FormEvent) {
+    event.preventDefault();
+    if (!keyring || !resolutionAt || !resolvedPublication) return;
+    setDiagnosticBusy(true); setError(''); setHistoricalDiagnostic(null);
+    try {
+      const claim = asObject(parseJsonStrict(historicalClaim));
+      const registry = asObject(parseJsonStrict(historicalRegistry));
+      setHistoricalDiagnostic(await request('/v1/policy-store/claim-diagnostic', {
+        keyring, timestamp: new Date(resolutionAt).toISOString(), claim, registry,
+      }));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to diagnose against the historical policy.');
+    } finally { setDiagnosticBusy(false); }
   }
 
   function download() {
@@ -246,12 +266,20 @@ export default function PolicyPublication() {
               <button disabled={!resolutionAt || storeBusy}>{storeBusy ? 'Resolving…' : 'Resolve historical publication'}</button>
             </form>
             {resolvedPublication && <div className="evidence"><span>HISTORICAL POLICY · {resolvedPublication.publication_hash}</span>
-              <p className="sub">Resolved publication snapshot {String((resolvedPublication.snapshot as JsonObject).snapshot_id)}. This returns the signed artifact; it does not rerun an answer.</p>
+              <p className="sub">Resolved publication snapshot {String((resolvedPublication.snapshot as JsonObject).snapshot_id)}. Structured diagnostics use the signed rules active at this instant, while claim binding and required-facts registry review remain unverified.</p>
               <button type="button" onClick={() => {
                 const url = URL.createObjectURL(new Blob([`${JSON.stringify(resolvedPublication, null, 2)}\n`], { type: 'application/json' }));
                 const link = document.createElement('a'); link.href = url; link.download = `historical-policy-${resolvedPublication.bundle_hash.slice(7, 19)}.json`;
                 link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 0);
               }}>Download resolved publication</button>
+              <form onSubmit={diagnoseAtResolvedPolicy}>
+                <label htmlFor="historical-claim">STRUCTURED CLAIM JSON</label>
+                <textarea id="historical-claim" value={historicalClaim} onChange={event => { setHistoricalClaim(event.target.value); setHistoricalDiagnostic(null); }} rows={4} />
+                <label htmlFor="historical-registry">REQUIRED-FACTS REGISTRY JSON</label>
+                <textarea id="historical-registry" value={historicalRegistry} onChange={event => { setHistoricalRegistry(event.target.value); setHistoricalDiagnostic(null); }} rows={4} />
+                <button disabled={!keyring || diagnosticBusy}>{diagnosticBusy ? 'Diagnosing…' : 'Diagnose at this historical policy'}</button>
+              </form>
+              {historicalDiagnostic && <div className="scenario" role="status"><strong>Diagnostic candidate · {String(((historicalDiagnostic.claim_diagnostic as JsonObject).diagnostic_verdict) ?? 'unknown').replaceAll('_', ' ').toLowerCase()}</strong><p className="sub">Store integrity and signatures verified against the supplied keyring. Natural-language mapping, source coverage, registry completeness, and keyring ownership remain unverified.</p></div>}
             </div>}
           </>}
         </div>

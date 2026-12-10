@@ -18,6 +18,7 @@ from grounded.retrieval import search_index
 from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
 from grounded.policy_test_generation import generate_policy_test_candidates
+from grounded.published_claim_diagnostic import diagnose_published_claim_at
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
 from grounded.grounding_diagnostic import LocalGroundingService, ModelUnavailable
@@ -167,6 +168,12 @@ class PolicyStoreInspectRequest(BaseModel):
 
 class PolicyStoreResolveRequest(PolicyStoreInspectRequest):
     timestamp: str = Field(min_length=1, max_length=40)
+
+
+class PolicyStoreClaimDiagnosticRequest(PolicyStoreResolveRequest):
+    claim: dict[str, Any]
+    registry: dict[str, Any]
+    customer_context: dict[str, Any] | None = None
 
 
 class EvidenceRequest(BaseModel):
@@ -498,6 +505,15 @@ def resolve_policy_store_publication(request: PolicyStoreResolveRequest) -> dict
     try:
         return resolve_publication_at(root, request.timestamp, request.keyring)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-store/claim-diagnostic")
+def diagnose_claim_against_historical_policy(request: PolicyStoreClaimDiagnosticRequest) -> dict[str, Any]:
+    try:
+        return diagnose_published_claim_at(_policy_store_root(), request.timestamp, request.keyring,
+                                           request.claim, request.registry, request.customer_context)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
