@@ -18,6 +18,7 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
   const queue = page.getByLabel('Claim annotation queue');
   await queue.focus();
   await page.keyboard.press('1');
+  await expect(page.getByLabel('REVIEWER ID')).toHaveAttribute('readonly', '');
   await page.keyboard.press('ArrowRight');
   await expect(page.getByText('CLAIM 2 OF 2')).toBeVisible();
   await page.keyboard.press('3');
@@ -52,4 +53,74 @@ test('rejects duplicate JSON keys and duplicate claim identities', async ({ page
     })),
   });
   await expect(page.getByRole('alert')).toContainText('Duplicate claim ID');
+});
+
+test('saves partial progress and resumes only against the same reviewer and dataset', async ({ page }) => {
+  const datasetText = JSON.stringify({ schema_version: '1.0', claims: [
+    { case_id: 'case-2', claim_id: 'c1', claim_text: 'The item must be unused.' },
+    { case_id: 'case-2', claim_id: 'c2', claim_text: 'Clearance is final sale.' },
+  ] });
+  const datasetId = `sha256:${createHash('sha256').update(Buffer.from(datasetText, 'utf8')).digest('hex')}`;
+  await page.goto('/');
+  const uploadDataset = () => page.locator('#review-dataset').setInputFiles({
+    name: 'frozen-progress.json', mimeType: 'application/json', buffer: Buffer.from(datasetText, 'utf8'),
+  });
+  await uploadDataset();
+  await page.getByLabel('REVIEWER ID').fill('sme-b');
+  await page.getByLabel('Claim annotation queue').focus();
+  await page.keyboard.press('2');
+  const progressDownloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download progress (1)' }).click();
+  const progressDownload = await progressDownloadPromise;
+  expect(progressDownload.suggestedFilename()).toBe('grounded-label-progress.json');
+  const progressPath = await progressDownload.path();
+  if (!progressPath) throw new Error('Playwright did not provide the progress file.');
+  const progressBytes = await readFile(progressPath);
+  const progress = JSON.parse(progressBytes.toString('utf8')) as { dataset_id: string; labels: unknown[] };
+  expect(progress.dataset_id).toBe(datasetId);
+  expect(progress.labels).toHaveLength(1);
+
+  await page.getByRole('button', { name: 'Reset review' }).click();
+  const changedDatasetText = datasetText.replace('The item must be unused.', 'The item must be unworn.');
+  await page.locator('#review-dataset').setInputFiles({
+    name: 'changed-dataset.json', mimeType: 'application/json', buffer: Buffer.from(changedDatasetText, 'utf8'),
+  });
+  await page.getByLabel('REVIEWER ID').fill('sme-b');
+  await page.locator('#resume-label-set').setInputFiles({ name: 'progress.json', mimeType: 'application/json', buffer: progressBytes });
+  await expect(page.getByRole('alert')).toContainText('different frozen dataset');
+
+  await page.getByRole('button', { name: 'Reset review' }).click();
+  await uploadDataset();
+  await expect(page.getByText('CLAIM 1 OF 2')).toBeVisible();
+  await page.getByLabel('REVIEWER ID').fill('sme-other');
+  await page.locator('#resume-label-set').setInputFiles({ name: 'progress.json', mimeType: 'application/json', buffer: progressBytes });
+  await expect(page.getByRole('alert')).toContainText('different reviewer ID');
+  await page.getByLabel('REVIEWER ID').fill('sme-b');
+  const alteredProgress = JSON.parse(progressBytes.toString('utf8')) as { labels: { claim_sha256: string }[] };
+  alteredProgress.labels[0].claim_sha256 = 'f'.repeat(64);
+  await page.locator('#resume-label-set').setInputFiles({
+    name: 'altered-progress.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(alteredProgress)),
+  });
+  await expect(page.getByRole('alert')).toContainText('Claim text changed');
+  await page.locator('#resume-label-set').setInputFiles({
+    name: 'grounded-label-progress.json', mimeType: 'application/json', buffer: progressBytes,
+  });
+  await expect(page.getByText('Restored 1 labels for sme-b.')).toBeVisible();
+  await expect(page.getByLabel('REVIEWER ID')).toHaveValue('sme-b');
+  await expect(page.getByText('CLAIM 2 OF 2')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Download label set (1/2)' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Previous claim' }).click();
+  await expect(page.getByRole('button', { name: /2 CONDITION_OMITTED/ })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Next claim' }).click();
+
+  await page.getByLabel('Claim annotation queue').focus();
+  await page.keyboard.press('3');
+  const finalDownloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download label set (2/2)' }).click();
+  const finalDownload = await finalDownloadPromise;
+  const finalPath = await finalDownload.path();
+  if (!finalPath) throw new Error('Playwright did not provide the completed label set.');
+  const labelSet = JSON.parse(await readFile(finalPath, 'utf8')) as { dataset_id: string; labels: { label: string }[] };
+  expect(labelSet.dataset_id).toBe(datasetId);
+  expect(labelSet.labels.map(item => item.label)).toEqual(['CONDITION_OMITTED', 'CONTRADICTED']);
 });

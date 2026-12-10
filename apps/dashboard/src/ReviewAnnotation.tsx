@@ -6,6 +6,7 @@ type Label = typeof LABELS[number];
 type Claim = { case_id: string; claim_id: string; claim_text: string };
 type Dataset = { dataset_id: string; claims: Claim[] };
 type SavedLabel = { case_id: string; claim_id: string; claim_sha256: string; label: Label };
+type LabelSet = { schema_version: '1.0'; dataset_id: string; reviewer_id: string; labels: SavedLabel[] };
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$/;
 const sha256 = async (bytes: BufferSource): Promise<string> => {
@@ -41,6 +42,36 @@ function parseDataset(value: unknown): Claim[] {
   });
 }
 
+function parseLabelSet(value: unknown): LabelSet {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Progress file must be a label-set object.');
+  const data = value as Record<string, unknown>;
+  if (Object.keys(data).sort().join(',') !== 'dataset_id,labels,reviewer_id,schema_version'
+    || data.schema_version !== '1.0' || typeof data.dataset_id !== 'string'
+    || !/^sha256:[0-9a-f]{64}$/.test(data.dataset_id)
+    || typeof data.reviewer_id !== 'string' || !data.reviewer_id.trim() || data.reviewer_id.length > 100
+    || !Array.isArray(data.labels) || data.labels.length < 1 || data.labels.length > 100_000) {
+    throw new Error('Progress file must contain a valid dataset ID, reviewer ID, and at least one label.');
+  }
+  const seen = new Set<string>();
+  const labels = data.labels.map((value, index): SavedLabel => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Progress label ${index + 1} must be an object.`);
+    const row = value as Record<string, unknown>;
+    if (Object.keys(row).sort().join(',') !== 'case_id,claim_id,claim_sha256,label'
+      || typeof row.case_id !== 'string' || !ID_PATTERN.test(row.case_id)
+      || typeof row.claim_id !== 'string' || !ID_PATTERN.test(row.claim_id)
+      || typeof row.claim_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(row.claim_sha256)
+      || typeof row.label !== 'string' || !LABELS.includes(row.label as Label)) {
+      throw new Error(`Progress label ${index + 1} has invalid fields.`);
+    }
+    const item = row as SavedLabel;
+    const key = claimKey(item);
+    if (seen.has(key)) throw new Error(`Progress file contains duplicate claim ${item.case_id} / ${item.claim_id}.`);
+    seen.add(key);
+    return item;
+  });
+  return { schema_version: '1.0', dataset_id: data.dataset_id, reviewer_id: data.reviewer_id.trim(), labels };
+}
+
 export default function ReviewAnnotation() {
   const [dataset, setDataset] = useState<Dataset | null>(null);
   const [reviewerId, setReviewerId] = useState('');
@@ -50,6 +81,8 @@ export default function ReviewAnnotation() {
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const loadId = useRef(0);
+  const datasetInput = useRef<HTMLInputElement>(null);
+  const progressInput = useRef<HTMLInputElement>(null);
   const claim = dataset?.claims[index];
   const saved = claim ? labels[claimKey(claim)] : undefined;
   const completed = Object.keys(labels).length;
@@ -73,7 +106,7 @@ export default function ReviewAnnotation() {
   }
 
   async function labelClaim(label: Label) {
-    if (!claim || busy) return;
+    if (!claim || busy || !reviewerId.trim()) return;
     setBusy(true); setError(''); setStatus('');
     try {
       const claimHash = await sha256(new TextEncoder().encode(claim.claim_text));
@@ -82,6 +115,32 @@ export default function ReviewAnnotation() {
       } }));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to hash this claim.');
+    } finally { setBusy(false); }
+  }
+
+  async function resumeProgress(file: File | undefined) {
+    if (!file || !dataset) return;
+    setBusy(true); setError(''); setStatus('');
+    try {
+      if (file.size > 20 * 1024 * 1024) throw new Error('Progress file must be 20 MB or smaller.');
+      const progress = parseLabelSet(parseJsonStrict(await file.text()));
+      if (progress.dataset_id !== dataset.dataset_id) throw new Error('Progress file belongs to a different frozen dataset.');
+      if (reviewerId.trim() && reviewerId.trim() !== progress.reviewer_id) throw new Error('Progress file belongs to a different reviewer ID.');
+      const claims = new Map(dataset.claims.map(item => [claimKey(item), item]));
+      const restored: Record<string, SavedLabel> = {};
+      for (const item of progress.labels) {
+        const source = claims.get(claimKey(item));
+        if (!source) throw new Error(`Progress file contains a claim outside this dataset: ${item.case_id} / ${item.claim_id}.`);
+        const expectedHash = await sha256(new TextEncoder().encode(source.claim_text));
+        if (expectedHash !== item.claim_sha256) throw new Error(`Claim text changed for ${item.case_id} / ${item.claim_id}.`);
+        restored[claimKey(item)] = item;
+      }
+      setReviewerId(progress.reviewer_id); setLabels(restored);
+      const next = dataset.claims.findIndex(item => !restored[claimKey(item)]);
+      setIndex(next === -1 ? 0 : next);
+      setStatus(`Restored ${progress.labels.length} labels for ${progress.reviewer_id}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to resume this label set.');
     } finally { setBusy(false); }
   }
 
@@ -99,16 +158,37 @@ export default function ReviewAnnotation() {
 
   function downloadLabels() {
     if (!dataset || completed !== dataset.claims.length || !reviewerId.trim()) return;
-    const labelSet = {
+    const labelSet: LabelSet = {
       schema_version: '1.0', dataset_id: dataset.dataset_id, reviewer_id: reviewerId.trim(),
       labels: dataset.claims.map(item => labels[claimKey(item)]),
     };
+    download(labelSet, 'grounded-label-set.json');
+    setStatus(`Exported ${labelSet.labels.length} labels for dataset ${dataset.dataset_id}.`);
+  }
+
+  function downloadProgress() {
+    if (!dataset || completed === 0 || !reviewerId.trim()) return;
+    const labelSet: LabelSet = {
+      schema_version: '1.0', dataset_id: dataset.dataset_id, reviewer_id: reviewerId.trim(),
+      labels: dataset.claims.flatMap(item => labels[claimKey(item)] ? [labels[claimKey(item)]] : []),
+    };
+    download(labelSet, 'grounded-label-progress.json');
+    setStatus(`Saved ${labelSet.labels.length} review labels as a resumable progress file.`);
+  }
+
+  function download(labelSet: LabelSet, filename: string) {
     const blob = new Blob([JSON.stringify(labelSet, null, 2) + '\n'], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = url; link.download = 'grounded-label-set.json'; link.click();
+    link.href = url; link.download = filename; link.click();
     URL.revokeObjectURL(url);
-    setStatus(`Exported ${labelSet.labels.length} labels for dataset ${dataset.dataset_id}.`);
+  }
+
+  function resetReview() {
+    loadId.current += 1;
+    if (datasetInput.current) datasetInput.current.value = '';
+    if (progressInput.current) progressInput.current.value = '';
+    setDataset(null); setReviewerId(''); setLabels({}); setIndex(0); setBusy(false); setError(''); setStatus('');
   }
 
   return <section className="card explorer reviewer-annotation" aria-labelledby="review-annotation-title">
@@ -116,12 +196,20 @@ export default function ReviewAnnotation() {
     <p className="sub">Each reviewer labels the same frozen JSON file independently. The dataset ID hashes its exact file bytes; each claim hash uses its exact UTF-8 text. Labels stay in this browser until you download them.</p>
     <div className="explorer-grid"><form onSubmit={event => { event.preventDefault(); downloadLabels(); }}>
       <label htmlFor="review-dataset">FROZEN CLAIM DATASET JSON</label>
-      <input id="review-dataset" type="file" accept=".json,application/json" onChange={event => void loadFile(event.target.files?.[0])} />
+      <input ref={datasetInput} id="review-dataset" type="file" accept=".json,application/json" onChange={event => void loadFile(event.target.files?.[0])} />
       <label htmlFor="reviewer-id">REVIEWER ID</label>
-      <input id="reviewer-id" value={reviewerId} maxLength={100} onChange={event => { setReviewerId(event.target.value); setStatus(''); }} />
+      <input id="reviewer-id" value={reviewerId} maxLength={100} readOnly={completed > 0}
+        onChange={event => { setReviewerId(event.target.value); setStatus(''); }} />
+      {completed > 0 && <p className="sub">Reviewer ID is locked after the first label. Reset the review to change it.</p>}
+      <label htmlFor="resume-label-set">RESUME FROM PROGRESS FILE</label>
+      <input ref={progressInput} id="resume-label-set" type="file" accept=".json,application/json" disabled={!dataset || busy}
+        onChange={event => { void resumeProgress(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+      <p className="sub">Progress files contain labels and hashes, not claim text. They must match this dataset and reviewer.</p>
       <button type="submit" disabled={!dataset || completed !== dataset.claims.length || !reviewerId.trim() || busy}>
         {busy ? 'Preparing…' : `Download label set (${completed}/${dataset?.claims.length ?? 0})`}
       </button>
+      {completed > 0 && completed < (dataset?.claims.length ?? 0) && <button type="button" disabled={busy || !reviewerId.trim()} onClick={downloadProgress}>Download progress ({completed})</button>}
+      {dataset && <button type="button" disabled={busy} onClick={resetReview}>Reset review</button>}
       {dataset && <p className="sub">Frozen dataset · <code>{dataset.dataset_id}</code></p>}
       {error && <p className="error" role="alert">{error}</p>}
       {status && <p role="status" className="gate-pass">{status}</p>}
@@ -133,7 +221,7 @@ export default function ReviewAnnotation() {
           <blockquote className="annotation-claim">{claim.claim_text}</blockquote>
           <p className="sub">Choose one label. Keyboard shortcuts: 1–7 labels, ← previous, → next.</p>
           <div className="annotation-labels">{LABELS.map((label, labelIndex) => <button type="button" key={label}
-            aria-pressed={saved?.label === label} disabled={busy} onClick={() => void labelClaim(label)}>
+            aria-pressed={saved?.label === label} disabled={busy || !reviewerId.trim()} onClick={() => void labelClaim(label)}>
             <kbd>{labelIndex + 1}</kbd> {label}
           </button>)}</div>
           <div className="annotation-nav"><button type="button" disabled={index === 0} onClick={() => setIndex(value => value - 1)}>Previous claim</button>
