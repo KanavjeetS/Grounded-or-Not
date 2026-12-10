@@ -314,7 +314,7 @@ def compile_text_policies(
         "schema_version": "0.1",
         "compiler": ("html-clauses-0.1" if any(path.suffix.lower() in {".html", ".htm"} for path in files) else
                      "docx-clauses-0.3" if any(path.suffix.lower() == ".docx" for path in files) else
-                     "docling-pdf-clauses-0.1" if pdf_parser == "docling" and any(path.suffix.lower() == ".pdf" for path in files) else
+                     "docling-pdf-clauses-0.2" if pdf_parser == "docling" and any(path.suffix.lower() == ".pdf" for path in files) else
                      "pdf-clauses-0.2" if any(path.suffix.lower() == ".pdf" for path in files) else "text-clauses-0.2"),
         "status": "draft",
         "documents": documents,
@@ -455,7 +455,7 @@ def validate_exception_graph(rule_set: dict[str, Any]) -> list[str]:
 
 def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     """Check the content hash and text spans of a supported draft snapshot."""
-    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"}:
+    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"}:
         raise ValueError("Expected a draft snapshot from a supported policy compiler.")
     claimed_id = snapshot.get("snapshot_id")
     content = {key: value for key, value in snapshot.items() if key != "snapshot_id"}
@@ -475,29 +475,38 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                 _validate_document_metadata(document["metadata"])
             if "pages" in document:
                 pages = document["pages"]
-                if (snapshot["compiler"] not in {"pdf-text-0.1", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"} or
+                if (snapshot["compiler"] not in {"pdf-text-0.1", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"} or
                     not isinstance(pages, list) or not pages or
                     not isinstance(document.get("source_sha256"), str) or
                     not re.fullmatch(r"[0-9a-f]{64}", document["source_sha256"])):
                     raise ValueError("Invalid PDF page mapping.")
                 parser_config = snapshot.get("pdf_parser")
-                if "pdf_parser" in snapshot and (not isinstance(parser_config, dict) or
-                    parser_config.get("name") != "docling" or parser_config.get("table_structure") is not True or
-                    parser_config.get("ocr") is not True or parser_config.get("remote_services") is not False or
-                    parser_config.get("fallback") not in {"none", "granite_docling"} or
-                    type(parser_config.get("fallback_triggered")) is not bool or
-                    not isinstance(parser_config.get("docling_version"), str) or not parser_config["docling_version"] or
-                    (parser_config.get("fallback") == "granite_docling" and (
-                        parser_config.get("fallback_model") != "ibm-granite/granite-docling-258M" or
-                        parser_config.get("fallback_model_revision") != "cfc93c2fafd4b19bc7ea2f4206d4579d0ab9de6a"
-                    )) or
-                    (parser_config.get("fallback") == "none" and (
-                        parser_config.get("fallback_model") is not None or
-                        parser_config.get("fallback_model_revision") is not None or
-                        parser_config.get("fallback_triggered") is True
-                    ))):
+                legacy_docling_config = {
+                    "name": "docling", "table_structure": True, "ocr": True, "remote_services": False,
+                }
+                if snapshot["compiler"] == "docling-pdf-clauses-0.1":
+                    parser_config_invalid = parser_config != legacy_docling_config
+                else:
+                    parser_config_invalid = (
+                        not isinstance(parser_config, dict) or parser_config.get("name") != "docling" or
+                        parser_config.get("table_structure") is not True or parser_config.get("ocr") is not True or
+                        parser_config.get("remote_services") is not False or
+                        parser_config.get("fallback") not in {"none", "granite_docling"} or
+                        type(parser_config.get("fallback_triggered")) is not bool or
+                        not isinstance(parser_config.get("docling_version"), str) or not parser_config["docling_version"] or
+                        (parser_config.get("fallback") == "granite_docling" and (
+                            parser_config.get("fallback_model") != "ibm-granite/granite-docling-258M" or
+                            parser_config.get("fallback_model_revision") != "cfc93c2fafd4b19bc7ea2f4206d4579d0ab9de6a"
+                        )) or
+                        (parser_config.get("fallback") == "none" and (
+                            parser_config.get("fallback_model") is not None or
+                            parser_config.get("fallback_model_revision") is not None or
+                            parser_config.get("fallback_triggered") is True
+                        ))
+                    )
+                if "pdf_parser" in snapshot and parser_config_invalid:
                     raise ValueError("Invalid PDF parser configuration.")
-                if snapshot["compiler"] == "docling-pdf-clauses-0.1" and "pdf_parser" not in snapshot:
+                if snapshot["compiler"] in {"docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2"} and "pdf_parser" not in snapshot:
                     raise ValueError("Docling parser configuration is missing.")
                 expected_start = 0
                 for number, page in enumerate(pages, 1):
