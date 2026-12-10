@@ -43,6 +43,7 @@ def test_closed_duration_ranges_compare_with_comparator_predicates():
     claim_range = {"variable": "days_since_delivery", "range": [5, 7], "unit": "calendar_day",
                    "comparator": None, "anchor": "delivery"}
     assert compare_durations(claim_range, slot(14))["status"] == "CONTAINED"
+    assert compare_durations({**claim_range, "anchor": None}, slot())["status"] == "INCOMPLETE"
     result = compare_durations({**claim_range, "range": [5, 30]}, slot(14))
     assert result["status"] == "COUNTEREXAMPLE"
     assert result["counterexample"] == {"value": 15, "unit": "calendar_day", "anchor": "delivery"}
@@ -117,3 +118,7 @@ def test_closed_duration_range_works_through_cli_and_api(tmp_path):
     assert TestClient(api).post("/v1/duration-comparison", json={
         "claim": {**claim, "range": [30, 5]}, "policy": policy,
     }).status_code == 422
+    incomplete = TestClient(api).post("/v1/duration-comparison", json={
+        "claim": {**claim, "anchor": None}, "policy": policy,
+    })
+    assert incomplete.status_code == 200 and incomplete.json()["status"] == "INCOMPLETE"

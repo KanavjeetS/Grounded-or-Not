@@ -57,7 +57,7 @@ class RangeDurationPredicate(BaseModel):
     range: tuple[StrictInt, StrictInt]
     unit: Literal["calendar_day", "business_day"]
     comparator: Literal[None]
-    anchor: str = Field(min_length=1, max_length=200)
+    anchor: str | None = Field(min_length=1, max_length=200)
 
     @model_validator(mode="after")
     def range_is_ordered(self) -> "RangeDurationPredicate":
