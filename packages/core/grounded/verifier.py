@@ -19,7 +19,7 @@ from grounded.contracts import validate_report, validate_request
 from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import guard_segmentation
 
-PIPELINE_VERSION = "0.13.0-typed-money-slots"
+PIPELINE_VERSION = "0.14.0-pronoun-dependency-fallback"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
