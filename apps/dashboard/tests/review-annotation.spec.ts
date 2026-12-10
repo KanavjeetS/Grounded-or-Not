@@ -14,6 +14,8 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
     name: 'frozen-claims.json', mimeType: 'application/json', buffer: Buffer.from(datasetText, 'utf8'),
   });
   await expect(page.getByText('CLAIM 1 OF 2')).toBeVisible();
+  await page.getByText('Label definitions').click();
+  await expect(page.getByText('Do not infer contradiction from silence.', { exact: false })).toBeVisible();
   const queue = page.getByLabel('Claim annotation queue');
   await queue.focus();
   const firstLabel = page.getByRole('button', { name: /1 SUPPORTED/ });
