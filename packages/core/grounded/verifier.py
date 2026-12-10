@@ -23,13 +23,14 @@ from grounded.contracts import validate_report, validate_request
 from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import extract_context_references, guard_segmentation
 
-PIPELINE_VERSION = "0.22.0-context-reference-markers"
+PIPELINE_VERSION = "0.23.0-tier-a-parser-coordination"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
 def verify(answer: str, policy: str, question: str = "", *,
            customer_context: dict[str, Any] | None = None,
-           conversation: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+           conversation: list[dict[str, Any]] | None = None,
+           use_tier_a: bool = False) -> dict[str, Any]:
     """Create a review report for an answer against the supplied policy text."""
     if not answer.strip():
         raise ValueError("The answer must not be empty.")
@@ -49,9 +50,16 @@ def verify(answer: str, policy: str, question: str = "", *,
 
     # Include all inputs in the report identity, including the question even though
     # the initial verifier cannot yet use it to determine intent.
+    parser_identity = None
+    parser = None
+    if use_tier_a:
+        from grounded.tier_a_decomposer import load_tier_a_parser
+
+        parser, parser_identity = load_tier_a_parser()
     input_bytes = json.dumps(
         {"pipeline": PIPELINE_VERSION, "answer": answer, "policy": policy, "question": question,
-         "customer_context": customer_context, "conversation": conversation},
+         "customer_context": customer_context, "conversation": conversation,
+         "tier_a_parser": parser_identity},
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -65,7 +73,14 @@ def verify(answer: str, policy: str, question: str = "", *,
          "text": item["text"], "chars": item["chars"]}
         for index, item in enumerate(paragraphs, start=1)
     ] if exhaustive else []
-    segmentation = guard_segmentation(answer, segment_answer(answer))
+    candidate_segmentation = segment_answer(answer)
+    if parser is not None:
+        from grounded.tier_a_decomposer import decompose_clear_coordination
+
+        parsed_segmentation = decompose_clear_coordination(answer, parser)
+        if parsed_segmentation is not None:
+            candidate_segmentation = parsed_segmentation
+    segmentation = guard_segmentation(answer, candidate_segmentation)
     claims: list[dict[str, Any]] = []
     retrieval_attached = False
     for index, (start, end) in enumerate(segmentation["spans"], start=1):
@@ -124,6 +139,8 @@ def verify(answer: str, policy: str, question: str = "", *,
             "degraded": True,
         },
     }
+    if parser_identity is not None:
+        report["provenance"]["models"] = {"tier_a_decomposer": parser_identity}
     report["answer_verdict"] = aggregate_answer(report["claims"], report["missing_required_facts"])
     report["provenance"]["report_hash"] = report_hash(report)
     validate_report(report)

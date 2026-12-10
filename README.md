@@ -29,6 +29,10 @@ The shared verification request schema is shipped with the Python package and ge
 
 Evaluation suites and gate files use a safe YAML loader in both the CLI and local API. Duplicate explicit keys are rejected at every mapping depth, while YAML merge keys remain supported.
 
+### Optional Tier A clause proposals
+
+Install the pinned local English dependency parser with `uv sync --locked --extra decomposer`. Then pass `--tier-a-decomposer` to `grounded check` or `grounded serve`; for the dashboard, install the parser extra and start the API with `uv run --locked --extra server --extra decomposer grounded serve --tier-a-decomposer`. The model runs locally and is fingerprinted in report provenance. It only proposes separate candidates for clear, explicit-subject clauses joined by “and” or “but”; parser output remains provisional and does not assign verdicts. Shared-subject clauses, conditions, detected context references, parse errors, and unsupported structures keep the deterministic sentence or list candidate. See the [pinned model manifest](models/tier-a.json) and [parser limits](models/README.md).
+
 ## Run the sample
 
 Install Python 3.12 and Node.js 22.19+, then run:

@@ -18,9 +18,9 @@ jobs:
         with:
           python-version-file: .python-version
       - run: python -m pip install uv==0.13.7
-      - run: uv sync --locked --extra dev --extra server
+      - run: uv sync --locked --extra dev --extra server --extra decomposer
       - name: Audit Python dependencies
-        run: uv run --locked --extra dev --extra server pip-audit --progress-spinner off --skip-editable
+        run: uv run --locked --extra dev --extra server --extra decomposer pip-audit --progress-spinner off --skip-editable
       - name: Lint Python
         run: uv run --locked --extra dev --extra server ruff check .
       - name: Type-check Python core

@@ -168,7 +168,10 @@ class Finding(ContractModel):
 class Segmentation(ContractModel):
     model_config = ConfigDict(extra="forbid")
 
-    method: Literal["full_answer_fallback", "provisional_sentence_boundaries", "provisional_list_boundaries"]
+    method: Literal[
+        "full_answer_fallback", "provisional_sentence_boundaries", "provisional_list_boundaries",
+        "dependency_parser_candidates",
+    ]
     reason: str = Field(min_length=1)
 
 

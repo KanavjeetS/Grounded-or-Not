@@ -84,13 +84,20 @@ def interface() -> None:
     typer.echo(contract, nl=False)
 
 
-def _run_local_api(host: str, port: int) -> None:
+def _run_local_api(host: str, port: int, use_tier_a: bool) -> None:
     """Start the optional local FastAPI service with Uvicorn."""
     try:
         import uvicorn
         from grounded.api import app as api_app
     except ImportError as error:
         raise RuntimeError("Install the server extra to run the local API: uv sync --extra server.") from error
+    if use_tier_a:
+        os.environ["GROUNDED_TIER_A_DECOMPOSER"] = "1"
+        from grounded.tier_a_decomposer import load_tier_a_parser
+
+        load_tier_a_parser()
+    else:
+        os.environ.pop("GROUNDED_TIER_A_DECOMPOSER", None)
     uvicorn.run(api_app, host=host, port=port, log_level="info")
 
 
@@ -98,10 +105,11 @@ def _run_local_api(host: str, port: int) -> None:
 def serve(
     host: str = typer.Option("127.0.0.1", "--host", help="Bind address. Defaults to loopback."),
     port: int = typer.Option(18091, "--port", min=1, max=65535, help="TCP port for the local API."),
+    use_tier_a: bool = typer.Option(False, "--tier-a-decomposer", help="Use the optional local spaCy dependency parser."),
 ) -> None:
     """Run the local development API for the dashboard and clients."""
     try:
-        _run_local_api(host, port)
+        _run_local_api(host, port, use_tier_a)
     except (OSError, RuntimeError) as error:
         typer.echo(f"Unable to start the local API: {error}", err=True)
         raise typer.Exit(3) from error
@@ -116,6 +124,7 @@ def check(
     conversation: Path = typer.Option(None, exists=True, dir_okay=False, readable=True, help="Optional conversation JSON file."),
     format: str = typer.Option("json", "--format", help="Output format: json, table, junit, or sarif."),
     fail_on: str = typer.Option(None, "--fail-on", help="CI gate: violation, partial, or review."),
+    use_tier_a: bool = typer.Option(False, "--tier-a-decomposer", help="Use the optional local spaCy dependency parser."),
 ) -> None:
     """Check an answer and return a review report."""
     if format not in {"json", "table", "junit", "sarif"}:
@@ -133,10 +142,14 @@ def check(
         context_data = _read_json(context) if context else None
         conversation_data = _read_json(conversation) if conversation else None
         report = verify(answer_text, policy_text, question_text,
-                        customer_context=context_data, conversation=conversation_data)
+                        customer_context=context_data, conversation=conversation_data,
+                        use_tier_a=use_tier_a)
     except (OSError, UnicodeError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(2) from error
+    except RuntimeError as error:
+        typer.echo(f"Runtime error: {error}", err=True)
+        raise typer.Exit(3) from error
     if format == "json":
         typer.echo(json.dumps(report, indent=2, ensure_ascii=False))
     elif format == "junit":

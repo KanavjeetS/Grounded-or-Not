@@ -106,7 +106,11 @@ export interface GroundedVerificationReport {
   risk_score: number | null;
   claims: Claim[];
   segmentation?: {
-    method: "full_answer_fallback" | "provisional_sentence_boundaries" | "provisional_list_boundaries";
+    method:
+      | "full_answer_fallback"
+      | "provisional_sentence_boundaries"
+      | "provisional_list_boundaries"
+      | "dependency_parser_candidates";
     reason: string;
   };
   missing_required_facts: Finding[];

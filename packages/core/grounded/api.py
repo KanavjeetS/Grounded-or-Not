@@ -202,9 +202,12 @@ def verify_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
     try:
         return verify(request.answer, request.policy_text(), request.question,
                       customer_context=request.customer_context,
-                      conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None)
+                      conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
+                      use_tier_a=os.environ.get("GROUNDED_TIER_A_DECOMPOSER") == "1")
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
 
 
 @app.post("/v1/model-review")

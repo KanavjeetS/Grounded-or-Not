@@ -111,6 +111,20 @@
             "maximum": 65535
           },
           "default": 18091
+        },
+        {
+          "name": "use_tier_a",
+          "kind": "option",
+          "flags": [
+            "--tier-a-decomposer"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Use the optional local spaCy dependency parser.",
+          "default": false
         }
       ],
       "exit_codes": {
@@ -279,6 +293,20 @@
             ]
           },
           "default": null
+        },
+        {
+          "name": "use_tier_a",
+          "kind": "option",
+          "flags": [
+            "--tier-a-decomposer"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Use the optional local spaCy dependency parser.",
+          "default": false
         }
       ],
       "exit_codes": {

@@ -1,0 +1,18 @@
+{
+  "model_id": "grounded-tier-a-en-dependency-parser",
+  "framework": "spaCy",
+  "framework_version": "3.8.18",
+  "pipeline": "en_core_web_sm",
+  "pipeline_version": "3.8.0",
+  "language": "en",
+  "license": "MIT",
+  "source": "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
+  "artifact_sha256": "1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85",
+  "role": "Propose source-spanned candidates for clear, explicitly-subjected and/but clauses. This model never assigns verification verdicts.",
+  "limits": [
+    "English only",
+    "General written-web parser, not trained on the project domain",
+    "Shared-subject coordination and unresolved conditions fall back to the unsplit sentence",
+    "Parser candidates remain provisional and require domain evaluation before verdict use"
+  ]
+}
