@@ -164,6 +164,7 @@ def policy_clauses(text: str) -> list[dict[str, Any]]:
 def compile_text_policies(
     directory: Path, *, include_pdf: bool = False, metadata: dict[str, Any] | None = None,
     pdf_parser: str = "pypdf", docling_artifacts: Path | None = None,
+    pdf_fallback: str = "none",
 ) -> dict[str, Any]:
     """Create a reproducible, unapproved snapshot from supported documents.
 
@@ -173,6 +174,10 @@ def compile_text_policies(
     """
     if pdf_parser not in {"pypdf", "docling"}:
         raise ValueError("PDF parser must be 'pypdf' or 'docling'.")
+    if pdf_fallback not in {"none", "granite_docling"}:
+        raise ValueError("PDF fallback must be 'none' or 'granite_docling'.")
+    if pdf_fallback != "none" and pdf_parser != "docling":
+        raise ValueError("Granite-Docling fallback requires --pdf-parser docling.")
     if not directory.is_dir():
         raise ValueError("Policy input must be a directory.")
     entries = sorted(directory.rglob("*"), key=lambda path: path.relative_to(directory).as_posix())
@@ -189,6 +194,7 @@ def compile_text_policies(
 
     documents: list[dict[str, Any]] = []
     clauses: list[dict[str, Any]] = []
+    granite_fallback_used = False
     for path in files:
         name = path.relative_to(directory).as_posix()
         source = path.read_bytes()
@@ -200,7 +206,11 @@ def compile_text_policies(
             if pdf_parser == "docling":
                 from grounded.docling_ingest import extract_pdf_pages
                 try:
-                    pages, docling_regions = extract_pdf_pages(path, artifacts_path=docling_artifacts)
+                    pages, docling_regions, used_granite = extract_pdf_pages(
+                        path, artifacts_path=docling_artifacts,
+                        granite_fallback=pdf_fallback == "granite_docling",
+                    )
+                    granite_fallback_used = granite_fallback_used or used_granite
                 except RuntimeError:
                     raise
                 except Exception as error:
@@ -315,10 +325,23 @@ def compile_text_policies(
     has_pdf = any(path.suffix.lower() == ".pdf" for path in files)
     if has_pdf:
         if pdf_parser == "docling":
+            from grounded.docling_ingest import (
+                GRANITE_DOCLING_MODEL,
+                GRANITE_DOCLING_REVISION,
+                docling_version,
+            )
             snapshot["limitations"].append("Docling local OCR and layout extraction are enabled; verify source pages and clause boundaries before use")
-            snapshot["limitations"].append("Granite-Docling escalation is not yet available")
+            snapshot["limitations"].append("Granite-Docling fallback is opt-in and uses textless-source-page and heuristic-complex-table triggers; extraction confidence is not yet calibrated")
             snapshot["limitations"].append("PDF source boxes and dashboard highlights are included only when Docling element text maps exactly to the exported page text; unmatched elements remain page-only")
-            snapshot["pdf_parser"] = {"name": "docling", "table_structure": True, "ocr": True, "remote_services": False}
+            snapshot["pdf_parser"] = {
+                "name": "docling", "table_structure": True, "ocr": True, "remote_services": False,
+                "fallback": pdf_fallback, "fallback_triggered": granite_fallback_used,
+                "docling_version": docling_version(),
+                "fallback_model": GRANITE_DOCLING_MODEL if pdf_fallback == "granite_docling" else None,
+                "fallback_model_revision": GRANITE_DOCLING_REVISION if pdf_fallback == "granite_docling" else None,
+            }
+            if granite_fallback_used:
+                snapshot["limitations"].append("Granite-Docling ran for a PDF with a textless source page or a complex-table heuristic; review the conversion and evidence")
         else:
             snapshot["limitations"].append("PDF text extraction is not layout-aware; OCR and visual verification are not available")
     if any(path.suffix.lower() in {".html", ".htm"} for path in files):
@@ -457,9 +480,22 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                     not isinstance(document.get("source_sha256"), str) or
                     not re.fullmatch(r"[0-9a-f]{64}", document["source_sha256"])):
                     raise ValueError("Invalid PDF page mapping.")
-                if "pdf_parser" in snapshot and snapshot["pdf_parser"] != {
-                    "name": "docling", "table_structure": True, "ocr": True, "remote_services": False,
-                }:
+                parser_config = snapshot.get("pdf_parser")
+                if "pdf_parser" in snapshot and (not isinstance(parser_config, dict) or
+                    parser_config.get("name") != "docling" or parser_config.get("table_structure") is not True or
+                    parser_config.get("ocr") is not True or parser_config.get("remote_services") is not False or
+                    parser_config.get("fallback") not in {"none", "granite_docling"} or
+                    type(parser_config.get("fallback_triggered")) is not bool or
+                    not isinstance(parser_config.get("docling_version"), str) or not parser_config["docling_version"] or
+                    (parser_config.get("fallback") == "granite_docling" and (
+                        parser_config.get("fallback_model") != "ibm-granite/granite-docling-258M" or
+                        parser_config.get("fallback_model_revision") != "cfc93c2fafd4b19bc7ea2f4206d4579d0ab9de6a"
+                    )) or
+                    (parser_config.get("fallback") == "none" and (
+                        parser_config.get("fallback_model") is not None or
+                        parser_config.get("fallback_model_revision") is not None or
+                        parser_config.get("fallback_triggered") is True
+                    ))):
                     raise ValueError("Invalid PDF parser configuration.")
                 if snapshot["compiler"] == "docling-pdf-clauses-0.1" and "pdf_parser" not in snapshot:
                     raise ValueError("Docling parser configuration is missing.")

@@ -244,6 +244,7 @@ def compile_policy(
                                   help="JSON manifest with ownership, effective dates, and precedence for every source."),
     no_rules: bool = typer.Option(False, "--no-rules", help="Create an unapproved draft without extracted rules."),
     pdf_parser: str = typer.Option("pypdf", "--pdf-parser", help="PDF parser: pypdf or docling (local OCR and layout extraction)."),
+    pdf_fallback: str = typer.Option("none", "--pdf-fallback", help="Optional Docling fallback: none or granite_docling; runs for textless pages or tables with 8+ rows, 4+ columns, or merged cells."),
     docling_artifacts: Path = typer.Option(None, "--docling-artifacts", exists=True, file_okay=False, readable=True,
                                            help="Pre-fetched local Docling model artifacts directory."),
 ) -> None:
@@ -256,7 +257,8 @@ def compile_policy(
         if metadata is not None and not isinstance(metadata_manifest, dict):
             raise ValueError("Policy metadata manifest root must be a JSON object.")
         snapshot = compile_text_policies(directory, include_pdf=True, metadata=metadata_manifest,
-                                         pdf_parser=pdf_parser, docling_artifacts=docling_artifacts)
+                                         pdf_parser=pdf_parser, docling_artifacts=docling_artifacts,
+                                         pdf_fallback=pdf_fallback)
         output = (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         # Exclusive creation preserves any existing snapshot and prevents concurrent
         # compilers from replacing one another's output.

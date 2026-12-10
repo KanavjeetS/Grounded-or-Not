@@ -843,6 +843,20 @@
           "default": "pypdf"
         },
         {
+          "name": "pdf_fallback",
+          "kind": "option",
+          "flags": [
+            "--pdf-fallback"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Optional Docling fallback: none or granite_docling; runs for textless pages or tables with 8+ rows, 4+ columns, or merged cells.",
+          "default": "none"
+        },
+        {
           "name": "docling_artifacts",
           "kind": "option",
           "flags": [
