@@ -18,6 +18,7 @@ from io import BytesIO
 from typing import Any, cast
 
 from jsonschema import Draft202012Validator, FormatChecker
+import rfc8785
 
 from grounded.serialization import load_json
 
@@ -349,7 +350,11 @@ def compile_text_policies(
     if metadata is None:
         snapshot["limitations"].append("Document owner, effective dates and precedence were not supplied")
     snapshot["limitations"].append("Source dates and precedence are used only by structured draft diagnostics; they do not certify, publish, or fully resolve policy rules")
-    encoded = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    snapshot["snapshot_hash_format"] = "RFC8785"
+    try:
+        encoded = rfc8785.dumps(snapshot)
+    except (rfc8785.CanonicalizationError, TypeError, ValueError) as error:
+        raise ValueError("Snapshot cannot be represented as canonical JSON.") from error
     snapshot["snapshot_id"] = f"sha256:{sha256(encoded).hexdigest()}"
     return snapshot
 
@@ -459,7 +464,16 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Expected a draft snapshot from a supported policy compiler.")
     claimed_id = snapshot.get("snapshot_id")
     content = {key: value for key, value in snapshot.items() if key != "snapshot_id"}
-    canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    hash_format = snapshot.get("snapshot_hash_format")
+    if "snapshot_hash_format" in snapshot and hash_format != "RFC8785":
+        raise ValueError("Unsupported snapshot hash format.")
+    if "snapshot_hash_format" in snapshot:
+        try:
+            canonical = rfc8785.dumps(content)
+        except (rfc8785.CanonicalizationError, TypeError, ValueError) as error:
+            raise ValueError("Snapshot cannot be represented as canonical JSON.") from error
+    else:
+        canonical = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     if claimed_id != f"sha256:{sha256(canonical).hexdigest()}":
         raise ValueError("Snapshot integrity check failed.")
     try:
