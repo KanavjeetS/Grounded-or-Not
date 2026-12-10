@@ -1037,7 +1037,7 @@
     },
     {
       "name": "validate-rules",
-      "help": "Validate proposed Policy IR and reject unresolved active rule overlaps.",
+      "help": "Validate proposed Policy IR and optionally check publication readiness.",
       "parameters": [
         {
           "name": "rules",
@@ -1098,6 +1098,20 @@
           "multiple": false,
           "help": "Policy date in YYYY-MM-DD format.",
           "default": null
+        },
+        {
+          "name": "for_publication",
+          "kind": "option",
+          "flags": [
+            "--for-publication"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Require approved rules with two distinct reviewer IDs and a resolved exception graph.",
+          "default": false
         }
       ],
       "exit_codes": {

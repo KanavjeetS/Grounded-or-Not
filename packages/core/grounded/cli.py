@@ -13,7 +13,7 @@ import yaml
 from jsonschema import Draft202012Validator
 
 from grounded.verifier import verify
-from grounded.policy import compile_text_policies, read_draft_snapshot, validate_rules
+from grounded.policy import compile_text_policies, read_draft_snapshot, validate_exception_graph, validate_rules
 from grounded.rule_analysis import analyze_rules
 from grounded.evidence import close_evidence
 from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
@@ -369,12 +369,23 @@ def validate_policy_rules(
     rules: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
     snapshot: Path = typer.Option(..., "--snapshot", exists=True, dir_okay=False, readable=True),
     as_of: str = typer.Option(None, "--as-of", help="Policy date in YYYY-MM-DD format."),
+    for_publication: bool = typer.Option(
+        False, "--for-publication",
+        help="Require approved rules with two distinct reviewer IDs and a resolved exception graph.",
+    ),
 ) -> None:
-    """Validate proposed Policy IR and reject unresolved active rule overlaps."""
+    """Validate proposed Policy IR and optionally check publication readiness."""
     try:
         rule_set = _read_json(rules)
         draft = read_draft_snapshot(snapshot)
         errors = validate_rules(rule_set, draft)
+        if not errors and for_publication:
+            if not rule_set["rules"]:
+                errors.append("A publishable rule set must contain at least one rule.")
+            for rule in rule_set["rules"]:
+                if rule["review"]["status"] != "approved":
+                    errors.append(f"{rule['rule_id']}: rule is not approved.")
+            errors.extend(validate_exception_graph(rule_set))
         if not errors:
             analysis = analyze_rules(rule_set, draft, as_of=as_of)
             for overlap in analysis["opposing_rule_overlaps"]:
@@ -392,7 +403,10 @@ def validate_policy_rules(
         for issue in errors:
             typer.echo(issue, err=True)
         raise typer.Exit(2)
-    typer.echo("Rule structure, source references, and active precedence are valid. Review and publication are still required.")
+    if for_publication:
+        typer.echo("Publication readiness checks passed. This does not authenticate reviewers or publish a signed snapshot.")
+    else:
+        typer.echo("Rule structure, source references, and active precedence are valid. Review and publication are still required.")
 
 
 @app.command("analyze-rules")

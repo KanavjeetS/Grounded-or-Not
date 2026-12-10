@@ -18,6 +18,7 @@ REQUIRED_FILES = {
     "grounded/cli-interface.schema.json",
     "grounded/request.schema.json",
     "grounded/claim-diagnostic.schema.json",
+    "grounded/policy-ir.schema.json",
 }
 EXPECTED_SUMMARY = "Conservative policy checks for customer-support AI answers."
 REPOSITORY_URL = "https://github.com/KanavjeetS/Grounded-or-Not"
@@ -54,6 +55,7 @@ def main() -> int:
             schema_bytes = wheel.read("grounded/cli-interface.schema.json")
             request_schema_bytes = wheel.read("grounded/request.schema.json")
             claim_diagnostic_schema_bytes = wheel.read("grounded/claim-diagnostic.schema.json")
+            policy_ir_schema_bytes = wheel.read("grounded/policy-ir.schema.json")
             metadata_paths = [name for name in names if name.endswith(".dist-info/METADATA")]
             if len(metadata_paths) != 1:
                 print(f"Expected one wheel metadata file, found {len(metadata_paths)}.", file=sys.stderr)
@@ -105,14 +107,17 @@ def main() -> int:
     schema = json.loads(schema_bytes)
     request_schema = json.loads(request_schema_bytes)
     claim_diagnostic_schema = json.loads(claim_diagnostic_schema_bytes)
+    policy_ir_schema = json.loads(policy_ir_schema_bytes)
     Draft202012Validator.check_schema(schema)
     Draft202012Validator.check_schema(request_schema)
     Draft202012Validator.check_schema(claim_diagnostic_schema)
+    Draft202012Validator.check_schema(policy_ir_schema)
     Draft202012Validator(schema).validate(contract)
     repository_contract = (ROOT / "schemas" / "cli-interface.json").read_bytes()
     repository_schema = (ROOT / "schemas" / "cli-interface.schema.json").read_bytes()
     repository_request_schema = (ROOT / "schemas" / "request.schema.json").read_bytes()
     repository_claim_diagnostic_schema = (ROOT / "schemas" / "claim-diagnostic.schema.json").read_bytes()
+    repository_policy_ir_schema = (ROOT / "schemas" / "policy-ir.schema.json").read_bytes()
     if contract_bytes != repository_contract or schema_bytes != repository_schema:
         print("The packaged CLI interface artifacts differ from the repository contracts.", file=sys.stderr)
         return 1
@@ -120,6 +125,10 @@ def main() -> int:
     packaged_claim_diagnostic_schema = (ROOT / "packages" / "core" / "grounded" / "claim-diagnostic.schema.json").read_bytes()
     if request_schema_bytes != repository_request_schema or request_schema_bytes != packaged_request_schema:
         print("The packaged request schema differs from the shared or core package contract.", file=sys.stderr)
+        return 1
+    packaged_policy_ir_schema = (ROOT / "packages" / "core" / "grounded" / "policy-ir.schema.json").read_bytes()
+    if policy_ir_schema_bytes != repository_policy_ir_schema or policy_ir_schema_bytes != packaged_policy_ir_schema:
+        print("The packaged Policy IR schema differs from the shared or core package contract.", file=sys.stderr)
         return 1
     if claim_diagnostic_schema_bytes != repository_claim_diagnostic_schema or claim_diagnostic_schema_bytes != packaged_claim_diagnostic_schema:
         print("The packaged claim diagnostic schema differs from the shared or core package contract.", file=sys.stderr)
