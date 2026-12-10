@@ -19,7 +19,7 @@ from grounded.policy import compile_text_policies, read_draft_snapshot
 from grounded.rule_validation import validate_rule_set
 from grounded.policy_signing import create_publication, prepare_approval, verify_publication
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
-from grounded.policy_store import activate_publication, install_publication, inspect_policy_store
+from grounded.policy_store import activate_publication, install_publication, inspect_policy_store, resolve_publication_at
 from grounded.rule_analysis import analyze_rules
 from grounded.evidence import close_evidence
 from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
@@ -526,6 +526,21 @@ def inspect_stored_policies(
         result = inspect_policy_store(store, _read_json(keyring))
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to verify policy store: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("resolve-publication")
+def resolve_stored_publication(
+    keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
+    store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    at: str = typer.Option(..., "--at", help="ISO-8601 UTC activation timestamp, such as 2026-12-10T12:00:00Z."),
+) -> None:
+    """Resolve and return the signed policy publication active at a UTC instant."""
+    try:
+        result = resolve_publication_at(store, at, _read_json(keyring))
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
+        typer.echo(f"Unable to resolve historical policy publication: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 

@@ -1753,6 +1753,76 @@
       }
     },
     {
+      "name": "resolve-publication",
+      "help": "Resolve and return the signed policy publication active at a UTC instant.",
+      "parameters": [
+        {
+          "name": "keyring",
+          "kind": "option",
+          "flags": [
+            "--keyring"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "store",
+          "kind": "option",
+          "flags": [
+            "--store"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Existing local publication store.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "at",
+          "kind": "option",
+          "flags": [
+            "--at"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "ISO-8601 UTC activation timestamp, such as 2026-12-10T12:00:00Z.",
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
       "name": "analyze-rules",
       "help": "Analyze proposed rules for applicability and conflicting overlaps.",
       "parameters": [

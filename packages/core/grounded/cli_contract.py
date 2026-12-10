@@ -39,6 +39,7 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "install-publication": {"success": 0, "invalid_input": 2},
     "activate-publication": {"success": 0, "invalid_input": 2},
     "inspect-policy-store": {"success": 0, "invalid_input": 2},
+    "resolve-publication": {"success": 0, "invalid_input": 2},
     "analyze-rules": {"success": 0, "invalid_input": 2},
     "inspect-evidence": {"success": 0, "invalid_input": 2},
     "index": {"success": 0, "invalid_input": 2, "runtime_failure": 3},

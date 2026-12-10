@@ -26,7 +26,7 @@ from grounded.model_review import review_with_models
 from grounded.snapshot_review import review_snapshot
 from grounded.policy_signing import prepare_approval, create_publication, verify_publication
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
-from grounded.policy_store import activate_publication, install_publication, inspect_policy_store
+from grounded.policy_store import activate_publication, install_publication, inspect_policy_store, resolve_publication_at
 from grounded.review_agreement import compare_reviews
 from grounded.contracts import GroundedVerificationRequest, validate_request
 from grounded.serialization import load_json, load_yaml
@@ -160,6 +160,10 @@ class PolicyStoreActivateRequest(BaseModel):
 class PolicyStoreInspectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     keyring: dict[str, Any]
+
+
+class PolicyStoreResolveRequest(PolicyStoreInspectRequest):
+    timestamp: str = Field(min_length=1, max_length=40)
 
 
 class EvidenceRequest(BaseModel):
@@ -453,6 +457,16 @@ def activate_policy_store_publication(request: PolicyStoreActivateRequest) -> di
     root = _policy_store_root()
     try:
         return activate_publication(root, request.publication_hash, request.keyring)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-store/resolve")
+def resolve_policy_store_publication(request: PolicyStoreResolveRequest) -> dict[str, Any]:
+    """Resolve the signed publication active at a historical UTC timestamp."""
+    root = _policy_store_root()
+    try:
+        return resolve_publication_at(root, request.timestamp, request.keyring)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

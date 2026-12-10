@@ -1,6 +1,6 @@
 """Local content-addressed policy history with a verifiable activation ledger."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 import re
@@ -32,6 +32,18 @@ def _event_hash(event: dict[str, Any]) -> str:
     return "sha256:" + sha256(rfc8785.dumps(body)).hexdigest()
 
 
+def _utc_timestamp(value: object, label: str) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError(f"{label} must be an ISO-8601 timestamp with a UTC offset.")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ValueError(f"{label} must be an ISO-8601 timestamp with a UTC offset.") from error
+    if parsed.tzinfo is None or parsed.utcoffset() != UTC.utcoffset(None):
+        raise ValueError(f"{label} must be an ISO-8601 UTC timestamp.")
+    return parsed.astimezone(UTC)
+
+
 def _read_events(root: Path) -> list[dict[str, Any]]:
     directory = root / "events"
     if not directory.is_dir():
@@ -39,6 +51,7 @@ def _read_events(root: Path) -> list[dict[str, Any]]:
     paths = sorted(directory.glob("event_*.json"))
     events: list[dict[str, Any]] = []
     previous_hash: str | None = None
+    previous_time: datetime | None = None
     for sequence, path in enumerate(paths, start=1):
         value = load_json(path.read_bytes())
         if not isinstance(value, dict) or set(value) != _EVENT_FIELDS:
@@ -51,11 +64,11 @@ def _read_events(root: Path) -> list[dict[str, Any]]:
         ):
             raise ValueError(f"Broken policy event sequence or chain at {path.name}.")
         try:
-            recorded_at = datetime.fromisoformat(value["recorded_at"].replace("Z", "+00:00"))
+            recorded_at = _utc_timestamp(value["recorded_at"], "Policy event timestamp")
         except ValueError as error:
             raise ValueError(f"Invalid policy event timestamp at {path.name}.") from error
-        if recorded_at.utcoffset() != UTC.utcoffset(recorded_at):
-            raise ValueError(f"Policy event timestamp must be UTC at {path.name}.")
+        if previous_time is not None and recorded_at <= previous_time:
+            raise ValueError(f"Policy event timestamps must increase with sequence at {path.name}.")
         match = _HASH_PATTERN.fullmatch(value["publication_hash"]) if isinstance(value["publication_hash"], str) else None
         if match is None:
             raise ValueError(f"Invalid publication reference at {path.name}.")
@@ -66,15 +79,21 @@ def _read_events(root: Path) -> list[dict[str, Any]]:
             raise ValueError(f"Policy event filename does not match its sequence and hash: {path.name}.")
         events.append(cast(dict[str, Any], value))
         previous_hash = value["event_hash"]
+        previous_time = recorded_at
     return events
 
 
 def _append_event(root: Path, events: list[dict[str, Any]], action: str, publication_hash: str) -> dict[str, Any]:
+    recorded_at = datetime.now(UTC)
+    if events:
+        previous_time = _utc_timestamp(events[-1]["recorded_at"], "Previous policy event timestamp")
+        if recorded_at <= previous_time:
+            recorded_at = previous_time + timedelta(microseconds=1)
     body: dict[str, Any] = {
         "schema_version": "0.1", "sequence": len(events) + 1, "action": action,
         "publication_hash": publication_hash,
         "previous_event_hash": events[-1]["event_hash"] if events else None,
-        "recorded_at": datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z"),
+        "recorded_at": recorded_at.isoformat(timespec="microseconds").replace("+00:00", "Z"),
     }
     body["event_hash"] = _event_hash(body)
     event_path = root / "events" / f"event_{body['sequence']:020d}_{body['event_hash'][7:]}.json"
@@ -202,5 +221,31 @@ def inspect_policy_store(root: Path, keyring: object) -> dict[str, Any]:
         hot_ready = _refresh_hot_cache(root, events)
         return {**_summary(root, events, verified), "valid": True, "hot_cache_refreshed": hot_ready,
                 "events": [{"sequence": event["sequence"], "action": event["action"],
-                            "publication_hash": event["publication_hash"], "event_hash": event["event_hash"]}
+                            "publication_hash": event["publication_hash"], "recorded_at": event["recorded_at"],
+                            "event_hash": event["event_hash"]}
                            for event in events]}
+
+
+def resolve_publication_at(root: Path, timestamp: str, keyring: object) -> dict[str, Any]:
+    """Resolve the publication activated at a historical UTC instant."""
+    target = _utc_timestamp(timestamp, "Resolution timestamp")
+    with FileLock(str(root / ".grounded-policy-store.lock"), timeout=30):
+        events = _read_events(root)
+        selected: dict[str, Any] | None = None
+        for event in events:
+            if _utc_timestamp(event["recorded_at"], "Policy event timestamp") > target:
+                break
+            selected = event
+        if selected is None:
+            raise ValueError("No policy publication was active at the requested timestamp.")
+        verified = _verify_referenced_publications(root, events, keyring)
+        publication_hash = selected["publication_hash"]
+        artifact_path = _publication_path(root, publication_hash)
+        artifact = load_json(artifact_path.read_bytes())
+        if not isinstance(artifact, dict) or verified[publication_hash]["publication_hash"] != publication_hash:
+            raise ValueError("Resolved policy publication failed integrity verification.")
+        return {
+            "schema_version": "0.1", "resolved_at": target.isoformat(timespec="microseconds").replace("+00:00", "Z"),
+            "activation_event": {key: selected[key] for key in ("sequence", "action", "publication_hash", "recorded_at", "event_hash")},
+            "publication": artifact,
+        }

@@ -7,7 +7,7 @@ type Publication = JsonObject & { publication_hash: string; bundle_hash: string;
 type StoreState = {
   valid: true; event_count: number; publication_count: number; current_publication_hash: string | null;
   current_bundle_hash: string | null; current_snapshot_id: string | null;
-  events: { sequence: number; action: string; publication_hash: string; event_hash: string }[];
+  events: { sequence: number; action: string; publication_hash: string; recorded_at: string; event_hash: string }[];
 };
 
 function asObject(value: unknown): JsonObject {
@@ -27,6 +27,8 @@ export default function PolicyPublication() {
   const [proofKind, setProofKind] = useState<'clause' | 'rule'>('clause');
   const [proofItemId, setProofItemId] = useState('');
   const [storeState, setStoreState] = useState<StoreState | null>(null);
+  const [resolutionAt, setResolutionAt] = useState('');
+  const [resolvedPublication, setResolvedPublication] = useState<Publication | null>(null);
   const [storeBusy, setStoreBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -154,6 +156,23 @@ export default function PolicyPublication() {
     }
   }
 
+  async function resolveInStore(event: React.FormEvent) {
+    event.preventDefault();
+    if (!keyring || !resolutionAt) return;
+    setStoreBusy(true); setError(''); setResolvedPublication(null);
+    try {
+      const result = await request('/v1/policy-store/resolve', {
+        keyring, timestamp: new Date(resolutionAt).toISOString(),
+      });
+      setResolvedPublication(result.publication as Publication);
+      setStatus(`Resolved activation event ${String((result.activation_event as JsonObject).recorded_at)}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to resolve policy history at that time.');
+    } finally {
+      setStoreBusy(false);
+    }
+  }
+
   function download() {
     if (!publication) return;
     const url = URL.createObjectURL(new Blob([`${JSON.stringify(publication, null, 2)}\n`], { type: 'application/json' }));
@@ -221,6 +240,19 @@ export default function PolicyPublication() {
               <span>{item.action} · {item.publication_hash}</span>
               {item.publication_hash !== storeState.current_publication_hash && <button type="button" disabled={storeBusy} onClick={() => rollbackInStore(item.publication_hash)}>Activate this version</button>}
             </div>)}
+            <form onSubmit={resolveInStore}>
+              <label htmlFor="policy-history-at">RESOLVE POLICY ACTIVE AT (LOCAL TIME)</label>
+              <input id="policy-history-at" type="datetime-local" value={resolutionAt} onChange={event => { setResolutionAt(event.target.value); setResolvedPublication(null); }} required />
+              <button disabled={!resolutionAt || storeBusy}>{storeBusy ? 'Resolving…' : 'Resolve historical publication'}</button>
+            </form>
+            {resolvedPublication && <div className="evidence"><span>HISTORICAL POLICY · {resolvedPublication.publication_hash}</span>
+              <p className="sub">Resolved publication snapshot {String((resolvedPublication.snapshot as JsonObject).snapshot_id)}. This returns the signed artifact; it does not rerun an answer.</p>
+              <button type="button" onClick={() => {
+                const url = URL.createObjectURL(new Blob([`${JSON.stringify(resolvedPublication, null, 2)}\n`], { type: 'application/json' }));
+                const link = document.createElement('a'); link.href = url; link.download = `historical-policy-${resolvedPublication.bundle_hash.slice(7, 19)}.json`;
+                link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 0);
+              }}>Download resolved publication</button>
+            </div>}
           </>}
         </div>
         <form onSubmit={prove}>

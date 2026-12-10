@@ -4,10 +4,11 @@ const snapshot = { snapshot_id: 'refunds@draft', clauses: [{ clause_id: 'refunds
 const rules = { rules: [{ rule_id: 'refunds/R-4.2' }] };
 const approvals = { schema_version: '0.1', bundle_hash: 'sha256:abc', approvals: [] };
 const keyring = { reviewers: {} };
-const publication = { publication_hash: 'sha256:def', bundle_hash: 'sha256:abc', merkle_root: 'sha256:123', status: 'published' };
+const publication = { publication_hash: 'sha256:def', bundle_hash: 'sha256:abc', merkle_root: 'sha256:123',
+  status: 'published', snapshot: { snapshot_id: 'refunds@draft' }, rules };
 let activePublication = 'sha256:old';
 const history = [
-  { sequence: 1, action: 'publish', publication_hash: 'sha256:old', event_hash: 'sha256:event1' },
+  { sequence: 1, action: 'publish', publication_hash: 'sha256:old', recorded_at: '2026-12-09T12:00:00Z', event_hash: 'sha256:event1' },
 ];
 
 function storeState() {
@@ -19,7 +20,7 @@ function storeState() {
 test('prepares, verifies, and downloads a signed policy publication', async ({ page }) => {
   activePublication = 'sha256:old';
   history.splice(0, history.length,
-    { sequence: 1, action: 'publish', publication_hash: 'sha256:old', event_hash: 'sha256:event1' });
+    { sequence: 1, action: 'publish', publication_hash: 'sha256:old', recorded_at: '2026-12-09T12:00:00Z', event_hash: 'sha256:event1' });
   await page.route('**/v1/approval-message', async route => {
     expect(route.request().postDataJSON()).toEqual({ snapshot, rules });
     await route.fulfill({ json: { bundle_hash: 'sha256:abc', merkle_root: 'sha256:123', message_base64: 'eyJwdXJwb3NlIjoidGVzdCJ9' } });
@@ -43,7 +44,8 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   await page.route('**/v1/policy-store/install', async route => {
     expect(route.request().postDataJSON()).toEqual({ publication, keyring });
     activePublication = publication.publication_hash;
-    history.push({ sequence: history.length + 1, action: 'publish', publication_hash: activePublication, event_hash: 'sha256:event2' });
+    history.push({ sequence: history.length + 1, action: 'publish', publication_hash: activePublication,
+      recorded_at: '2026-12-10T12:00:00Z', event_hash: 'sha256:event2' });
     await route.fulfill({ json: { action: 'publish', current_publication_hash: activePublication } });
   });
   await page.route('**/v1/policy-store/inspect', async route => {
@@ -54,8 +56,15 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
     const body = route.request().postDataJSON() as { publication_hash: string; keyring: typeof keyring };
     expect(body.keyring).toEqual(keyring);
     activePublication = body.publication_hash;
-    history.push({ sequence: history.length + 1, action: 'activate', publication_hash: activePublication, event_hash: 'sha256:event3' });
+    history.push({ sequence: history.length + 1, action: 'activate', publication_hash: activePublication,
+      recorded_at: '2026-12-10T13:00:00Z', event_hash: 'sha256:event3' });
     await route.fulfill({ json: { action: 'activate', current_publication_hash: activePublication } });
+  });
+  await page.route('**/v1/policy-store/resolve', async route => {
+    const body = route.request().postDataJSON() as { timestamp: string };
+    expect(body.timestamp).toMatch(/Z$/);
+    await route.fulfill({ json: { schema_version: '0.1', resolved_at: body.timestamp,
+      activation_event: history[0], publication } });
   });
 
   await page.goto('/');
@@ -82,4 +91,7 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   await expect(page.getByText(/2 events · 2 versions · active sha256:def/)).toBeVisible();
   await page.getByRole('button', { name: 'Activate this version' }).click();
   await expect(page.getByText(/active sha256:old/)).toBeVisible();
+  await page.locator('#policy-history-at').fill('2026-12-10T12:30');
+  await page.getByRole('button', { name: 'Resolve historical publication' }).click();
+  await expect(page.getByText(/HISTORICAL POLICY · sha256:def/)).toBeVisible();
 });

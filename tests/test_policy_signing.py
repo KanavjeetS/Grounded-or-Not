@@ -14,7 +14,7 @@ from grounded.cli import app as cli_app
 from grounded.policy import compile_text_policies
 from grounded.policy_signing import create_publication, prepare_approval, verify_publication
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
-from grounded.policy_store import activate_publication, install_publication, inspect_policy_store
+from grounded.policy_store import activate_publication, install_publication, inspect_policy_store, resolve_publication_at
 
 
 @pytest.fixture
@@ -267,6 +267,11 @@ def test_local_policy_store_installs_verifies_and_rolls_back(signed_policy_case,
     assert json.loads((hot / "current.json").read_text(encoding="utf-8"))["publication_hash"] == first["publication_hash"]
     assert json.loads((hot / "previous-1.json").read_text(encoding="utf-8"))["publication_hash"] == third["publication_hash"]
     assert json.loads((hot / "previous-2.json").read_text(encoding="utf-8"))["publication_hash"] == second["publication_hash"]
+    assert resolve_publication_at(store, verified["events"][1]["recorded_at"], keyring)["publication"]["publication_hash"] == second["publication_hash"]
+    assert resolve_publication_at(store, verified["events"][2]["recorded_at"], keyring)["publication"]["publication_hash"] == third["publication_hash"]
+    assert resolve_publication_at(store, verified["events"][3]["recorded_at"], keyring)["publication"]["publication_hash"] == first["publication_hash"]
+    with pytest.raises(ValueError, match="No policy publication was active"):
+        resolve_publication_at(store, "2000-01-01T00:00:00Z", keyring)
     unchanged = install_publication(store, first, keyring)
     assert unchanged["action"] == "unchanged"
     assert unchanged["event_count"] == 4
@@ -303,7 +308,14 @@ def test_policy_store_cli_installs_and_inspects_publication(signed_policy_case, 
         "inspect-policy-store", "--keyring", str(keyring_path), "--store", str(store_path),
     ])
     assert inspected.exit_code == 0, inspected.output
-    assert json.loads(inspected.output)["valid"] is True
+    inspected_body = json.loads(inspected.output)
+    assert inspected_body["valid"] is True
+    resolved = runner.invoke(cli_app, [
+        "resolve-publication", "--keyring", str(keyring_path), "--store", str(store_path),
+        "--at", inspected_body["events"][0]["recorded_at"],
+    ])
+    assert resolved.exit_code == 0, resolved.output
+    assert json.loads(resolved.output)["publication"]["publication_hash"] == artifact["publication_hash"]
 
 
 def test_policy_store_api_uses_only_configured_absolute_directory(signed_policy_case, tmp_path, monkeypatch):
@@ -320,6 +332,11 @@ def test_policy_store_api_uses_only_configured_absolute_directory(signed_policy_
     inspected = client.post("/v1/policy-store/inspect", json={"keyring": keyring})
     assert inspected.status_code == 200
     assert inspected.json()["current_publication_hash"] == artifact["publication_hash"]
+    resolved = client.post("/v1/policy-store/resolve", json={
+        "keyring": keyring, "timestamp": inspected.json()["events"][0]["recorded_at"],
+    })
+    assert resolved.status_code == 200
+    assert resolved.json()["publication"]["publication_hash"] == artifact["publication_hash"]
     activation = client.post("/v1/policy-store/activate", json={
         "publication_hash": artifact["publication_hash"], "keyring": keyring,
     })
