@@ -163,6 +163,9 @@ def check(
                     for amount in slots["amounts"]
                 )
                 typer.echo(f"Normalized money: {amounts}")
+            if slots.get("dates"):
+                dates = ", ".join(f"{item['text']} → {item['value']}" for item in slots["dates"])
+                typer.echo(f"Normalized dates: {dates}")
             if retrieval := claim.get("candidate_retrieval"):
                 typer.echo(f"Policy candidates: {retrieval['total_clauses']} paragraphs ({retrieval['status']}).")
     raise typer.Exit(check_exit_code(report["answer_verdict"], fail_on))

@@ -11,6 +11,7 @@ from typing import Any
 from grounded.checkworthiness import is_standalone_nonclaim_phrase
 from grounded.normalization import extract_durations
 from grounded.money import extract_money
+from grounded.dates import extract_dates
 from grounded.policy import text_paragraphs
 from grounded.replay import report_hash
 from grounded.aggregation import aggregate_answer
@@ -19,7 +20,7 @@ from grounded.contracts import validate_report, validate_request
 from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import guard_segmentation
 
-PIPELINE_VERSION = "0.14.0-pronoun-dependency-fallback"
+PIPELINE_VERSION = "0.15.0-typed-date-slots"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -70,6 +71,7 @@ def verify(answer: str, policy: str, question: str = "", *,
         durations = extract_durations(text)
         markers = extract_surface_markers(text)
         amounts = extract_money(text)
+        dates = extract_dates(text)
         for duration in durations:
             duration["span"] = [offset + start for offset in duration["span"]]
             if duration["anchor_span"] is not None:
@@ -78,10 +80,12 @@ def verify(answer: str, policy: str, question: str = "", *,
             marker["span"] = [offset + start for offset in marker["span"]]
         for amount in amounts:
             amount["span"] = [offset + start for offset in amount["span"]]
+        for calendar_date in dates:
+            calendar_date["span"] = [offset + start for offset in calendar_date["span"]]
         claim: dict[str, Any] = {
             "claim_id": f"c{index}", "text": text, "answer_span": [start, end],
             "verdict": "ABSTAIN" if checkworthy else "NOT_CHECKWORTHY",
-            "materiality": None, "slots": {"durations": durations, "markers": markers, "amounts": amounts}, "evidence": [],
+            "materiality": None, "slots": {"durations": durations, "markers": markers, "amounts": amounts, "dates": dates}, "evidence": [],
         }
         if checkworthy:
             claim["no_evidence_reason"] = "Policy compilation and evidence verification are not available yet."

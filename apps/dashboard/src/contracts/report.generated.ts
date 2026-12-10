@@ -17,6 +17,7 @@ export type Claim = {
     durations?: Duration[];
     markers?: SlotMarker[];
     amounts?: MoneyAmount[];
+    dates?: CalendarDate[];
     [k: string]: unknown;
   };
   confidence?: number;
@@ -108,6 +109,11 @@ export interface SlotMarker {
 export interface MoneyAmount {
   value: string;
   currency: "USD" | "CAD" | "AUD" | "EUR" | "GBP" | "INR" | "JPY" | null;
+  text: string;
+  span: Span1;
+}
+export interface CalendarDate {
+  value: string;
   text: string;
   span: Span1;
 }

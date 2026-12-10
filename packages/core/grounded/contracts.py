@@ -10,6 +10,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 
 from grounded.normalization import extract_durations
 from grounded.money import extract_money
+from grounded.dates import extract_dates
 from grounded.surface_markers import extract_surface_markers
 
 
@@ -64,6 +65,14 @@ class MoneyAmount(ContractModel):
     span: Span
 
 
+class CalendarDate(ContractModel):
+    model_config = ConfigDict(extra="forbid")
+
+    value: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    text: str = Field(min_length=1)
+    span: Span
+
+
 class Evidence(ContractModel):
     clause: str = Field(min_length=1)
     role: Literal["primary", "exception", "override", "definition", "sibling"]
@@ -92,6 +101,7 @@ class ClaimSlots(ContractModel):
     durations: list[Duration] | None = None
     markers: list[SurfaceMarker] | None = None
     amounts: list[MoneyAmount] | None = None
+    dates: list[CalendarDate] | None = None
 
 
 class Claim(ContractModel):
@@ -186,6 +196,13 @@ class GroundedVerificationReport(ContractModel):
                         or amount_end > len(self.answer)
                         or self.answer[amount_start:amount_end] != amount.text):
                     raise ValueError(f"Claim {claim.claim_id!r} money span does not select its exact text.")
+            dates = claim.slots.dates if claim.slots and claim.slots.dates else []
+            for calendar_date in dates:
+                date_start, date_end = calendar_date.span
+                if (date_start > date_end or date_start < start or date_end > end
+                        or date_end > len(self.answer)
+                        or self.answer[date_start:date_end] != calendar_date.text):
+                    raise ValueError(f"Claim {claim.claim_id!r} date span does not select its exact text.")
             if claim.slots is not None:
                 source_durations = extract_durations(expected_source)
                 for source_duration in source_durations:
@@ -198,6 +215,9 @@ class GroundedVerificationReport(ContractModel):
                 source_amounts = extract_money(expected_source)
                 for source_amount in source_amounts:
                     source_amount["span"] = [offset + start for offset in source_amount["span"]]
+                source_dates = extract_dates(expected_source)
+                for source_date in source_dates:
+                    source_date["span"] = [offset + start for offset in source_date["span"]]
                 actual_durations = []
                 if claim.slots.durations is not None:
                     for item in claim.slots.durations:
@@ -215,6 +235,9 @@ class GroundedVerificationReport(ContractModel):
                 actual_amounts = [item.model_dump(mode="json") for item in claim.slots.amounts or []]
                 if claim.slots.amounts is not None and actual_amounts != source_amounts:
                     raise ValueError(f"Claim {claim.claim_id!r} money slots are incomplete or inconsistent with source text.")
+                actual_dates = [item.model_dump(mode="json") for item in claim.slots.dates or []]
+                if claim.slots.dates is not None and actual_dates != source_dates:
+                    raise ValueError(f"Claim {claim.claim_id!r} date slots are incomplete or inconsistent with source text.")
         return self
 
 
