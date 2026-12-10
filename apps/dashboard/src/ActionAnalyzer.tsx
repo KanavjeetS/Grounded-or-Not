@@ -22,6 +22,11 @@ type Diagnostic = {
   conditioned_analysis?: Analysis;
   open_or_unsatisfied_conditions?: { rule_id: string; condition_index: number }[];
   open_or_unsatisfied_segments?: { rule_id: string; variable: string }[];
+  should_mention_facts?: {
+    conditions: { rule_id: string; condition_index: number; status: string }[];
+    segments: { rule_id: string; variable: string; status: string }[];
+  };
+  should_mention_analysis_status?: string;
   required_alternatives_open_or_unsatisfied?: boolean;
   open_or_triggered_exceptions?: { rule_id: string; state: string }[];
 };
@@ -41,7 +46,7 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
   const [assumptions, setAssumptions] = useState('[]');
   const [asOf, setAsOf] = useState('');
   const [diagnostic, setDiagnostic] = useState(false);
-  const [registry, setRegistry] = useState('{"conditions":[],"exception_ids":[]}');
+  const [registry, setRegistry] = useState('{"conditions":[],"exception_ids":[],"should_mention":{"conditions":[],"segments":[]}}');
   const [result, setResult] = useState<Analysis | null>(null);
   const [claimResult, setClaimResult] = useState<Diagnostic | null>(null);
   const [error, setError] = useState('');
@@ -98,7 +103,7 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
       <label htmlFor="analysis-object">OBJECT</label><input id="analysis-object" value={objectName} onChange={event => { setObjectName(event.target.value); setResult(null); }} disabled={busy} required />
       <label htmlFor="analysis-context">CUSTOMER CONTEXT JSON</label><textarea id="analysis-context" value={context} onChange={event => { setContext(event.target.value); setResult(null); }} disabled={busy} rows={5} />
       <label htmlFor="analysis-assumptions">{diagnostic ? 'CLAIM CONDITIONS JSON' : 'ASSUMPTIONS JSON (OPTIONAL)'}</label><textarea id="analysis-assumptions" value={assumptions} onChange={event => { setAssumptions(event.target.value); setResult(null); }} disabled={busy} rows={4} />
-      {diagnostic && <><label htmlFor="analysis-registry">REQUIRED FACTS REGISTRY JSON</label><textarea id="analysis-registry" value={registry} onChange={event => setRegistry(event.target.value)} disabled={busy} rows={4} /></>}
+      {diagnostic && <><label htmlFor="analysis-registry">FACTS REGISTRY JSON</label><textarea id="analysis-registry" value={registry} onChange={event => setRegistry(event.target.value)} disabled={busy} rows={4} /></>}
       <label htmlFor="analysis-date">AS-OF DATE (WHEN RULES OR SOURCES ARE DATED)</label><input id="analysis-date" type="date" value={asOf} onChange={event => { setAsOf(event.target.value); setResult(null); }} disabled={busy} />
       <button disabled={!snapshot || !rules || !subject.trim() || !action.trim() || !objectName.trim() || busy}>{busy ? 'Analyzing…' : diagnostic ? 'Diagnose claim' : 'Analyze action'}</button>
       {!snapshot || !rules ? <p className="sub">Load a snapshot and rules above to run this analysis.</p> : null}
@@ -119,6 +124,10 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
       {(claimResult.initial_analysis?.rule_conflict_resolutions || []).map(item => <p key={`${item.higher_precedence_rule}-${item.lower_precedence_rule}`}>Rule {item.higher_precedence_rule} takes priority over {item.lower_precedence_rule} by {item.resolution_basis.toLowerCase().replaceAll('_', ' ')}.</p>)}
       {claimResult.open_or_unsatisfied_conditions?.map(item => <p key={`${item.rule_id}-${item.condition_index}`}>Required condition: {item.rule_id} (index {item.condition_index})</p>)}
       {claimResult.open_or_unsatisfied_segments?.map(item => <p key={`${item.rule_id}-${item.variable}`}>Required segment: {item.rule_id} ({item.variable})</p>)}
+      {claimResult.should_mention_facts && <><p className="sub">Advisory should-mention checks: {claimResult.should_mention_analysis_status?.toLowerCase().replaceAll('_', ' ') ?? 'not evaluated'}. These do not change the diagnostic verdict.</p>
+        {claimResult.should_mention_facts.conditions.filter(item => item.status !== 'SATISFIED').map(item => <p key={`should-${item.rule_id}-${item.condition_index}`}>Should mention condition: {item.rule_id} (index {item.condition_index}) · {item.status.toLowerCase().replaceAll('_', ' ')}</p>)}
+        {claimResult.should_mention_facts.segments.filter(item => item.status !== 'SATISFIED').map(item => <p key={`should-${item.rule_id}-${item.variable}`}>Should mention segment: {item.rule_id} ({item.variable}) · {item.status.toLowerCase().replaceAll('_', ' ')}</p>)}
+      </>}
       {claimResult.required_alternatives_open_or_unsatisfied && <p>Required alternatives are open or unsatisfied. See the registry for the alternative groups.</p>}
       {claimResult.open_or_triggered_exceptions?.map(item => <p key={item.rule_id}>Exception {item.rule_id}: {item.state}</p>)}
       {(claimResult.conditioned_analysis || claimResult.initial_analysis)?.allowed_example && <ScenarioView title="Example allowed scenario" scenario={(claimResult.conditioned_analysis || claimResult.initial_analysis)!.allowed_example!} />}

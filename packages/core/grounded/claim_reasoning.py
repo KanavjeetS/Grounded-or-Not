@@ -28,6 +28,15 @@ _REGISTRY_SCHEMA = {
         "segments": {"type": "array", "items": {"type": "object", "required": ["rule_id", "variable"],
             "properties": {"rule_id": {"type": "string", "minLength": 1},
                            "variable": {"type": "string", "minLength": 1}}, "additionalProperties": False}},
+        "should_mention": {"type": "object", "additionalProperties": False,
+            "properties": {
+                "conditions": {"type": "array", "items": {"type": "object", "required": ["rule_id", "condition_index"],
+                    "properties": {"rule_id": {"type": "string", "minLength": 1},
+                                   "condition_index": {"type": "integer", "minimum": 0}}, "additionalProperties": False}},
+                "segments": {"type": "array", "items": {"type": "object", "required": ["rule_id", "variable"],
+                    "properties": {"rule_id": {"type": "string", "minLength": 1},
+                                   "variable": {"type": "string", "minLength": 1}}, "additionalProperties": False}}
+            }},
         "alternatives": {"type": "array", "minItems": 1, "items": {"type": "object",
             "required": ["conditions", "segments"], "additionalProperties": False,
             "properties": {
@@ -101,7 +110,7 @@ def diagnose_claim(
         segments: list[dict[str, Any]] = []
         seen: set[tuple[str, int]] = set()
         seen_segments: set[tuple[str, str]] = set()
-        for reference in group["conditions"]:
+        for reference in group.get("conditions", []):
             key = (reference["rule_id"], reference["condition_index"])
             rule = active.get(reference["rule_id"])
             if (key in seen or type(reference["condition_index"]) is not int or rule is None or
@@ -124,6 +133,14 @@ def diagnose_claim(
         return conditions, segments
 
     required_conditions, required_segments = resolve_references(registry)
+    should_registry = registry.get("should_mention", {})
+    should_conditions, should_segments = resolve_references(should_registry)
+    required_condition_keys = {(item["rule_id"], item["condition_index"]) for item in registry["conditions"]}
+    required_segment_keys = {(item["rule_id"], item["variable"]) for item in registry.get("segments", [])}
+    if required_condition_keys & {(item["rule_id"], item["condition_index"]) for item in should_registry.get("conditions", [])}:
+        raise ValueError("A registry condition cannot be both must-mention and should-mention.")
+    if required_segment_keys & {(item["rule_id"], item["variable"]) for item in should_registry.get("segments", [])}:
+        raise ValueError("A registry segment cannot be both must-mention and should-mention.")
     alternatives: list[list[dict[str, Any]]] = []
     for group in registry.get("alternatives", []):
         conditions, segments = resolve_references(group)
@@ -204,6 +221,21 @@ def diagnose_claim(
 
     base = symbolic.context_terms(context) + [symbolic.predicate({"conditions": claim["conditions"]})]
     base.extend(z3.Not(symbolic.predicate(active[identifier])) for identifier in first["defaulted_exceptions"])
+    should_facts: dict[str, list[dict[str, Any]]] = {"conditions": [], "segments": []}
+    for field, references, expressions in (
+        ("conditions", should_registry.get("conditions", []), should_conditions),
+        ("segments", should_registry.get("segments", []), should_segments),
+    ):
+        for reference, expression in zip(references, expressions):
+            status, _ = symbolic.check(*base, z3.Not(symbolic.predicate({"conditions": [expression]})))
+            state = "OPEN_OR_UNSATISFIED" if status == z3.sat else "SATISFIED" if status == z3.unsat else "UNRESOLVED"
+            should_facts[field].append({**reference, "status": state})
+    if any(item["status"] == "UNRESOLVED" for values in should_facts.values() for item in values):
+        result["should_mention_facts"] = should_facts
+        result["should_mention_analysis_status"] = "INCOMPLETE"
+    else:
+        result["should_mention_facts"] = should_facts
+        result["should_mention_analysis_status"] = "COMPLETE"
     open_conditions: list[dict[str, Any]] = []
     for reference, expression in zip(registry["conditions"], required_terms):
         status, _ = symbolic.check(*base, z3.Not(expression))
