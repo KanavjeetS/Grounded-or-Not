@@ -21,6 +21,7 @@ def test_canonical_suite_reports_current_abstention_and_pending_replay():
     assert result["metrics"]["material_violation_answers"] == 5
     assert result["metrics"]["abstention_rate"] == 1.0
     assert result["metrics"]["unsafe_passes"] == 0
+    assert result["claim_metrics"] is None
     assert result["cases"][-1]["status"] == "skipped"
     assert any("PROMPT_INJECTION" in reason for reason in result["cases"][-2]["reasons"])
     assert any("AMBIGUOUS_REFERENCE" in reason for reason in result["cases"][-3]["reasons"])
@@ -36,6 +37,9 @@ def test_gates_fail_when_denominator_is_missing():
     checks = evaluate_gates(result, {"max_unsafe_pass_rate": 0.01, "max_abstention_rate": 0.15})
     assert all(not check["passed"] for check in checks)
     assert next(check for check in checks if check["gate"] == "max_unsafe_pass_rate")["measured"] is None
+    claim_gate = evaluate_gates(result, {"min_claim_label_accuracy": 0.95})[0]
+    assert claim_gate["passed"] is False
+    assert "complete exact-span claim annotations" in claim_gate["reason"]
     with pytest.raises(ValueError, match="Unknown gate"):
         evaluate_gates(result, {"typo": 1})
     with pytest.raises(ValueError, match="between 0 and 1"):
@@ -50,6 +54,124 @@ def test_exact_unsafe_pass_upper_bound():
     assert bound is not None
     assert (1 - bound) ** 10 + 10 * bound * (1 - bound) ** 9 == pytest.approx(0.05, abs=1e-10)
     assert bound == pytest.approx(0.3941633, abs=1e-6)
+
+
+def test_span_annotated_claim_metrics_and_release_gates(monkeypatch):
+    answer = "Claim."
+    monkeypatch.setattr("grounded.evaluation.verify", lambda answer, policy, **options: {
+        "answer_verdict": "NEEDS_REVIEW",
+        "claims": [{"answer_span": [0, len(answer)], "verdict": "CONTRADICTED"}],
+        "missing_required_facts": [],
+    })
+    suite = {"name": "span-labelled", "policy": "Policy", "cases": [{
+        "id": "claim-1", "answer": answer, "expected_answer": "NEEDS_REVIEW", "domain": "refunds",
+        "expected_claims": [{"answer_span": [0, len(answer)], "verdict": "CONTRADICTED", "material_violation": True}],
+        "claim_annotations_complete": True,
+    }]}
+
+    result = evaluate_suite(suite)
+
+    assert result["cases"][0]["status"] == "passed"
+    assert result["claim_metrics"]["claim_annotation_coverage"] == 1
+    assert result["claim_metrics"]["claim_span_precision"] == 1
+    assert result["claim_metrics"]["claim_span_recall"] == 1
+    assert result["claim_metrics"]["claim_label_accuracy"] == 1
+    assert result["claim_metrics"]["per_label"]["CONTRADICTED"]["recall"] == 1
+    assert result["claim_metrics"]["material_claim_label_coverage"] == 1
+    assert result["claim_metrics"]["material_claim_precision"] == 1
+    assert result["claim_metrics"]["material_claim_recall"] == 1
+    assert result["claim_metrics_by_domain"]["refunds"]["material_claim_recall"] == 1
+    assert evaluate_gates(result, {
+        "min_claim_annotation_coverage": 1,
+        "min_claim_span_precision": 0.95,
+        "min_claim_span_recall": 0.95,
+        "min_claim_label_accuracy": 0.95,
+        "min_material_claim_label_coverage": 1,
+        "min_material_claim_precision": 0.95,
+        "min_material_claim_recall": 0.95,
+        "min_contradicted_recall": 0.95,
+    }) == [
+        {"gate": "min_claim_annotation_coverage", "threshold": 1, "measured": 1, "passed": True},
+        {"gate": "min_claim_label_accuracy", "threshold": 0.95, "measured": 1, "passed": True},
+        {"gate": "min_claim_span_precision", "threshold": 0.95, "measured": 1, "passed": True},
+        {"gate": "min_claim_span_recall", "threshold": 0.95, "measured": 1, "passed": True},
+        {"gate": "min_contradicted_recall", "threshold": 0.95, "measured": 1, "passed": True},
+        {"gate": "min_material_claim_label_coverage", "threshold": 1, "measured": 1, "passed": True},
+        {"gate": "min_material_claim_precision", "threshold": 0.95, "measured": 1, "passed": True},
+        {"gate": "min_material_claim_recall", "threshold": 0.95, "measured": 1, "passed": True},
+    ]
+
+
+def test_span_annotated_claim_metrics_fail_on_missing_spans_and_incomplete_labels(monkeypatch):
+    monkeypatch.setattr("grounded.evaluation.verify", lambda answer, policy, **options: {
+        "answer_verdict": "NEEDS_REVIEW",
+        "claims": [{"answer_span": [0, 5], "verdict": "CONTRADICTED"}],
+        "missing_required_facts": [],
+    })
+    suite = {"name": "span-mismatch", "policy": "Policy", "cases": [{
+        "id": "claim-1", "answer": "Claim.", "expected_answer": "NEEDS_REVIEW",
+        "expected_claims": [{"answer_span": [0, 6], "verdict": "CONTRADICTED"}],
+        "claim_annotations_complete": True,
+    }]}
+    result = evaluate_suite(suite)
+    assert result["claim_metrics"]["claim_span_precision"] == 0
+    assert result["claim_metrics"]["claim_span_recall"] == 0
+    assert result["claim_metrics"]["per_label"]["CONTRADICTED"]["recall"] == 0
+    assert evaluate_gates(result, {"min_contradicted_recall": 0.95})[0]["passed"] is False
+    material_gate = evaluate_gates(result, {"min_material_claim_recall": 0.95})[0]
+    assert material_gate["passed"] is False
+    assert "explicit material-violation label" in material_gate["reason"]
+
+    suite["cases"][0]["claim_annotations_complete"] = False
+    with pytest.raises(ValueError, match="claim_annotations_complete: true"):
+        evaluate_suite(suite)
+
+
+def test_extra_predicted_claims_count_as_span_and_material_false_positives(monkeypatch):
+    answer = "Bad. Extra."
+    monkeypatch.setattr("grounded.evaluation.verify", lambda answer, policy, **options: {
+        "answer_verdict": "NEEDS_REVIEW",
+        "claims": [
+            {"answer_span": [0, 4], "verdict": "CONTRADICTED"},
+            {"answer_span": [5, len(answer)], "verdict": "CONTRADICTED"},
+        ],
+        "missing_required_facts": [],
+    })
+    suite = {"name": "extra-claim", "policy": "Policy", "cases": [{
+        "id": "claim-1", "answer": answer, "expected_answer": "NEEDS_REVIEW",
+        "expected_claims": [{"answer_span": [0, 4], "verdict": "CONTRADICTED", "material_violation": True}],
+        "claim_annotations_complete": True,
+    }]}
+
+    result = evaluate_suite(suite)
+    claim_metrics = result["claim_metrics"]
+    assert result["cases"][0]["status"] == "failed"
+    assert claim_metrics["claim_span_precision"] == 0.5
+    assert claim_metrics["claim_span_recall"] == 1
+    assert claim_metrics["claim_label_accuracy"] == 0.5
+    assert claim_metrics["per_label"]["CONTRADICTED"]["precision"] == 0.5
+    assert claim_metrics["material_claim_precision"] == 0.5
+    assert claim_metrics["material_claim_recall"] == 1
+
+
+def test_complete_zero_claim_annotations_count_toward_coverage(monkeypatch):
+    monkeypatch.setattr("grounded.evaluation.verify", lambda answer, policy, **options: {
+        "answer_verdict": "GROUNDED", "claims": [], "missing_required_facts": [],
+    })
+    suite = {"name": "zero-claims", "policy": "Policy", "cases": [{
+        "id": "claim-free-1", "answer": "Hello.", "expected_answer": "GROUNDED", "domain": "greetings",
+        "expected_claims": [], "claim_annotations_complete": True,
+    }, {"id": "claim-free-2", "answer": "Hi.", "expected_answer": "GROUNDED", "domain": "greetings"}]}
+
+    result = evaluate_suite(suite)
+
+    assert result["claim_metrics"]["annotated_cases"] == 1
+    assert result["claim_metrics"]["claim_annotation_coverage"] == 0.5
+    assert result["claim_metrics"]["expected_claims"] == 0
+    assert result["claim_metrics"]["reported_claims"] == 0
+    assert result["claim_metrics"]["claim_span_precision"] is None
+    assert result["claim_metrics"]["claim_span_recall"] is None
+    assert result["claim_metrics_by_domain"]["greetings"]["claim_annotation_coverage"] == 0.5
 
 
 def test_explicit_material_labels_include_omissions_in_unsafe_passes(monkeypatch):

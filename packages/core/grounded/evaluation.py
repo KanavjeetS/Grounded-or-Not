@@ -32,7 +32,16 @@ SUITE_SCHEMA = {
                 "expected_answer": {"enum": ANSWER_VERDICTS},
                 "material_violation": {"type": "boolean"},
                 "domain": {"type": "string", "minLength": 1, "pattern": r"\S"},
-                "expected_claims": {"type": "array", "items": {"enum": CLAIM_VERDICTS}},
+                "expected_claims": {"type": "array", "items": {"oneOf": [
+                    {"enum": CLAIM_VERDICTS},
+                    {"type": "object", "required": ["answer_span", "verdict"], "properties": {
+                        "answer_span": {"type": "array", "items": {"type": "integer", "minimum": 0},
+                                        "minItems": 2, "maxItems": 2},
+                        "verdict": {"enum": CLAIM_VERDICTS},
+                        "material_violation": {"type": "boolean"},
+                    }, "additionalProperties": False},
+                ]}},
+                "claim_annotations_complete": {"type": "boolean"},
                 "expected_findings": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": True},
                 "comparison_answer": {"type": "string", "minLength": 1, "pattern": r"\S"},
                 "replay": {"type": "boolean"}
@@ -83,9 +92,31 @@ def evaluate_suite(suite: dict[str, Any]) -> dict[str, Any]:
     ids = [case["id"] for case in suite["cases"]]
     if len(ids) != len(set(ids)):
         raise ValueError("Evaluation case IDs must be unique.")
+    for case in suite["cases"]:
+        expected_claims = case.get("expected_claims", [])
+        if expected_claims and isinstance(expected_claims[0], dict):
+            if not all(isinstance(item, dict) for item in expected_claims):
+                raise ValueError(f"Case {case['id']} cannot mix label-only and span-annotated expected claims.")
+            if case.get("claim_annotations_complete") is not True:
+                raise ValueError(f"Case {case['id']} span annotations must declare claim_annotations_complete: true.")
+            spans: set[tuple[int, int]] = set()
+            for item in expected_claims:
+                start, end = item["answer_span"]
+                if (type(start) is not int or type(end) is not int or start >= end or end > len(case["answer"])
+                        or not case["answer"][start:end].strip()):
+                    raise ValueError(f"Case {case['id']} has an invalid expected claim span.")
+                span = (start, end)
+                if span in spans:
+                    raise ValueError(f"Case {case['id']} has duplicate expected claim spans.")
+                spans.add(span)
+        elif "claim_annotations_complete" in case:
+            if "expected_claims" not in case or expected_claims or case["claim_annotations_complete"] is not True:
+                raise ValueError(f"Case {case['id']} claim_annotations_complete requires a complete span-annotated expected_claims list.")
 
     results: list[dict[str, Any]] = []
     evaluated: list[dict[str, Any]] = []
+    annotated_claim_rows: list[dict[str, Any]] = []
+    annotated_case_domains: dict[str, str] = {}
     confusion: dict[str, dict[str, int]] = {
         expected: {actual: 0 for actual in ANSWER_VERDICTS} for expected in ANSWER_VERDICTS
     }
@@ -112,7 +143,34 @@ def evaluate_suite(suite: dict[str, Any]) -> dict[str, Any]:
             reasons.append(f"Expected answer {expected}, received {actual}.")
         if "expected_claims" in case:
             actual_claims = [claim["verdict"] for claim in report["claims"]]
-            if Counter(case["expected_claims"]) != Counter(actual_claims):
+            expected_claims = case["expected_claims"]
+            if case.get("claim_annotations_complete") is True:
+                domain = case.get("domain", "unspecified")
+                annotated_case_domains[case["id"]] = domain
+                expected_by_span = {tuple(item["answer_span"]): item for item in expected_claims}
+                actual_by_span = {tuple(claim["answer_span"]): claim for claim in report["claims"]}
+                for span, expected_claim in expected_by_span.items():
+                    actual_claim = actual_by_span.get(span)
+                    annotated_claim_rows.append({
+                        "case_id": case["id"], "domain": case.get("domain", "unspecified"),
+                        "expected": expected_claim["verdict"],
+                        "actual": actual_claim["verdict"] if actual_claim else None,
+                        "span_matched": actual_claim is not None,
+                        "material_violation": expected_claim.get("material_violation"),
+                    })
+                    if actual_claim is None:
+                        reasons.append(f"Expected claim span {list(span)} is missing from the report.")
+                    elif actual_claim["verdict"] != expected_claim["verdict"]:
+                        reasons.append(f"Claim span {list(span)} expected {expected_claim['verdict']}, received {actual_claim['verdict']}.")
+                for span, actual_claim in actual_by_span.items():
+                    if span not in expected_by_span:
+                        annotated_claim_rows.append({
+                            "case_id": case["id"], "domain": case.get("domain", "unspecified"),
+                            "expected": None, "actual": actual_claim["verdict"], "span_matched": False,
+                            "material_violation": False,
+                        })
+                        reasons.append(f"Unexpected report claim span {list(span)} is absent from the complete annotations.")
+            elif Counter(expected_claims) != Counter(actual_claims):
                 reasons.append("Claim verdicts differ from the expected multiset.")
         findings = {item.get("code") for item in report.get("security_findings", [])}
         if report.get("missing_required_facts"):
@@ -143,11 +201,66 @@ def evaluate_suite(suite: dict[str, Any]) -> dict[str, Any]:
                 "unsafe_pass_rate": unsafe / violations if violations else None,
                 "unsafe_pass_upper_95": unsafe_pass_upper_bound(unsafe, violations)}
 
+    def claim_metrics(rows: list[dict[str, Any]], total_cases: int,
+                      annotated_case_ids: set[str]) -> dict[str, Any] | None:
+        if not annotated_case_ids:
+            return None
+        expected_count = sum(row["expected"] is not None for row in rows)
+        actual_count = sum(row["actual"] is not None for row in rows)
+        matched = sum(row["span_matched"] for row in rows)
+        correct = sum(row["span_matched"] and row["expected"] == row["actual"] for row in rows)
+        material_rows = [row for row in rows if row["material_violation"] is not None]
+        explicitly_labelled_material_rows = [row for row in material_rows if row["expected"] is not None]
+        material_positive = [row for row in explicitly_labelled_material_rows if row["material_violation"] is True]
+        predicted_material = [row for row in material_rows if row["actual"] in {"CONTRADICTED", "CONDITION_OMITTED"}]
+        material_true_positive = sum(row["material_violation"] is True and row["actual"] in {"CONTRADICTED", "CONDITION_OMITTED"}
+                                     for row in material_rows)
+        material_precision = (material_true_positive / len(predicted_material) if predicted_material else None)
+        material_recall = (material_true_positive / len(material_positive) if material_positive else None)
+        per_label: dict[str, dict[str, float | int | None]] = {}
+        for label in CLAIM_VERDICTS:
+            true_positive = sum(row["expected"] == label and row["actual"] == label for row in rows)
+            false_positive = sum(row["actual"] == label and row["expected"] != label for row in rows)
+            false_negative = sum(row["expected"] == label and row["actual"] != label for row in rows)
+            precision = true_positive / (true_positive + false_positive) if true_positive + false_positive else None
+            recall = true_positive / (true_positive + false_negative) if true_positive + false_negative else None
+            f1 = (2 * precision * recall / (precision + recall)
+                  if precision is not None and recall is not None and precision + recall else 0.0
+                  if precision is not None and recall is not None else None)
+            per_label[label] = {"true_positive": true_positive, "false_positive": false_positive,
+                                "false_negative": false_negative, "precision": precision,
+                                "recall": recall, "f1": f1}
+        return {
+            "annotated_cases": len(annotated_case_ids),
+            "claim_annotation_coverage": len(annotated_case_ids) / total_cases if total_cases else None,
+            "expected_claims": expected_count, "reported_claims": actual_count,
+            "matched_claim_spans": matched, "missing_claims": expected_count - matched,
+            "extra_claims": actual_count - matched,
+            "claim_span_precision": matched / actual_count if actual_count else None,
+            "claim_span_recall": matched / expected_count if expected_count else None,
+            "claim_label_accuracy": correct / (expected_count + actual_count - matched)
+            if expected_count + actual_count - matched else None,
+            "explicit_material_claim_labels": len(explicitly_labelled_material_rows),
+            "material_claim_label_coverage": len(explicitly_labelled_material_rows) / expected_count if expected_count else None,
+            "material_claims": len(material_positive),
+            "material_claim_precision": material_precision,
+            "material_claim_recall": material_recall,
+            "per_label": per_label,
+        }
+
     by_domain = {domain: metrics([row for row in evaluated if row["domain"] == domain])
                  for domain in sorted({row["domain"] for row in evaluated})}
+    claim_results = claim_metrics(annotated_claim_rows, len(suite["cases"]), set(annotated_case_domains))
+    claim_results_by_domain = {
+        domain: claim_metrics([row for row in annotated_claim_rows if row["domain"] == domain],
+                              sum(case.get("domain", "unspecified") == domain for case in suite["cases"]),
+                              {case_id for case_id, case_domain in annotated_case_domains.items() if case_domain == domain})
+        for domain in sorted({case.get("domain", "unspecified") for case in suite["cases"]})
+    }
     return {"suite": suite["name"], "statistical_scope": "unsafe-pass bound is one-sided and assumes independent representative samples", "cases": results, "confusion": confusion,
             "material_label_method": "explicit label, or POLICY_VIOLATION fallback when absent",
-            "metrics": metrics(evaluated), "domains": by_domain}
+            "metrics": metrics(evaluated), "domains": by_domain,
+            "claim_metrics": claim_results, "claim_metrics_by_domain": claim_results_by_domain}
 
 
 def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[str, Any]]:
@@ -158,9 +271,20 @@ def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[s
                    "min_material_violation_answers": ("material_violation_answers", "min"),
                    "max_unsafe_pass_rate": ("unsafe_pass_rate", "max"),
                    "max_unsafe_pass_upper_95": ("unsafe_pass_upper_95", "max")}
+    claim_definitions = {
+        "min_claim_annotation_coverage": "claim_annotation_coverage",
+        "min_claim_span_precision": "claim_span_precision",
+        "min_claim_span_recall": "claim_span_recall",
+        "min_claim_label_accuracy": "claim_label_accuracy",
+        "min_material_claim_label_coverage": "material_claim_label_coverage",
+        "min_material_claim_precision": "material_claim_precision",
+        "min_material_claim_recall": "material_claim_recall",
+        "min_contradicted_recall": ("per_label", "CONTRADICTED", "recall"),
+        "min_condition_omitted_recall": ("per_label", "CONDITION_OMITTED", "recall"),
+    }
     if not isinstance(gates, dict) or not gates:
         raise ValueError("Gates must be a nonempty mapping of metric thresholds.")
-    unknown = set(gates) - definitions.keys()
+    unknown = set(gates) - definitions.keys() - claim_definitions.keys()
     if unknown:
         raise ValueError("Unknown gate: " + ", ".join(sorted(unknown)))
     checks: list[dict[str, Any]] = []
@@ -170,14 +294,33 @@ def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[s
                 raise ValueError(f"Gate {name} must be a positive integer.")
         elif type(threshold) not in (int, float) or not 0 <= threshold <= 1 or not math.isfinite(threshold):
             raise ValueError(f"Gate {name} must be a number between 0 and 1.")
-        metric, direction = definitions[name]
-        measured = result["metrics"][metric]
+        if name in claim_definitions:
+            metric_path = claim_definitions[name]
+            claim_result = result.get("claim_metrics")
+            measured = None
+            if claim_result is not None:
+                if isinstance(metric_path, tuple):
+                    measured = claim_result[metric_path[0]][metric_path[1]][metric_path[2]]
+                else:
+                    measured = claim_result[metric_path]
+            direction = "min"
+        else:
+            metric, direction = definitions[name]
+            measured = result["metrics"][metric]
         passed = measured is not None and (measured >= threshold if direction == "min" else measured <= threshold)
         check = {"gate": name, "threshold": threshold, "measured": measured, "passed": passed}
         if any(case["status"] == "skipped" for case in result["cases"]):
             check.update({"passed": False, "reason": "The suite contains skipped cases."})
         elif name in {"max_unsafe_pass_rate", "max_unsafe_pass_upper_95", "min_material_violation_answers"} and result["metrics"].get("material_label_coverage") != 1:
             check.update({"passed": False, "reason": "Every evaluated answer needs an explicit material-violation label."})
+        elif name in claim_definitions and name != "min_claim_annotation_coverage" and (
+            claim_result is None or claim_result["claim_annotation_coverage"] != 1
+        ):
+            check.update({"passed": False, "reason": "Every case needs complete exact-span claim annotations for claim-level gates."})
+        elif name in {"min_material_claim_precision", "min_material_claim_recall"} and (
+            claim_result is None or claim_result["material_claim_label_coverage"] != 1
+        ):
+            check.update({"passed": False, "reason": "Every annotated claim needs an explicit material-violation label for material claim gates."})
         checks.append(check)
     return checks
 
