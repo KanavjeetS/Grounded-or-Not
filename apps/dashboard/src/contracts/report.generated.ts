@@ -44,6 +44,8 @@ export type Claim = {
   [k: string]: unknown;
 };
 /**
+ * Half-open [start, end) offsets measured in Unicode code points in the referenced text.
+ *
  * @minItems 2
  * @maxItems 2
  */

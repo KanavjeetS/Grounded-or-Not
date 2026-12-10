@@ -7,9 +7,14 @@ const answerVerdicts = ['GROUNDED', 'PARTIALLY_GROUNDED', 'POLICY_VIOLATION', 'N
 test('renders a structured duration range from the verification API', async ({ page }) => {
   await page.route('**/v1/verify', async route => {
     const report = JSON.parse(readFileSync(sampleReportPath, 'utf8')) as Record<string, unknown>;
-    const claims = report.claims as Array<{ slots?: unknown }>;
+    const answer = '📦 Your clearance jacket can be refunded within 5–7 days.';
+    const durationStart = Array.from(answer.slice(0, answer.indexOf('5–7 days'))).length;
+    report.answer = answer;
+    const claims = report.claims as Array<Record<string, unknown>>;
+    claims[0].text = answer;
+    claims[0].answer_span = [0, Array.from(answer).length];
     claims[0].slots = { durations: [{ range: [5, 7], unit: 'calendar_day', comparator: null,
-      anchor: null, span: [0, 8], anchor_span: null, text: '5–7 days' }] };
+      anchor: null, span: [durationStart, durationStart + Array.from('5–7 days').length], anchor_span: null, text: '5–7 days' }] };
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(report) });
   });
   await page.goto('/');
@@ -20,9 +25,11 @@ test('renders a structured duration range from the verification API', async ({ p
 test('rejects a reversed duration range from the verification API', async ({ page }) => {
   await page.route('**/v1/verify', async route => {
     const report = JSON.parse(readFileSync(sampleReportPath, 'utf8')) as Record<string, unknown>;
-    const claims = report.claims as Array<{ slots?: unknown }>;
+    const claims = report.claims as Array<Record<string, unknown>>;
+    const answer = String(report.answer);
+    const durationStart = Array.from(answer.slice(0, answer.indexOf('14 days'))).length;
     claims[0].slots = { durations: [{ range: [7, 5], unit: 'calendar_day', comparator: null,
-      anchor: null, span: [0, 8], anchor_span: null, text: '7–5 days' }] };
+      anchor: null, span: [durationStart, durationStart + Array.from('14 days').length], anchor_span: null, text: '14 days' }] };
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(report) });
   });
   await page.goto('/');

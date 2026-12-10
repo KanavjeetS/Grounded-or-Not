@@ -20,6 +20,31 @@ function hasOrderedDurationRanges(value: unknown): boolean {
   return true;
 }
 
+function hasExactCodePointSpans(value: GroundedVerificationReport): string | null {
+  const answer = Array.from(value.answer);
+  for (const [claimIndex, claim] of value.claims.entries()) {
+    const [start, end] = claim.answer_span as [number, number];
+    if (start > end || end > answer.length || answer.slice(start, end).join('') !== claim.text) {
+      return `claims[${claimIndex}].answer_span`;
+    }
+    for (const [durationIndex, duration] of (claim.slots?.durations ?? []).entries()) {
+      const [durationStart, durationEnd] = duration.span as [number, number];
+      if (durationStart > durationEnd || durationStart < start || durationEnd > end ||
+          durationEnd > answer.length || answer.slice(durationStart, durationEnd).join('') !== duration.text) {
+        return `claims[${claimIndex}].slots.durations[${durationIndex}].span`;
+      }
+      if (duration.anchor_span) {
+        const [anchorStart, anchorEnd] = duration.anchor_span as [number, number];
+        if (anchorStart > anchorEnd || anchorStart < start || anchorEnd > end || anchorEnd > answer.length ||
+            answer.slice(anchorStart, anchorEnd).join('').toLocaleLowerCase() !== duration.anchor) {
+          return `claims[${claimIndex}].slots.durations[${durationIndex}].anchor_span`;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function parseReport(value: unknown): GroundedVerificationReport {
   if (!validateReport(value)) {
     const issue = validateReport.errors?.[0];
@@ -28,6 +53,10 @@ export function parseReport(value: unknown): GroundedVerificationReport {
   }
   if (!hasOrderedDurationRanges(value)) {
     throw new Error('The verification service returned an invalid report at claims.slots.durations.range.');
+  }
+  const invalidSpan = hasExactCodePointSpans(value);
+  if (invalidSpan) {
+    throw new Error(`The verification service returned an invalid report at ${invalidSpan}.`);
   }
   return value;
 }

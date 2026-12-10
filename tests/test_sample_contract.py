@@ -71,6 +71,24 @@ def test_python_report_model_uses_the_shared_schema():
         validate_report(fixture)
 
 
+def test_report_spans_are_half_open_unicode_code_point_offsets():
+    report = json.loads((ROOT / "packages/core/grounded/sample_report.json").read_text(encoding="utf-8"))
+    answer = "📦 Refunds take 5–7 days."
+    report["answer"] = answer
+    report["claims"][0]["text"] = answer
+    report["claims"][0]["answer_span"] = [0, len(answer)]
+    start = answer.index("5–7 days")
+    report["claims"][0]["slots"] = {"durations": [{
+        "range": [5, 7], "unit": "calendar_day", "comparator": None, "anchor": None,
+        "span": [start, start + len("5–7 days")], "anchor_span": None, "text": "5–7 days",
+    }]}
+    assert validate_report(report).claims[0].answer_span == (0, len(answer))
+
+    report["claims"][0]["answer_span"] = [0, len(answer) - 1]
+    with pytest.raises(ValueError, match="answer_span"):
+        validate_report(report)
+
+
 @pytest.mark.parametrize("verdict", ANSWER_VERDICTS)
 def test_python_report_contract_accepts_all_answer_verdicts(verdict):
     fixture = json.loads((ROOT / "packages/core/grounded/sample_report.json").read_text(encoding="utf-8"))

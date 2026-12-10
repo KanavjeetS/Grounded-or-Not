@@ -17,7 +17,7 @@
     "provenance": {"$ref": "#/$defs/provenance"}
   },
   "$defs": {
-    "span": {"type": "array", "prefixItems": [{"type": "integer", "minimum": 0}, {"type": "integer", "minimum": 0}], "minItems": 2, "maxItems": 2},
+    "span": {"description": "Half-open [start, end) offsets measured in Unicode code points in the referenced text.", "type": "array", "prefixItems": [{"type": "integer", "minimum": 0}, {"type": "integer", "minimum": 0}], "minItems": 2, "maxItems": 2},
     "duration": {
       "oneOf": [
         {

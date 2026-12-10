@@ -128,6 +128,28 @@ class GroundedVerificationReport(ContractModel):
     missing_required_facts: list[Finding]
     provenance: Provenance
 
+    @model_validator(mode="after")
+    def spans_match_report_text(self) -> "GroundedVerificationReport":
+        """Enforce the shared half-open Unicode code-point span contract."""
+        for claim in self.claims:
+            start, end = claim.answer_span
+            if start > end or end > len(self.answer) or self.answer[start:end] != claim.text:
+                raise ValueError(f"Claim {claim.claim_id!r} answer_span does not select its exact text.")
+            durations = claim.slots.durations if claim.slots and claim.slots.durations else []
+            for duration in durations:
+                duration_start, duration_end = duration.span
+                if (duration_start > duration_end or duration_start < start or duration_end > end
+                        or duration_end > len(self.answer)
+                        or self.answer[duration_start:duration_end] != duration.text):
+                    raise ValueError(f"Claim {claim.claim_id!r} duration span does not select its exact text.")
+                if duration.anchor_span is not None:
+                    anchor_start, anchor_end = duration.anchor_span
+                    if (anchor_start > anchor_end or anchor_start < start or anchor_end > end
+                            or anchor_end > len(self.answer)
+                            or self.answer[anchor_start:anchor_end].casefold() != duration.anchor):
+                        raise ValueError(f"Claim {claim.claim_id!r} duration anchor_span is inconsistent.")
+        return self
+
 
 class InlinePolicyDocument(ContractModel):
     name: str = Field(min_length=1, max_length=500)
