@@ -160,6 +160,7 @@ def check(
         typer.echo(f"Verdict: {report['answer_verdict']}")
         for claim in report["claims"]:
             typer.echo(f"Claim: {claim['verdict']}")
+            typer.echo(f"  {claim['text']}")
             if claim.get("claim_kind"):
                 typer.echo(f"Content type (provisional): {claim['claim_kind']} via {claim['classification_method']}")
             if claim.get("condition_spans"):

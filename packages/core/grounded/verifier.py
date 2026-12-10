@@ -6,6 +6,7 @@ candidates are routed to review and never used to assert an automatic verdict.
 
 from hashlib import sha256
 import json
+import re
 from typing import Any
 
 from grounded.checkworthiness import is_standalone_nonclaim_phrase
@@ -23,7 +24,7 @@ from grounded.contracts import validate_report, validate_request
 from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import extract_context_references, guard_segmentation
 
-PIPELINE_VERSION = "0.24.0-tier-a-syntactic-roles"
+PIPELINE_VERSION = "0.25.0-tier-a-source-wording"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -84,18 +85,23 @@ def verify(answer: str, policy: str, question: str = "", *,
     claims: list[dict[str, Any]] = []
     retrieval_attached = False
     for index, (start, end) in enumerate(segmentation["spans"], start=1):
-        text = answer[start:end]
+        source_text = answer[start:end]
+        text = source_text
+        if segmentation["method"] == "dependency_parser_candidates" and index == 2:
+            text = re.sub(r"^\s*(?:and|but)\b\s*", "", source_text, count=1, flags=re.IGNORECASE)
+            if not text.strip():
+                text = source_text
         checkworthy = not is_standalone_nonclaim_phrase(text)
         claim_kind, classification_method = classify_sentence(text)
-        durations = extract_durations(text)
-        markers = extract_surface_markers(text)
-        amounts = extract_money(text)
-        dates = extract_dates(text)
+        durations = extract_durations(source_text)
+        markers = extract_surface_markers(source_text)
+        amounts = extract_money(source_text)
+        dates = extract_dates(source_text)
         condition_spans = [
-            [offset + start, end + start] for offset, end in extract_condition_spans(text)
+            [offset + start, end + start] for offset, end in extract_condition_spans(source_text)
         ]
-        quantities = extract_quantities(text)
-        context_references = extract_context_references(text)
+        quantities = extract_quantities(source_text)
+        context_references = extract_context_references(source_text)
         for duration in durations:
             duration["span"] = [offset + start for offset in duration["span"]]
             if duration["anchor_span"] is not None:
@@ -117,6 +123,8 @@ def verify(answer: str, policy: str, question: str = "", *,
             "verdict": "ABSTAIN" if checkworthy else "NOT_CHECKWORTHY",
             "materiality": None, "slots": {"durations": durations, "markers": markers, "amounts": amounts, "dates": dates, "quantities": quantities}, "evidence": [],
         }
+        if text != source_text:
+            claim["source_text"] = source_text
         syntax_by_claim = segmentation.get("syntactic_slots")
         if (isinstance(syntax_by_claim, list) and index <= len(syntax_by_claim)
                 and isinstance(syntax_by_claim[index - 1], list)):
