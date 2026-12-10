@@ -8,6 +8,7 @@ from hashlib import sha256
 import json
 from typing import Any
 
+from grounded.checkworthiness import is_standalone_pleasantry
 from grounded.normalization import extract_durations
 from grounded.policy import text_paragraphs
 from grounded.replay import report_hash
@@ -15,7 +16,7 @@ from grounded.aggregation import aggregate_answer
 from grounded.segmentation import segment_answer
 from grounded.contracts import validate_report, validate_request
 
-PIPELINE_VERSION = "0.6.0-review-only"
+PIPELINE_VERSION = "0.7.0-pleasantry-checkworthiness"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -59,21 +60,26 @@ def verify(answer: str, policy: str, question: str = "", *,
     ] if exhaustive else []
     segmentation = segment_answer(answer)
     claims: list[dict[str, Any]] = []
+    retrieval_attached = False
     for index, (start, end) in enumerate(segmentation["spans"], start=1):
         text = answer[start:end]
+        checkworthy = not is_standalone_pleasantry(text)
         durations = extract_durations(text)
         for duration in durations:
             duration["span"] = [offset + start for offset in duration["span"]]
             if duration["anchor_span"] is not None:
                 duration["anchor_span"] = [offset + start for offset in duration["anchor_span"]]
         claim: dict[str, Any] = {
-            "claim_id": f"c{index}", "text": text, "answer_span": [start, end], "verdict": "ABSTAIN",
+            "claim_id": f"c{index}", "text": text, "answer_span": [start, end],
+            "verdict": "ABSTAIN" if checkworthy else "NOT_CHECKWORTHY",
             "materiality": None, "slots": {"durations": durations}, "evidence": [],
-            "no_evidence_reason": "Policy compilation and evidence verification are not available yet.",
         }
-        if index == 1:
+        if checkworthy:
+            claim["no_evidence_reason"] = "Policy compilation and evidence verification are not available yet."
+        if checkworthy and not retrieval_attached:
             claim["candidate_retrieval"] = {"method": "exhaustive_paragraphs", "status": "complete" if exhaustive else "limit_exceeded",
                                             "total_clauses": len(paragraphs), "candidates": candidates}
+            retrieval_attached = True
         claims.append(claim)
     report: dict[str, Any] = {
         "schema_version": "2.0",
