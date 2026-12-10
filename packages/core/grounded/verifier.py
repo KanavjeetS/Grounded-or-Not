@@ -16,8 +16,9 @@ from grounded.aggregation import aggregate_answer
 from grounded.segmentation import segment_answer
 from grounded.contracts import validate_report, validate_request
 from grounded.surface_markers import extract_surface_markers
+from grounded.decomposition_guards import guard_segmentation
 
-PIPELINE_VERSION = "0.10.0-surface-fact-markers"
+PIPELINE_VERSION = "0.11.0-source-coverage-guard"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -59,7 +60,7 @@ def verify(answer: str, policy: str, question: str = "", *,
          "text": item["text"], "chars": item["chars"]}
         for index, item in enumerate(paragraphs, start=1)
     ] if exhaustive else []
-    segmentation = segment_answer(answer)
+    segmentation = guard_segmentation(answer, segment_answer(answer))
     claims: list[dict[str, Any]] = []
     retrieval_attached = False
     for index, (start, end) in enumerate(segmentation["spans"], start=1):

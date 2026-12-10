@@ -10,6 +10,7 @@ from grounded.grounding_diagnostic import ModelUnavailable
 from grounded.policy import validate_draft_snapshot, validate_rules
 from grounded.retrieval import search_index
 from grounded.segmentation import segment_answer
+from grounded.decomposition_guards import guard_segmentation
 
 
 EXHAUSTIVE_LIMIT = 200
@@ -36,7 +37,7 @@ def review_snapshot(snapshot: dict[str, Any], rules: dict[str, Any], answer: str
         raise ValueError("Both model services are required when model analysis is requested.")
     if action and not any(rule["action"] == action for rule in rules["rules"]):
         raise ValueError(f"Unknown policy action: {action}")
-    segmentation = segment_answer(answer)
+    segmentation = guard_segmentation(answer, segment_answer(answer))
     if bindings is None:
         bindings = []
     if not isinstance(bindings, list) or len(bindings) > CLAIM_LIMIT:
