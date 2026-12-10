@@ -215,7 +215,7 @@ def compile_text_policies(
                 except (PdfReadError, OSError, EOFError, KeyError, TypeError, IndexError) as error:
                     raise ValueError(f"Unable to extract PDF text: {name}") from error
             if not pages or any(not page.strip() for page in pages):
-                raise ValueError(f"PDF has a page without extractable text after {pdf_parser} parsing; manual review is required: {name}")
+                raise ValueError(f"PDF has a page without extractable text after {pdf_parser} parsing; OCR or page review is required: {name}")
             page_ranges, offset = [], 0
             for page_number, page in enumerate(pages, 1):
                 page_ranges.append({"page": page_number, "chars": [offset, offset + len(page)]})
