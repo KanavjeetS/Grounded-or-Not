@@ -112,6 +112,8 @@ test('saves partial progress and resumes only against the same reviewer and data
   });
   await uploadDataset();
   await page.getByLabel('REVIEWER ID').fill('sme-b');
+  await page.getByLabel('RATIONALE (OPTIONAL)').fill('The unused condition controls this case.');
+  await page.getByLabel('POLICY CLAUSE CITATIONS (OPTIONAL · ONE PER LINE)').fill('§2.1');
   await page.getByLabel('Claim annotation queue').focus();
   await page.keyboard.press('2');
   const progressDownloadPromise = page.waitForEvent('download');
@@ -156,6 +158,8 @@ test('saves partial progress and resumes only against the same reviewer and data
   await expect(page.getByRole('button', { name: 'Download label set (1/2)' })).toBeDisabled();
   await page.getByRole('button', { name: 'Previous claim' }).click();
   await expect(page.getByRole('button', { name: /2 CONDITION_OMITTED/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByLabel('RATIONALE (OPTIONAL)')).toHaveValue('The unused condition controls this case.');
+  await expect(page.getByLabel('POLICY CLAUSE CITATIONS (OPTIONAL · ONE PER LINE)')).toHaveValue('§2.1');
   await page.getByRole('button', { name: 'Next claim' }).click();
 
   await page.getByLabel('Claim annotation queue').focus();
