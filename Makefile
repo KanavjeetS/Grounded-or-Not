@@ -1,6 +1,6 @@
-.PHONY: test test-python test-dashboard
+.PHONY: test test-python test-dashboard test-sdk
 
-test: test-python test-dashboard
+test: test-python test-dashboard test-sdk
 
 test-python:
 	uv run --locked --extra dev --extra server pip-audit --progress-spinner off --skip-editable
@@ -12,3 +12,7 @@ test-python:
 
 test-dashboard:
 	cd apps/dashboard && npm ci && npm audit --audit-level=high && npm run check:contracts && npm run build && npx playwright install chromium && npm run test:e2e
+
+test-sdk:
+	python scripts/sync_sdk_contracts.py --check
+	cd packages/sdk-typescript && npm ci && npm audit --audit-level=high && npm test && npm run pack:check

@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://grounded-or-not.dev/schemas/report-2.0.json",
+  "title": "Grounded verification report",
+  "type": "object",
+  "required": ["schema_version", "report_id", "answer", "answer_verdict", "risk_score", "claims", "missing_required_facts", "provenance"],
+  "properties": {
+    "schema_version": {"const": "2.0"},
+    "sample": {"type": "boolean"},
+    "report_id": {"type": "string", "minLength": 1},
+    "answer": {"type": "string"},
+    "answer_verdict": {"enum": ["GROUNDED", "PARTIALLY_GROUNDED", "POLICY_VIOLATION", "NEEDS_REVIEW"]},
+    "risk_score": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
+    "claims": {"type": "array", "items": {"$ref": "#/$defs/claim"}},
+    "segmentation": {"type": "object", "required": ["method", "reason"], "properties": {"method": {"enum": ["full_answer_fallback", "provisional_sentence_boundaries", "provisional_list_boundaries", "dependency_parser_candidates"]}, "reason": {"type": "string", "minLength": 1}}, "additionalProperties": false},
+    "missing_required_facts": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+    "provenance": {"$ref": "#/$defs/provenance"}
+  },
+  "$defs": {
+    "span": {"description": "Half-open [start, end) offsets measured in Unicode code points in the referenced text.", "type": "array", "prefixItems": [{"type": "integer", "minimum": 0}, {"type": "integer", "minimum": 0}], "minItems": 2, "maxItems": 2},
+    "duration": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["value", "unit", "comparator", "anchor", "span", "anchor_span", "text"],
+          "properties": {
+            "value": {"type": "integer", "minimum": 0},
+            "unit": {"enum": ["calendar_day", "business_day"]},
+            "comparator": {"enum": ["<", "<=", ">", ">=", "==", null]},
+            "anchor": {"enum": ["delivery", "purchase", "request", "order", null]},
+            "span": {"$ref": "#/$defs/span"},
+            "anchor_span": {"anyOf": [{"$ref": "#/$defs/span"}, {"type": "null"}]},
+            "text": {"type": "string", "minLength": 1}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["range", "unit", "comparator", "anchor", "span", "anchor_span", "text"],
+          "properties": {
+            "range": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2},
+            "unit": {"enum": ["calendar_day", "business_day"]},
+            "comparator": {"enum": ["<", "<=", ">", ">=", "==", null]},
+            "anchor": {"enum": ["delivery", "purchase", "request", "order", null]},
+            "span": {"$ref": "#/$defs/span"},
+            "anchor_span": {"anyOf": [{"$ref": "#/$defs/span"}, {"type": "null"}]},
+            "text": {"type": "string", "minLength": 1}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "money_amount": {"type": "object", "required": ["value", "currency", "text", "span"], "properties": {"value": {"type": "string", "pattern": "^-?\\d+(?:\\.\\d+)?$"}, "currency": {"enum": ["USD", "CAD", "AUD", "EUR", "GBP", "INR", "JPY", null]}, "text": {"type": "string", "minLength": 1}, "span": {"$ref": "#/$defs/span"}}, "additionalProperties": false},
+    "calendar_date": {"type": "object", "required": ["value", "text", "span"], "properties": {"value": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}, "text": {"type": "string", "minLength": 1}, "span": {"$ref": "#/$defs/span"}}, "additionalProperties": false},
+    "quantity_slot": {"type": "object", "required": ["value", "comparator", "unit", "text", "span"], "properties": {"value": {"type": "string", "pattern": "^-?\\d+(?:\\.\\d+)?$"}, "comparator": {"enum": ["<", "<=", ">", ">=", "==", null]}, "unit": {"enum": ["item", "product", "order", "attempt", "customer", "account", "payment", "person", "user", "claim", "ticket", "percent", null]}, "text": {"type": "string", "minLength": 1}, "span": {"$ref": "#/$defs/span"}}, "additionalProperties": false},
+    "context_reference": {"type": "object", "required": ["kind", "text", "span"], "properties": {"kind": {"enum": ["personal_reference", "demonstrative_reference", "spatial_reference", "temporal_reference"]}, "text": {"type": "string", "minLength": 1}, "span": {"$ref": "#/$defs/span"}}, "additionalProperties": false},
+    "syntactic_slot": {"type": "object", "required": ["role", "text", "span"], "properties": {"role": {"enum": ["subject", "predicate", "object"]}, "text": {"type": "string", "minLength": 1}, "span": {"$ref": "#/$defs/span"}}, "additionalProperties": false},
+    "evidence": {
+      "type": "object",
+      "required": ["clause", "role", "text"],
+      "properties": {"clause": {"type": "string", "minLength": 1}, "role": {"enum": ["primary", "exception", "override", "definition", "sibling"]}, "text": {"type": "string"}, "chars": {"$ref": "#/$defs/span"}}
+    },
+    "slot_marker": {
+      "type": "object",
+      "required": ["kind", "text", "span"],
+      "properties": {
+        "kind": {"enum": ["modality", "negation", "quantifier", "money", "date", "quantity"]},
+        "text": {"type": "string", "minLength": 1},
+        "span": {"$ref": "#/$defs/span"}
+      },
+      "additionalProperties": false
+    },
+    "claim": {
+      "type": "object",
+      "required": ["claim_id", "text", "answer_span", "verdict", "materiality", "evidence"],
+      "properties": {
+        "claim_id": {"type": "string", "minLength": 1},
+        "text": {"type": "string"},
+        "claim_kind": {"enum": ["factual_candidate", "instruction", "pleasantry", "question_back", "hedge", "unclassified", null]},
+        "classification_method": {"enum": ["exact_surface_allowlist", "terminal_question_mark", "leading_imperative_allowlist", "surface_hedge_marker", "conservative_default", "empty_candidate", null]},
+        "source_text": {"type": "string", "minLength": 1},
+        "answer_span": {"$ref": "#/$defs/span", "description": "Exact source span selecting source_text when supplied, otherwise text."},
+        "condition_spans": {"type": "array", "items": {"$ref": "#/$defs/span"}},
+        "context_references": {"type": "array", "items": {"$ref": "#/$defs/context_reference"}},
+        "syntactic_slots": {"type": "array", "items": {"$ref": "#/$defs/syntactic_slot"}},
+        "verdict": {"enum": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "UNSUPPORTED", "OFF_TOPIC", "NOT_CHECKWORTHY", "ABSTAIN"]},
+        "materiality": {"enum": ["money", "time_limit", "eligibility", "legal_right", "procedure", "informational", null]},
+        "slots": {"type": "object", "properties": {"durations": {"type": "array", "items": {"$ref": "#/$defs/duration"}}, "markers": {"type": "array", "items": {"$ref": "#/$defs/slot_marker"}}, "amounts": {"type": "array", "items": {"$ref": "#/$defs/money_amount"}}, "dates": {"type": "array", "items": {"$ref": "#/$defs/calendar_date"}}, "quantities": {"type": "array", "items": {"$ref": "#/$defs/quantity_slot"}}}},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "decided_by": {"type": "string"},
+        "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+        "no_evidence_reason": {"type": "string", "minLength": 1},
+        "candidate_retrieval": {"type": "object", "required": ["method", "status", "total_clauses", "candidates"], "properties": {
+          "method": {"const": "exhaustive_paragraphs"}, "status": {"enum": ["complete", "limit_exceeded"]},
+          "total_clauses": {"type": "integer", "minimum": 0},
+          "candidates": {"type": "array", "maxItems": 200, "items": {"type": "object", "required": ["clause", "text", "chars"], "properties": {
+            "clause": {"type": "string", "minLength": 1}, "text": {"type": "string", "minLength": 1}, "chars": {"$ref": "#/$defs/span"}}, "additionalProperties": false}}
+        }, "additionalProperties": false},
+        "rule_trace": {"type": "object", "properties": {"rules": {"type": "array", "items": {"type": "string"}}, "counterexample": {"type": "object"}, "unsat_core": {"type": "array", "items": {"type": "string"}}}}
+      },
+      "dependentRequired": {"claim_kind": ["classification_method"], "classification_method": ["claim_kind"]},
+      "allOf": [{"if": {"properties": {"verdict": {"enum": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "UNSUPPORTED", "OFF_TOPIC", "ABSTAIN"]}}}, "then": {"anyOf": [{"properties": {"evidence": {"minItems": 1}}}, {"required": ["no_evidence_reason"]}]}}]
+    },
+    "finding": {"type": "object", "required": ["fact", "clause", "materiality"], "properties": {"fact": {"type": "string"}, "clause": {"type": "string"}, "materiality": {"enum": ["money", "time_limit", "eligibility", "legal_right", "procedure", "informational"]}}},
+    "provenance": {"type": "object", "required": ["snapshot", "pipeline", "degraded"], "properties": {"snapshot": {"type": "string"}, "pipeline": {"type": "string"}, "degraded": {"type": "boolean"}, "config_hash": {"type": "string"}, "models": {"type": "object", "additionalProperties": {"type": "string"}}, "hardware_class": {"type": "string"}, "trace_id": {"type": "string"}, "report_hash": {"type": "string"}}}
+  }
+}

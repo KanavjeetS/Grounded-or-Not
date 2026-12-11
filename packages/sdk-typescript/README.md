@@ -1,0 +1,35 @@
+# Grounded or Not TypeScript SDK
+
+Typed Node.js client for the Grounded or Not verification API. Requires Node.js 22 or later.
+
+```ts
+import { GroundedClient } from '@grounded-or-not/sdk';
+
+const client = new GroundedClient({
+  baseUrl: 'http://127.0.0.1:18091',
+  timeoutMs: 30_000,
+});
+
+const report = await client.verify({
+  policy_set: 'Refund requests are reviewed within 14 days.',
+  question: 'Can I get a refund?',
+  answer: 'Refunds are reviewed within 14 days.',
+});
+console.log(report.answer_verdict);
+```
+
+`GroundedClient` validates requests and successful reports against the checked-in shared JSON Schemas. `GroundedAPIError` exposes `statusCode`, `detail`, and an optional `requestId`; `GroundedContractError` identifies local or server contract violations; `GroundedTransportError` represents network and timeout failures. `healthReady()` returns service readiness, which is distinct from production readiness.
+
+The client accepts custom headers for use behind an authenticated gateway. The local API itself has no authentication. Verification requests are not retried automatically because the endpoint does not yet define idempotency keys. Callers can pass an `AbortSignal` per request and configure an overall timeout.
+
+## Build and package
+
+Run these commands from this directory:
+
+```sh
+npm ci
+npm test
+npm pack
+```
+
+The generated request and report types and runtime schemas are copied from the repository's shared contracts. Run `python scripts/sync_sdk_contracts.py` at the repository root after a schema change; CI runs the same command with `--check` to detect drift.

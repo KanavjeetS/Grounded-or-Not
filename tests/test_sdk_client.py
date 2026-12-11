@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from importlib.resources import files
+from typing import Any
+
+import httpx
+import pytest
+
+from grounded.client import (
+    AsyncGroundedClient,
+    GroundedAPIError,
+    GroundedClient,
+    GroundedProtocolError,
+    GroundedTransportError,
+)
+
+
+def sample_report() -> dict[str, Any]:
+    return json.loads(files("grounded").joinpath("sample_report.json").read_text(encoding="utf-8"))
+
+
+def test_sync_sdk_sends_validated_request_and_parses_shared_report() -> None:
+    report = sample_report()
+    received: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        received.append(request)
+        return httpx.Response(200, json=report)
+
+    with GroundedClient("https://example.test/gateway", transport=httpx.MockTransport(handle)) as client:
+        result = client.verify({"answer": "Refunds are reviewed in 14 days.", "policy_set": "Refunds are reviewed in 14 days."})
+
+    assert result.report_id == report["report_id"]
+    assert received[0].url.path == "/gateway/v1/verify"
+    assert json.loads(received[0].content)["answer"] == "Refunds are reviewed in 14 days."
+
+
+def test_sdk_rejects_invalid_requests_before_network_io() -> None:
+    client = GroundedClient("https://example.test", transport=httpx.MockTransport(lambda _: pytest.fail("unexpected request")))
+    try:
+        with pytest.raises(ValueError, match="answer"):
+            client.verify({"policy_set": "A policy."})
+    finally:
+        client.close()
+
+
+def test_sync_sdk_surfaces_api_status_detail_and_request_id() -> None:
+    client = GroundedClient(
+        "https://example.test",
+        transport=httpx.MockTransport(lambda _: httpx.Response(
+            422, json={"detail": "answer is required"}, headers={"x-request-id": "req-123"}
+        )),
+    )
+    try:
+        with pytest.raises(GroundedAPIError, match="HTTP 422") as error:
+            client.verify({"answer": "A claim.", "policy_set": "A policy."})
+    finally:
+        client.close()
+    assert error.value.status_code == 422
+    assert error.value.detail == "answer is required"
+    assert error.value.request_id == "req-123"
+
+
+def test_sdk_rejects_invalid_report_contract() -> None:
+    client = GroundedClient("https://example.test", transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"bad": True})))
+    try:
+        with pytest.raises(GroundedProtocolError, match="invalid verification report"):
+            client.verify({"answer": "A claim.", "policy_set": "A policy."})
+    finally:
+        client.close()
+
+
+def test_sdk_wraps_transport_failures() -> None:
+    client = GroundedClient(
+        "https://example.test",
+        transport=httpx.MockTransport(lambda _: (_ for _ in ()).throw(httpx.ConnectError("offline"))),
+    )
+    try:
+        with pytest.raises(GroundedTransportError, match="offline"):
+            client.verify({"answer": "A claim.", "policy_set": "A policy."})
+    finally:
+        client.close()
+
+
+def test_async_sdk_verifies_and_reports_readiness() -> None:
+    report = sample_report()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health/ready":
+            return httpx.Response(200, json={"status": "ready", "production_ready": False})
+        return httpx.Response(200, json=report)
+
+    async def run() -> None:
+        async with AsyncGroundedClient("https://example.test", transport=httpx.MockTransport(handle)) as client:
+            result = await client.verify({"answer": "A claim.", "policy_set": "A policy."})
+            readiness = await client.health_ready()
+        assert result.report_id == report["report_id"]
+        assert readiness["status"] == "ready"
+        assert readiness["production_ready"] is False
+
+    asyncio.run(run())

@@ -21,13 +21,31 @@ The evaluation command can exit nonzero when a labeled case fails. Read the outp
 
 ## Run the project checks
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Node.js 22.19 or later. Run `uv sync --extra dev --extra server` to install the Python 3.12 environment from `uv.lock`. From the repository root, run `make test` to execute the Python suite, install the locked dashboard dependencies, check generated request/report types, build the dashboard, install Playwright Chromium, and run its browser tests. On Windows PowerShell, use `./scripts/test.ps1` for the same checks; `./scripts/test.ps1 -PythonOnly` is the Windows CI entry point because browser checks run in the separate dashboard CI job. Node.js 22.19+ and GNU Make are needed for `make test`; the PowerShell script needs Python 3.12, Node.js, and the project dependencies.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Node.js 22.19 or later. Run `uv sync --extra dev --extra server --extra sdk` to install the Python 3.12 environment from `uv.lock`. From the repository root, run `make test` to execute the Python suite, install the locked dashboard and TypeScript SDK dependencies, check generated request/report types, build both packages, run package audits and packing checks, install Playwright Chromium, and run the dashboard browser tests. On Windows PowerShell, use `./scripts/test.ps1` for the same checks; `./scripts/test.ps1 -PythonOnly` is the Windows CI entry point because browser checks run in the separate dashboard CI job. Node.js 22.19+ and GNU Make are needed for `make test`; the PowerShell script needs Python 3.12, Node.js, and the project dependencies.
 
 The versioned machine-readable CLI surface is generated from the registered Typer commands into [`schemas/cli-interface.json`](schemas/cli-interface.json), validated against [`schemas/cli-interface.schema.json`](schemas/cli-interface.schema.json), and checked in CI. The contract is also shipped in the Python package and can be printed by running `uv run --locked grounded interface`. It includes global options, command parameter types, defaults, allowed values, numeric bounds, path constraints, and exit codes. Run `uv run --locked grounded --version` to print the installed CLI version. After changing CLI commands or options, run `uv run --locked --extra dev --extra server python scripts/generate_cli_contract.py` and commit the updated contract. Use `--check` to detect drift without writing the file.
 
 The shared verification request schema is shipped with the Python package and generates the dashboard request types. CLI commands that read user-provided JSON, dashboard JSON inputs, and raw API request bodies reject duplicate object keys and non-standard numeric values such as `NaN` or `Infinity`; malformed CLI input exits with code 2 and malformed API bodies return 422.
 
 Evaluation suites and gate files use a safe YAML loader in both the CLI and local API. Duplicate explicit keys are rejected at every mapping depth, while YAML merge keys remain supported.
+
+## API SDK clients
+
+The Python SDK client is included in the `grounded-or-not` distribution. Install its optional HTTP dependency with `uv sync --locked --extra sdk`, then call the API with `GroundedClient`. It validates outgoing requests and returned reports against the shared Python contracts, surfaces HTTP status and request IDs, and supports both synchronous and asynchronous callers:
+
+```python
+from grounded.client import GroundedClient
+
+with GroundedClient("http://127.0.0.1:18091", timeout=30) as client:
+    report = client.verify({
+        "policy_set": "Refund requests are reviewed within 14 days.",
+        "question": "Can I get a refund?",
+        "answer": "Refunds are reviewed within 14 days.",
+    })
+    print(report.answer_verdict)
+```
+
+The TypeScript SDK is under [`packages/sdk-typescript`](packages/sdk-typescript). It uses Node's Fetch API and generated request/report types, validates both sides of the wire contract, accepts custom headers for an upstream gateway, and deliberately does not retry verification POSTs. From that directory run `npm ci`, `npm test`, and `npm pack`; install the resulting tarball in a Node.js 22+ application. Both SDKs call `/v1/verify` and `/health/ready`. The local API currently provides no authentication; a caller-supplied header only has meaning when an authenticated gateway is configured in front of it. Readiness reports the runtime state and does not indicate that the verifier has production quality or that production deployment gates have passed.
 
 ### Optional Tier A clause proposals
 

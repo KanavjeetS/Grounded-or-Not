@@ -1,4 +1,4 @@
-"""Build the wheel and verify the public CLI contract ships inside it."""
+"""Build the wheel and verify the public CLI contract and Python SDK ship inside it."""
 
 import json
 import os
@@ -23,6 +23,7 @@ REQUIRED_FILES = {
     "grounded/policy-publication-v1.0.schema.json",
     "grounded/review-adjudication.schema.json",
     "grounded/review-dataset.schema.json",
+    "grounded/client.py",
 }
 EXPECTED_SUMMARY = "Conservative policy checks for customer-support AI answers."
 REPOSITORY_URL = "https://github.com/KanavjeetS/Grounded-or-Not"
@@ -69,6 +70,13 @@ def main() -> int:
                 print(f"Expected one wheel metadata file, found {len(metadata_paths)}.", file=sys.stderr)
                 return 1
             metadata = wheel.read(metadata_paths[0]).decode("utf-8")
+            sdk_dependency = any(
+                line.startswith("Requires-Dist: httpx") and 'extra == "sdk"' in line
+                for line in metadata.splitlines()
+            )
+            if "Provides-Extra: sdk" not in metadata or not sdk_dependency:
+                print("Wheel does not declare the optional httpx dependency for its sdk extra.", file=sys.stderr)
+                return 1
 
         installed_site = Path(destination) / "installed-site"
         installed_site.mkdir()
@@ -77,6 +85,7 @@ def main() -> int:
         probe = (
             "import sys; "
             "from typer.testing import CliRunner; from grounded.cli import app; "
+            "from grounded.client import AsyncGroundedClient, GroundedClient; "
             "result = CliRunner().invoke(app, ['interface']); "
             "print(result.stdout, end=''); "
             "print('\\nImported grounded from: ' + sys.modules['grounded'].__file__, file=sys.stderr); "
