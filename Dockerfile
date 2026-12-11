@@ -1,16 +1,17 @@
-FROM python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS api-build
+FROM registry.access.redhat.com/ubi9/python-312:9.9-1796235315@sha256:fe8ca882d4a0168b1761ce4baaccd85c800eaffef63f9a130d0d4a74ea26424a AS api-build
 
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
-    UV_LINK_MODE=copy
+    UV_LINK_MODE=copy \
+    UV_PYTHON=python3.12
 
 WORKDIR /app
-RUN apk add --no-cache --virtual .build-deps build-base cmake
-RUN python -m pip install --no-cache-dir uv==0.13.7
+USER 0
+RUN python3.12 -m pip install --no-cache-dir uv==0.13.7
 COPY pyproject.toml uv.lock README.md ./
 COPY packages/core ./packages/core
 RUN uv sync --locked --no-dev --extra server --no-editable
 
-FROM python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS api
+FROM registry.access.redhat.com/ubi9/python-312-minimal:9.9-1796252975@sha256:3de78e07a8dd91d26b5167bbbf8a3156b9d4c803ed694a1bfc59ac1c9593aeeb AS api
 
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -18,16 +19,13 @@ ENV PATH="/opt/venv/bin:$PATH" \
     GROUNDED_POLICY_STORE_DIR=/var/lib/grounded/policies \
     GROUNDED_MAX_REQUEST_BYTES=16777216
 
-WORKDIR /app
-COPY --from=api-build /opt/venv /opt/venv
-RUN apk upgrade --no-cache \
-    && apk add --no-cache libstdc++ \
-    && addgroup -S -g 10001 grounded \
-    && adduser -S -u 10001 -G grounded -h /app grounded \
-    && mkdir -p /var/lib/grounded/policies \
-    && chown -R 10001:10001 /var/lib/grounded
+WORKDIR /opt/app-root/src
+COPY --from=api-build --chown=1001:0 /opt/venv /opt/venv
+USER 0
+RUN mkdir -p /var/lib/grounded/policies \
+    && chown -R 1001:0 /var/lib/grounded
 
-USER 10001:10001
+USER 1001:0
 EXPOSE 18091
 HEALTHCHECK --interval=30s --timeout=4s --start-period=15s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18091/health/ready', timeout=3)"]
