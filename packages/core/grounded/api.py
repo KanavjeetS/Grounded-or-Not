@@ -224,6 +224,7 @@ class ReviewAdjudicationRequest(BaseModel):
     right: dict[str, Any]
     adjudicator_id: str = Field(min_length=1, max_length=100)
     decisions: list[dict[str, Any]] = Field(max_length=100_000)
+    answer_decisions: list[dict[str, Any]] = Field(default_factory=list, max_length=100_000)
 
 
 class ReviewAdjudicationVerifyRequest(BaseModel):
@@ -619,7 +620,8 @@ def review_agreement(request: ReviewAgreementRequest) -> dict[str, Any]:
 @app.post("/v1/review-adjudication")
 def review_adjudication(request: ReviewAdjudicationRequest) -> dict[str, Any]:
     try:
-        return adjudicate_reviews(request.left, request.right, request.adjudicator_id, request.decisions)
+        return adjudicate_reviews(request.left, request.right, request.adjudicator_id, request.decisions,
+                                  request.answer_decisions)
     except (ValueError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

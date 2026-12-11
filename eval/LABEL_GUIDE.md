@@ -29,6 +29,8 @@ Assign an answer label after all claim labels and required-fact findings are rec
 
 This ordering is implemented in `packages/core/grounded/aggregation.py`. It is deliberately marked provisional: it treats every contradiction and every missing required fact as material because tenant-approved materiality and the precedence of mixed cases have not yet been established. Risk scores are not assigned until a reviewed weighting and calibration policy exists. See [ADR 0001](decisions/ADR-0001-provisional-aggregation-and-cli.md).
 
+For evaluation, reviewers must also label the whole answer verdict directly and independently mark whether it contains a material violation. Do not derive either answer-level label from claim labels. The answer review stage in the dashboard presents the frozen question, policy, and full answer; reviewer label-set schema 1.1 stores the exact answer digest with both labels. Two independent answer reviews are compared and disagreements are adjudicated separately. `grounded compile-review-eval` includes those outcomes only after complete answer-level adjudication and verifies each digest against the frozen answer text.
+
 ## Independent review and adjudication
 
 - Freeze the exact dataset, including the policy text, case answers, exact claim spans, and relevant context, before annotation. Give each dataset a SHA-256 digest and each claim its exact UTF-8 text digest, as required by the reviewer-comparison contract.

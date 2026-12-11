@@ -859,7 +859,7 @@ def compare_review_files(
     left: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
     right: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
 ) -> None:
-    """Compare two claim-label sets and identify items for adjudication."""
+    """Compare independent claim and optional whole-answer label sets."""
     try:
         result = compare_reviews(_read_json(left), _read_json(right))
     except (OSError, UnicodeError, ValueError, TypeError) as error:
@@ -873,19 +873,25 @@ def adjudicate_review_files(
     left: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
     right: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
     decisions: Path = typer.Option(..., "--decisions", exists=True, dir_okay=False, readable=True),
+    answer_decisions: Path = typer.Option(None, "--answer-decisions", exists=True, dir_okay=False, readable=True),
     adjudicator_id: str = typer.Option(..., "--adjudicator-id", help="Distinct, non-identifying adjudicator ID."),
     out: Path = typer.Option(..., "--out", help="New adjudicated label artifact path."),
 ) -> None:
-    """Resolve every disagreement between two complete claim-label sets."""
+    """Resolve disagreements between complete claim and optional answer labels."""
     try:
-        artifact = adjudicate_reviews(_read_json(left), _read_json(right), adjudicator_id, _read_json(decisions))
+        artifact = adjudicate_reviews(
+            _read_json(left), _read_json(right), adjudicator_id, _read_json(decisions),
+            _read_json(answer_decisions) if answer_decisions else None,
+        )
         create_new_file_atomic(out, (json.dumps(artifact, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     except (OSError, UnicodeError, ValueError, TypeError) as error:
         typer.echo(f"Unable to adjudicate reviews: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps({"artifact_sha256": artifact["artifact_sha256"],
                            "reviewed_claims": len(artifact["final_labels"]),
-                           "adjudicated_claims": len(artifact["adjudications"])}))
+                           "adjudicated_claims": len(artifact["adjudications"]),
+                           "reviewed_answers": len(artifact.get("final_answer_labels", [])),
+                           "adjudicated_answers": len(artifact.get("answer_adjudications", []))}))
 
 
 @app.command("verify-adjudication")
@@ -908,7 +914,7 @@ def compile_review_evaluation(
     name: str = typer.Option(..., "--name", help="Name for the resulting evaluation suite."),
     out: Path = typer.Option(..., "--out", help="New .yaml, .yml, or .json suite path."),
 ) -> None:
-    """Bind a frozen claim dataset and adjudication artifact into an eval suite."""
+    """Bind frozen claim and direct answer labels into an evaluation suite."""
     try:
         suite = build_claim_evaluation_suite(dataset.read_bytes(), _read_json(artifact), name=name)
         if out.suffix.lower() == ".json":
@@ -923,9 +929,10 @@ def compile_review_evaluation(
         raise typer.Exit(2) from error
     typer.echo(json.dumps({"suite": name, "cases": len(suite["cases"]),
                            "reviewed_claims": suite["label_provenance"]["reviewed_claims"],
+                           "reviewed_answers": suite["label_provenance"].get("reviewed_answers", 0),
                            "dataset_id": suite["label_provenance"]["dataset_id"],
                            "split": suite["label_provenance"]["split"],
-                           "answer_labels_included": False}))
+                           "answer_labels_included": suite["label_provenance"]["answer_labels_included"]}))
 
 
 @app.command("validate-review-dataset")

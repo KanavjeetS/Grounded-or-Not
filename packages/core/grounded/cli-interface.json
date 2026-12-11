@@ -1,5 +1,5 @@
 {
-  "spec_version": "1.6.0",
+  "spec_version": "1.7.0",
   "program": "grounded",
   "global_parameters": [
     {
@@ -3205,7 +3205,7 @@
     },
     {
       "name": "compare-reviews",
-      "help": "Compare two claim-label sets and identify items for adjudication.",
+      "help": "Compare independent claim and optional whole-answer label sets.",
       "parameters": [
         {
           "name": "left",
@@ -3261,7 +3261,7 @@
     },
     {
       "name": "adjudicate-reviews",
-      "help": "Resolve every disagreement between two complete claim-label sets.",
+      "help": "Resolve disagreements between complete claim and optional answer labels.",
       "parameters": [
         {
           "name": "left",
@@ -3319,6 +3319,29 @@
             "path"
           ],
           "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "answer_decisions",
+          "kind": "option",
+          "flags": [
+            "--answer-decisions"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
           "multiple": false,
           "help": null,
           "constraints": {
@@ -3410,7 +3433,7 @@
     },
     {
       "name": "compile-review-eval",
-      "help": "Bind a frozen claim dataset and adjudication artifact into an eval suite.",
+      "help": "Bind frozen claim and direct answer labels into an evaluation suite.",
       "parameters": [
         {
           "name": "dataset",

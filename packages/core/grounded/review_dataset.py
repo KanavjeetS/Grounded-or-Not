@@ -4,7 +4,7 @@ from collections import defaultdict
 from hashlib import sha256
 from importlib.resources import files
 import json
-from typing import Any
+from typing import Any, cast
 
 from jsonschema import Draft202012Validator
 
@@ -96,9 +96,15 @@ def build_claim_evaluation_suite(
     dataset, dataset_id, by_case = _load_review_dataset(dataset_bytes, require_evaluation_ready=True)
     policy, split, claims = dataset["policy"], dataset["split"], dataset["claims"]
     verified = verify_adjudication_artifact(artifact)
+    checked_artifact = cast(dict[str, Any], artifact)
     if artifact["dataset_id"] != dataset_id:  # type: ignore[index]
         raise ValueError("Adjudication artifact belongs to a different exact dataset digest.")
     for reviewed in artifact["reviewed_claims"]:  # type: ignore[index]
+        for annotation in reviewed.get("reviewer_annotations", {}).values():
+            for citation in annotation.get("policy_citations", []):
+                if citation not in policy:
+                    raise ValueError(f"Reviewer policy citation is absent from the frozen policy text: {citation!r}.")
+    for reviewed in checked_artifact.get("reviewed_answers", []):
         for annotation in reviewed.get("reviewer_annotations", {}).values():
             for citation in annotation.get("policy_citations", []):
                 if citation not in policy:
@@ -118,6 +124,18 @@ def build_claim_evaluation_suite(
         extra = len(set(final_map) - set(source))
         raise ValueError(f"Frozen dataset and adjudication coverage differ (missing={missing}, extra={extra}).")
 
+    answer_final_map: dict[str, dict[str, Any]] = {}
+    if checked_artifact.get("schema_version") == "1.1":
+        for item in checked_artifact["final_answer_labels"]:
+            case_id = item["case_id"]
+            if case_id in answer_final_map:
+                raise ValueError(f"Duplicate adjudicated answer identity {case_id}.")
+            answer_final_map[case_id] = item
+        if set(answer_final_map) != set(by_case):
+            missing = len(set(by_case) - set(answer_final_map))
+            extra = len(set(answer_final_map) - set(by_case))
+            raise ValueError(f"Frozen dataset and adjudicated answer coverage differ (missing={missing}, extra={extra}).")
+
     cases = []
     for case_id in sorted(by_case):
         items = by_case[case_id]
@@ -134,6 +152,13 @@ def build_claim_evaluation_suite(
             "id": case_id, "answer": first["answer"], "expected_claims": expected_claims,
             "claim_annotations_complete": True,
         }
+        if answer_final_map:
+            answer_label = answer_final_map[case_id]
+            answer_hash = sha256(first["answer"].encode("utf-8")).hexdigest()
+            if answer_label["answer_sha256"] != answer_hash:
+                raise ValueError(f"Answer text digest differs for {case_id}.")
+            case["expected_answer"] = answer_label["label"]
+            case["material_violation"] = answer_label["material_violation"]
         for field in ("question", "domain"):
             if field in first:
                 case[field] = first[field]
@@ -142,6 +167,10 @@ def build_claim_evaluation_suite(
     # ``verified`` is intentionally evaluated before constructing a suite so
     # all cross-record consistency and the canonical integrity hash are checked.
     assert verified["valid"] is True
-    return {"name": name.strip(), "policy": policy, "cases": cases,
-            "label_provenance": {"dataset_id": dataset_id, "split": split, "adjudication_artifact_sha256": verified["artifact_sha256"],
-                                 "reviewed_claims": len(source), "answer_labels_included": False}}
+    provenance: dict[str, Any] = {
+        "dataset_id": dataset_id, "split": split, "adjudication_artifact_sha256": verified["artifact_sha256"],
+        "reviewed_claims": len(source), "answer_labels_included": bool(answer_final_map),
+    }
+    if answer_final_map:
+        provenance["reviewed_answers"] = len(answer_final_map)
+    return {"name": name.strip(), "policy": policy, "cases": cases, "label_provenance": provenance}

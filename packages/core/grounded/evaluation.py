@@ -26,7 +26,8 @@ SUITE_SCHEMA = {
                                  "split": {"enum": ["fitting", "calibration", "held_out"]},
                                  "adjudication_artifact_sha256": {"type": "string", "pattern": r"^sha256:[0-9a-f]{64}$"},
                                  "reviewed_claims": {"type": "integer", "minimum": 1},
-                                 "answer_labels_included": {"const": False},
+                                 "answer_labels_included": {"type": "boolean"},
+                                 "reviewed_answers": {"type": "integer", "minimum": 1},
                              }, "additionalProperties": False},
         "cases": {"type": "array", "minItems": 1, "items": {
             "type": "object", "required": ["id", "answer"], "additionalProperties": False,
@@ -61,7 +62,16 @@ SUITE_SCHEMA = {
                 {"required": ["expected_claims", "claim_annotations_complete"]},
             ]
         }}
-    }
+    },
+    "allOf": [
+        {"if": {"properties": {"label_provenance": {"properties": {"answer_labels_included": {"const": True}}}}},
+         "then": {"properties": {
+             "label_provenance": {"required": ["reviewed_answers"]},
+             "cases": {"items": {"required": ["expected_answer", "material_violation"]}},
+         }}},
+        {"if": {"properties": {"label_provenance": {"properties": {"answer_labels_included": {"const": False}}}}},
+         "then": {"properties": {"label_provenance": {"not": {"required": ["reviewed_answers"]}}}}},
+    ]
 }
 
 
@@ -320,7 +330,7 @@ def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[s
                    "min_material_violation_answers": ("material_violation_answers", "min"),
                    "max_unsafe_pass_rate": ("unsafe_pass_rate", "max"),
                    "max_unsafe_pass_upper_95": ("unsafe_pass_upper_95", "max")}
-    metadata_gates = {"require_label_split"}
+    metadata_gates = {"require_label_split", "require_answer_labels"}
     claim_definitions = {
         "min_claim_annotation_coverage": "claim_annotation_coverage",
         "min_claim_span_precision": "claim_span_precision",
@@ -350,6 +360,19 @@ def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[s
                 check.update({"passed": False, "reason": "The suite contains skipped cases."})
             elif not passed:
                 check["reason"] = "This gate requires adjudicated held-out claim-label provenance."
+            checks.append(check)
+            continue
+        if name == "require_answer_labels":
+            if threshold is not True:
+                raise ValueError("Gate require_answer_labels must be true.")
+            provenance = result.get("label_provenance")
+            included = provenance.get("answer_labels_included") is True if isinstance(provenance, dict) else False
+            measured = included
+            check = {"gate": name, "threshold": True, "measured": measured, "passed": measured}
+            if any(case["status"] == "skipped" for case in result["cases"]):
+                check.update({"passed": False, "reason": "The suite contains skipped cases."})
+            elif not included:
+                check["reason"] = "This gate requires direct adjudicated answer labels for every case."
             checks.append(check)
             continue
         if name == "min_material_violation_answers":
