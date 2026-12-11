@@ -81,14 +81,22 @@ jobs:
           docker compose up --build --detach --wait --wait-timeout 120
           python - <<'PY'
           import json
+          import os
+          import re
           from urllib.request import Request, urlopen
 
           base = "http://127.0.0.1:18080"
+          api_key = os.environ["GROUNDED_API_KEY"]
           for path in ("/", "/health/ready", "/openapi.json"):
               with urlopen(base + path, timeout=10) as response:
                   assert response.status == 200, (path, response.status)
                   if path == "/":
-                      assert "Grounded or Not" in response.read().decode("utf-8")
+                      html = response.read().decode("utf-8")
+                      assert "Grounded or Not" in html
+                      assert api_key not in html
+                      for asset in re.findall(r'<script\b[^>]*\bsrc="([^"]+)"', html):
+                          with urlopen(base + asset, timeout=10) as script:
+                              assert api_key not in script.read().decode("utf-8")
                   elif path == "/health/ready":
                       readiness = json.load(response)
                       assert readiness["status"] == "ready"
