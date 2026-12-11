@@ -191,6 +191,8 @@ def check(
             typer.echo(f"  {claim['text']}")
             if claim.get("claim_kind"):
                 typer.echo(f"Content type (provisional): {claim['claim_kind']} via {claim['classification_method']}")
+            if claim.get("decided_by") == "exact_policy_echo_v1":
+                typer.echo("Decision basis: exact match to one policy paragraph (text identity only).")
             if claim.get("condition_spans"):
                 conditions = ", ".join(answer_text[start:end] for start, end in claim["condition_spans"])
                 typer.echo(f"Detected condition phrases (scope not inferred): {conditions}")
