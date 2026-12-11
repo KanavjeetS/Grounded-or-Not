@@ -38,6 +38,17 @@
             "type": "object", "minProperties": 2, "maxProperties": 2,
             "additionalProperties": { "$ref": "#/$defs/label" }
           },
+          "reviewer_annotations": {
+            "type": "object", "minProperties": 2, "maxProperties": 2,
+            "additionalProperties": {
+              "type": "object", "additionalProperties": false,
+              "properties": {
+                "rationale": { "type": "string", "minLength": 1, "maxLength": 2000, "pattern": "\\S" },
+                "policy_citations": { "type": "array", "maxItems": 20, "uniqueItems": true,
+                  "items": { "type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S" } }
+              }
+            }
+          },
           "final_label": { "$ref": "#/$defs/label" },
           "resolution": { "enum": ["reviewer_consensus", "adjudicated"] }
         }

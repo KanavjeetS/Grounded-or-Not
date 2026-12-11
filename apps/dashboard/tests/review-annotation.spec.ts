@@ -26,11 +26,16 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
   await page.keyboard.press('1');
   await expect(firstLabel).toHaveAttribute('aria-pressed', 'false');
   await page.getByLabel('REVIEWER ID').fill('sme-a');
+  await page.getByLabel('RATIONALE (OPTIONAL)').fill('The answer matches the unused-item clause.');
+  await page.getByLabel('POLICY CLAUSE CITATIONS (OPTIONAL · ONE PER LINE)').fill('§2.1\n§2.2');
   await firstLabel.focus();
   await page.keyboard.press('1');
   await expect(page.getByLabel('REVIEWER ID')).toHaveAttribute('readonly', '');
   await page.keyboard.press('ArrowRight');
   await expect(page.getByText('CLAIM 2 OF 2')).toBeVisible();
+  await page.getByLabel('RATIONALE (OPTIONAL)').fill('The final-sale clause overrides the general return window.');
+  await page.getByLabel('POLICY CLAUSE CITATIONS (OPTIONAL · ONE PER LINE)').fill('§4.3');
+  await queue.focus();
   await page.keyboard.press('3');
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download label set (2/2)' }).click();
@@ -45,8 +50,10 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
   expect(labels).toEqual({
     schema_version: '1.0', dataset_id: datasetId, reviewer_id: 'sme-a',
     labels: [
-      { case_id: 'case-1', claim_id: 'c1', claim_sha256: claimHash('Unused items can be returned within fourteen days.'), label: 'SUPPORTED' },
-      { case_id: 'case-1', claim_id: 'c2', claim_sha256: claimHash('Clearance items are final sale. 📦'), label: 'CONTRADICTED' },
+      { case_id: 'case-1', claim_id: 'c1', claim_sha256: claimHash('Unused items can be returned within fourteen days.'), label: 'SUPPORTED',
+        rationale: 'The answer matches the unused-item clause.', policy_citations: ['§2.1', '§2.2'] },
+      { case_id: 'case-1', claim_id: 'c2', claim_sha256: claimHash('Clearance items are final sale. 📦'), label: 'CONTRADICTED',
+        rationale: 'The final-sale clause overrides the general return window.', policy_citations: ['§4.3'] },
     ],
   });
   const agreement = await page.request.post('http://127.0.0.1:18091/v1/review-agreement', {
@@ -57,7 +64,9 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
   expect(agreementResult.paired_claims).toBe(2);
   expect(agreementResult.coverage_complete).toBe(true);
   expect(agreementResult.disagreements).toEqual([
-    { case_id: 'case-1', claim_id: 'c2', claim_sha256: claimHash('Clearance items are final sale. 📦'), left: 'CONTRADICTED', right: 'SUPPORTED' },
+    { case_id: 'case-1', claim_id: 'c2', claim_sha256: claimHash('Clearance items are final sale. 📦'), left: 'CONTRADICTED', right: 'SUPPORTED',
+      left_rationale: 'The final-sale clause overrides the general return window.', left_policy_citations: ['§4.3'],
+      right_rationale: 'The final-sale clause overrides the general return window.', right_policy_citations: ['§4.3'] },
   ]);
 });
 

@@ -26,8 +26,11 @@ def _read_labels(data: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
         raise ValueError("Labels must be a nonempty array of at most 100000 entries.")
     indexed: dict[tuple[str, str], dict[str, Any]] = {}
     for item in data["labels"]:
-        if not isinstance(item, dict) or set(item) != {"case_id", "claim_id", "claim_sha256", "label"}:
-            raise ValueError("Each label must contain case_id, claim_id, claim_sha256 and label.")
+        required_fields = {"case_id", "claim_id", "claim_sha256", "label"}
+        optional_fields = {"rationale", "policy_citations"}
+        if (not isinstance(item, dict) or not required_fields <= set(item)
+                or set(item) - required_fields - optional_fields):
+            raise ValueError("Each label must contain case_id, claim_id, claim_sha256 and label, with optional reviewer notes.")
         for field in ("case_id", "claim_id"):
             if not isinstance(item[field], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}", item[field]):
                 raise ValueError(f"Invalid {field} in label set.")
@@ -35,6 +38,15 @@ def _read_labels(data: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
             raise ValueError("Claim SHA-256 must be a lowercase hexadecimal digest.")
         if not isinstance(item["label"], str) or item["label"] not in CLAIM_VERDICTS:
             raise ValueError("A claim label is not recognized.")
+        if "rationale" in item and (not isinstance(item["rationale"], str) or not item["rationale"].strip()
+                                     or len(item["rationale"]) > 2000):
+            raise ValueError("Reviewer rationale must be nonempty and at most 2000 characters when supplied.")
+        if "policy_citations" in item:
+            citations = item["policy_citations"]
+            if (not isinstance(citations, list) or len(citations) > 20 or any(
+                    not isinstance(citation, str) or not citation.strip() or len(citation) > 500
+                    for citation in citations) or len(citations) != len(set(citations))):
+                raise ValueError("Policy citations must be unique, nonempty strings of at most 500 characters.")
         identity = (item["case_id"], item["claim_id"])
         if identity in indexed:
             raise ValueError("A claim can occur only once per reviewer.")
@@ -76,13 +88,23 @@ def compare_reviews(left: dict[str, Any], right: dict[str, Any]) -> dict[str, An
 
     def item_id(key: tuple[str, str]) -> dict[str, str]:
         return {"case_id": key[0], "claim_id": key[1]}
+    disagreements = []
+    for key in shared:
+        if a[key]["label"] == b[key]["label"]:
+            continue
+        disagreement: dict[str, Any] = {**item_id(key), "claim_sha256": a[key]["claim_sha256"],
+                                        "left": a[key]["label"], "right": b[key]["label"]}
+        for side, item in (("left", a[key]), ("right", b[key])):
+            if "rationale" in item:
+                disagreement[f"{side}_rationale"] = item["rationale"]
+            if "policy_citations" in item:
+                disagreement[f"{side}_policy_citations"] = item["policy_citations"]
+        disagreements.append(disagreement)
     return {"schema_version": "1.0", "dataset_id": left["dataset_id"],
             "reviewers": [left["reviewer_id"], right["reviewer_id"]], "paired_claims": count,
             "coverage_complete": keys_a == keys_b, "observed_agreement": observed, "chance_agreement": expected,
             "cohen_kappa": kappa, "confusion": confusion,
-            "disagreements": [{**item_id(key), "claim_sha256": a[key]["claim_sha256"],
-                               "left": a[key]["label"], "right": b[key]["label"]}
-                              for key in shared if a[key]["label"] != b[key]["label"]],
+            "disagreements": disagreements,
             "only_left": [item_id(key) for key in sorted(keys_a - keys_b)],
             "only_right": [item_id(key) for key in sorted(keys_b - keys_a)],
             "limitations": ["Reviewer identity, blinding, independence, and correctness are not verified.",
@@ -155,15 +177,23 @@ def adjudicate_reviews(
             adjudications.append({"case_id": key[0], "claim_id": key[1], "claim_sha256": first["claim_sha256"],
                                   "reviewer_labels": [first["label"], second["label"]],
                                   "adjudicated_label": label, "rationale": adjudication_decision["rationale"]})
+    has_reviewer_notes = any("rationale" in item or "policy_citations" in item for item in [*a.values(), *b.values()])
+    reviewed_claims = []
+    for key in sorted(a):
+        reviewed: dict[str, Any] = {"case_id": key[0], "claim_id": key[1], "claim_sha256": a[key]["claim_sha256"],
+                                    "reviewer_labels": {reviewer_ids[0]: a[key]["label"], reviewer_ids[1]: b[key]["label"]},
+                                    "final_label": indexed_decisions[key]["label"] if key in indexed_decisions else a[key]["label"],
+                                    "resolution": "adjudicated" if key in indexed_decisions else "reviewer_consensus"}
+        if has_reviewer_notes:
+            reviewed["reviewer_annotations"] = {
+                reviewer_id: {field: item[field] for field in ("rationale", "policy_citations") if field in item}
+                for reviewer_id, item in ((reviewer_ids[0], a[key]), (reviewer_ids[1], b[key]))
+            }
+        reviewed_claims.append(reviewed)
+
     artifact: dict[str, Any] = {
         "schema_version": "1.0", "dataset_id": left["dataset_id"], "reviewer_ids": reviewer_ids,
-        "adjudicator_id": adjudicator_id, "coverage_complete": True, "reviewed_claims": [
-            {"case_id": key[0], "claim_id": key[1], "claim_sha256": a[key]["claim_sha256"],
-             "reviewer_labels": {reviewer_ids[0]: a[key]["label"], reviewer_ids[1]: b[key]["label"]},
-             "final_label": indexed_decisions[key]["label"] if key in indexed_decisions else a[key]["label"],
-             "resolution": "adjudicated" if key in indexed_decisions else "reviewer_consensus"}
-            for key in sorted(a)
-        ],
+        "adjudicator_id": adjudicator_id, "coverage_complete": True, "reviewed_claims": reviewed_claims,
         "final_labels": final_labels, "adjudications": adjudications,
         "limitations": ["Reviewer and adjudicator identities, blinding, independence, and rationale quality are not verified."],
     }
@@ -195,6 +225,8 @@ def verify_adjudication_artifact(artifact: object) -> dict[str, Any]:
             raise ValueError(f"Adjudication artifact contains duplicate reviewed claim {key[0]}/{key[1]}.")
         if set(item["reviewer_labels"]) != set(reviewers):
             raise ValueError(f"Adjudication artifact reviewer labels do not match reviewer IDs for {key[0]}/{key[1]}.")
+        if "reviewer_annotations" in item and set(item["reviewer_annotations"]) != set(reviewers):
+            raise ValueError(f"Adjudication artifact reviewer annotations do not match reviewer IDs for {key[0]}/{key[1]}.")
         reviewed[key] = item
     finals: dict[tuple[str, str], dict[str, Any]] = {}
     for item in checked["final_labels"]:

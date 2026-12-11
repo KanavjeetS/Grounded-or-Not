@@ -5,8 +5,9 @@ const LABELS = ['SUPPORTED', 'CONDITION_OMITTED', 'CONTRADICTED', 'UNSUPPORTED',
 type Label = typeof LABELS[number];
 type Claim = { case_id: string; claim_id: string; claim_text: string; answer?: string; answer_span?: [number, number]; question?: string; domain?: string };
 type Dataset = { dataset_id: string; claims: Claim[]; policy?: string };
-type SavedLabel = { case_id: string; claim_id: string; claim_sha256: string; label: Label };
+type SavedLabel = { case_id: string; claim_id: string; claim_sha256: string; label: Label; rationale?: string; policy_citations?: string[] };
 type LabelSet = { schema_version: '1.0'; dataset_id: string; reviewer_id: string; labels: SavedLabel[] };
+type ReviewerNotes = { rationale: string; policy_citations: string };
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$/;
 const sha256 = async (bytes: BufferSource): Promise<string> => {
@@ -79,12 +80,22 @@ function parseLabelSet(value: unknown): LabelSet {
   const labels = data.labels.map((value, index): SavedLabel => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Progress label ${index + 1} must be an object.`);
     const row = value as Record<string, unknown>;
-    if (Object.keys(row).sort().join(',') !== 'case_id,claim_id,claim_sha256,label'
+    const required = ['case_id', 'claim_id', 'claim_sha256', 'label'];
+    const optional = ['rationale', 'policy_citations'];
+    if (required.some(key => !(key in row)) || Object.keys(row).some(key => ![...required, ...optional].includes(key))
       || typeof row.case_id !== 'string' || !ID_PATTERN.test(row.case_id)
       || typeof row.claim_id !== 'string' || !ID_PATTERN.test(row.claim_id)
       || typeof row.claim_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(row.claim_sha256)
       || typeof row.label !== 'string' || !LABELS.includes(row.label as Label)) {
       throw new Error(`Progress label ${index + 1} has invalid fields.`);
+    }
+    if ('rationale' in row && (typeof row.rationale !== 'string' || !row.rationale.trim() || row.rationale.length > 2_000)) {
+      throw new Error(`Progress label ${index + 1} has an invalid rationale.`);
+    }
+    if ('policy_citations' in row && (!Array.isArray(row.policy_citations) || row.policy_citations.length > 20
+      || row.policy_citations.some(citation => typeof citation !== 'string' || !citation.trim() || citation.length > 500)
+      || new Set(row.policy_citations).size !== row.policy_citations.length)) {
+      throw new Error(`Progress label ${index + 1} has invalid policy citations.`);
     }
     const item = row as SavedLabel;
     const key = claimKey(item);
@@ -99,6 +110,7 @@ export default function ReviewAnnotation() {
   const [dataset, setDataset] = useState<Dataset | null>(null);
   const [reviewerId, setReviewerId] = useState('');
   const [labels, setLabels] = useState<Record<string, SavedLabel>>({});
+  const [notes, setNotes] = useState<Record<string, ReviewerNotes>>({});
   const [index, setIndex] = useState(0);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -112,7 +124,7 @@ export default function ReviewAnnotation() {
 
   async function loadFile(file: File | undefined) {
     const current = ++loadId.current;
-    setDataset(null); setLabels({}); setIndex(0); setError(''); setStatus(''); setBusy(false);
+    setDataset(null); setLabels({}); setNotes({}); setIndex(0); setError(''); setStatus(''); setBusy(false);
     if (!file) return;
     if (file.size > 20 * 1024 * 1024) { setError('Dataset file must be 20 MB or smaller.'); return; }
     setBusy(true);
@@ -134,8 +146,15 @@ export default function ReviewAnnotation() {
     setBusy(true); setError(''); setStatus('');
     try {
       const claimHash = await sha256(new TextEncoder().encode(claim.claim_text));
+      const note = notes[claimKey(claim)] ?? { rationale: '', policy_citations: '' };
+      const citations = [...new Set(note.policy_citations.split('\n').map(item => item.trim()).filter(Boolean))];
+      if (note.rationale.trim().length > 2_000 || citations.length > 20 || citations.some(item => item.length > 500)) {
+        throw new Error('Keep rationale within 2,000 characters and provide at most 20 citations of 500 characters each.');
+      }
       setLabels(previous => ({ ...previous, [claimKey(claim)]: {
         case_id: claim.case_id, claim_id: claim.claim_id, claim_sha256: claimHash, label,
+        ...(note.rationale.trim() ? { rationale: note.rationale.trim() } : {}),
+        ...(citations.length ? { policy_citations: citations } : {}),
       } }));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to hash this claim.');
@@ -160,6 +179,9 @@ export default function ReviewAnnotation() {
         restored[claimKey(item)] = item;
       }
       setReviewerId(progress.reviewer_id); setLabels(restored);
+      setNotes(Object.fromEntries(progress.labels.map(item => [claimKey(item), {
+        rationale: item.rationale ?? '', policy_citations: item.policy_citations?.join('\n') ?? '',
+      }])));
       const next = dataset.claims.findIndex(item => !restored[claimKey(item)]);
       setIndex(next === -1 ? 0 : next);
       setStatus(`Restored ${progress.labels.length} labels for ${progress.reviewer_id}.`);
@@ -212,7 +234,23 @@ export default function ReviewAnnotation() {
     loadId.current += 1;
     if (datasetInput.current) datasetInput.current.value = '';
     if (progressInput.current) progressInput.current.value = '';
-    setDataset(null); setReviewerId(''); setLabels({}); setIndex(0); setBusy(false); setError(''); setStatus('');
+    setDataset(null); setReviewerId(''); setLabels({}); setNotes({}); setIndex(0); setBusy(false); setError(''); setStatus('');
+  }
+
+  function updateNote(field: keyof ReviewerNotes, value: string) {
+    if (!claim) return;
+    const key = claimKey(claim);
+    const next = { ...(notes[key] ?? { rationale: '', policy_citations: '' }), [field]: value };
+    setNotes(previous => ({ ...previous, [key]: next }));
+    setLabels(previous => {
+      const saved = previous[key];
+      if (!saved) return previous;
+      const citations = [...new Set(next.policy_citations.split('\n').map(item => item.trim()).filter(Boolean))];
+      const updated = { ...saved };
+      if (next.rationale.trim()) updated.rationale = next.rationale.trim(); else delete updated.rationale;
+      if (citations.length) updated.policy_citations = citations; else delete updated.policy_citations;
+      return { ...previous, [key]: updated };
+    });
   }
 
   return <section className="card explorer reviewer-annotation" aria-labelledby="review-annotation-title">
@@ -249,6 +287,13 @@ export default function ReviewAnnotation() {
             {[...claim.answer].slice(0, claim.answer_span[0]).join('')}<mark>{claim.claim_text}</mark>{[...claim.answer].slice(claim.answer_span[1]).join('')}
           </p></>}
           <blockquote className="annotation-claim">{claim.claim_text}</blockquote>
+          <label htmlFor="review-rationale">RATIONALE (OPTIONAL)</label>
+          <textarea id="review-rationale" maxLength={2_000} rows={2} value={notes[claimKey(claim)]?.rationale ?? ''}
+            onChange={event => updateNote('rationale', event.target.value)} />
+          <label htmlFor="review-policy-citations">POLICY CLAUSE CITATIONS (OPTIONAL · ONE PER LINE)</label>
+          <textarea id="review-policy-citations" maxLength={10_000} rows={2} value={notes[claimKey(claim)]?.policy_citations ?? ''}
+            onChange={event => updateNote('policy_citations', event.target.value)} />
+          <p className="sub">Citations and rationales are reviewer supplied; clause references are not validated against the policy text.</p>
           <details className="annotation-guide"><summary>Label definitions</summary>
             <dl>
               <dt>SUPPORTED</dt><dd>Policy supports the claim with its stated conditions, scope, and context.</dd>

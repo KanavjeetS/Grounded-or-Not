@@ -2,7 +2,8 @@ import React, { useRef, useState } from 'react';
 import { parseJsonStrict } from './contracts/json';
 
 type Agreement = { paired_claims: number; coverage_complete: boolean; observed_agreement: number | null; cohen_kappa: number | null;
-  disagreements: { case_id: string; claim_id: string; claim_sha256: string; left: string; right: string }[];
+  disagreements: { case_id: string; claim_id: string; claim_sha256: string; left: string; right: string;
+    left_rationale?: string; right_rationale?: string; left_policy_citations?: string[]; right_policy_citations?: string[] }[];
   only_left: { case_id: string; claim_id: string }[]; only_right: { case_id: string; claim_id: string }[] };
 type Adjudication = { artifact_sha256: string; final_labels: { case_id: string; claim_id: string; label: string }[]; adjudications: unknown[] };
 const CLAIM_LABELS = ['SUPPORTED', 'CONDITION_OMITTED', 'CONTRADICTED', 'UNSUPPORTED', 'OFF_TOPIC', 'NOT_CHECKWORTHY', 'ABSTAIN'];
@@ -85,7 +86,17 @@ export default function ReviewAgreement() {
       <p className="sub">{result.coverage_complete ? 'Both reviewers labelled the same claim IDs.' : `Incomplete overlap: ${result.only_left.length} only in the first set; ${result.only_right.length} only in the second.`}</p>
       {!result.coverage_complete && <details><summary>Unmatched claims</summary>{(['only_left', 'only_right'] as const).flatMap(side => result[side].map(item => <p key={`${side}/${item.case_id}/${item.claim_id}`}>{side === 'only_left' ? 'First reviewer' : 'Second reviewer'}: {item.case_id} / {item.claim_id}</p>))}</details>}
       <p className="label">{result.disagreements.length} DISAGREEMENTS</p>
-      {result.disagreements.map(item => <p key={`${item.case_id}/${item.claim_id}`}>{item.case_id} / {item.claim_id}: {item.left} vs {item.right}</p>)}
+      {result.disagreements.map(item => <div className="evidence" key={`${item.case_id}/${item.claim_id}`}>
+        <strong>{item.case_id} / {item.claim_id}: {item.left} vs {item.right}</strong>
+        {(item.left_rationale || item.right_rationale || item.left_policy_citations || item.right_policy_citations) && <details>
+          <summary>Reviewer rationales and policy citations</summary>
+          <p>First reviewer rationale: {item.left_rationale ?? 'Not supplied.'}</p>
+          <p>First reviewer citations: {item.left_policy_citations?.join(', ') ?? 'None supplied.'}</p>
+          <p>Second reviewer rationale: {item.right_rationale ?? 'Not supplied.'}</p>
+          <p>Second reviewer citations: {item.right_policy_citations?.join(', ') ?? 'None supplied.'}</p>
+          <p className="sub">Reviewer citations are supplied text and are not checked against policy sources.</p>
+        </details>}
+      </div>)}
       {!result.coverage_complete && <p className="sub">Adjudication is disabled until both reviewers label the same complete claim set.</p>}
     </> : <p className="sub">Agreement and disagreements will appear here.</p>}</div></div>
     {result?.coverage_complete && <form className="scenario" aria-label="Adjudicate reviewer disagreements" onSubmit={adjudicate}>

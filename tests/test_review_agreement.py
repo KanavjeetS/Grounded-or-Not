@@ -33,6 +33,28 @@ def test_agreement_calculates_kappa_and_disagreements():
     assert result["confusion"]["SUPPORTED"]["CONTRADICTED"] == 1
 
 
+def test_reviewer_rationales_and_policy_citations_survive_comparison_and_adjudication():
+    left = labels("reviewer-a", ["SUPPORTED"])
+    right = labels("reviewer-b", ["CONTRADICTED"])
+    left["labels"][0].update(rationale="The clause allows returns when unused.", policy_citations=["§2.1", "§2.2"])
+    right["labels"][0].update(rationale="This answer conflicts with the final-sale exception.", policy_citations=["§4.3"])
+    agreement = compare_reviews(left, right)
+    assert agreement["disagreements"][0]["left_rationale"] == "The clause allows returns when unused."
+    assert agreement["disagreements"][0]["right_policy_citations"] == ["§4.3"]
+    decisions = [{"case_id": "case", "claim_id": "c1", "claim_sha256": f"{1:064x}",
+                  "label": "CONTRADICTED", "rationale": "Clause 4.3 controls for final-sale items."}]
+    artifact = adjudicate_reviews(left, right, "adjudicator-c", decisions)
+    annotations = artifact["reviewed_claims"][0]["reviewer_annotations"]
+    assert annotations["reviewer-a"]["policy_citations"] == ["§2.1", "§2.2"]
+    assert annotations["reviewer-b"]["rationale"] == right["labels"][0]["rationale"]
+    assert verify_adjudication_artifact(artifact)["valid"] is True
+
+    malformed = labels("reviewer-c", ["SUPPORTED"])
+    malformed["labels"][0]["policy_citations"] = ["§2.1", "§2.1"]
+    with pytest.raises(ValueError, match="Policy citations"):
+        compare_reviews(malformed, labels("reviewer-d", ["SUPPORTED"]))
+
+
 def test_partial_and_degenerate_agreement_is_explicit():
     left = labels("a", ["SUPPORTED", "SUPPORTED"])
     right = labels("b", ["SUPPORTED"])
