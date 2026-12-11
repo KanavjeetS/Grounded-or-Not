@@ -22,7 +22,9 @@ ENV PATH="/opt/venv/bin:$PATH" \
 WORKDIR /opt/app-root/src
 COPY --from=api-build --chown=1001:0 /opt/venv /opt/venv
 USER 0
-RUN mkdir -p /var/lib/grounded/policies \
+RUN microdnf -y update \
+    && microdnf -y clean all --enablerepo='*' \
+    && mkdir -p /var/lib/grounded/policies \
     && chown -R 1001:0 /var/lib/grounded
 
 USER 1001:0
