@@ -4,7 +4,6 @@ from collections import defaultdict
 from hashlib import sha256
 from importlib.resources import files
 import json
-import re
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -13,8 +12,72 @@ from grounded.review_agreement import verify_adjudication_artifact
 from grounded.serialization import load_json
 
 
-_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}")
 MAX_DATASET_BYTES = 20 * 1024 * 1024
+
+
+def _load_review_dataset(
+    dataset_bytes: bytes, *, require_evaluation_ready: bool = False,
+) -> tuple[dict[str, Any], str, dict[str, list[dict[str, Any]]]]:
+    if not isinstance(dataset_bytes, bytes):
+        raise ValueError("Frozen claim dataset must be supplied as exact file bytes.")
+    if len(dataset_bytes) > MAX_DATASET_BYTES:
+        raise ValueError("Frozen claim dataset must be 20 MB or smaller.")
+    try:
+        dataset = load_json(dataset_bytes.decode("utf-8"))
+    except (UnicodeError, ValueError) as parse_error:
+        raise ValueError("Frozen claim dataset must be valid UTF-8 JSON.") from parse_error
+    schema = json.loads(files("grounded").joinpath("review-dataset.schema.json").read_text(encoding="utf-8"))
+    errors = list(Draft202012Validator(schema).iter_errors(dataset))
+    if errors:
+        schema_error = sorted(errors, key=lambda item: list(map(str, item.absolute_path)))[0]
+        location = ".".join(map(str, schema_error.absolute_path)) or "root"
+        raise ValueError(f"Invalid frozen claim dataset at {location}: {schema_error.message}")
+
+    policy, split = dataset.get("policy"), dataset.get("split")
+    if require_evaluation_ready:
+        if not isinstance(policy, str) or not policy.strip():
+            raise ValueError("Frozen claim dataset must include nonempty policy text for evaluation.")
+        if not isinstance(split, str) or split not in {"fitting", "calibration", "held_out"}:
+            raise ValueError('Frozen claim dataset must declare split as "fitting", "calibration", or "held_out".')
+
+    by_case: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    identities: set[tuple[str, str]] = set()
+    spans: set[tuple[str, int, int]] = set()
+    for item in dataset["claims"]:
+        case_id, claim_id = item["case_id"], item["claim_id"]
+        if require_evaluation_ready and ("answer" not in item or "answer_span" not in item):
+            raise ValueError(f"Claim {case_id}/{claim_id} must include answer and answer_span for evaluation.")
+        identity = (case_id, claim_id)
+        if identity in identities:
+            raise ValueError(f"Duplicate frozen claim identity {case_id}/{claim_id}.")
+        identities.add(identity)
+        if "answer_span" in item:
+            answer, text, span = item["answer"], item["claim_text"], item["answer_span"]
+            if (span[0] >= span[1] or span[1] > len(answer) or answer[span[0]:span[1]] != text):
+                raise ValueError(f"Claim {case_id}/{claim_id} text must exactly match its half-open answer_span.")
+            span_identity = (case_id, span[0], span[1])
+            if span_identity in spans:
+                raise ValueError(f"Duplicate exact answer_span in case {case_id}: {span}.")
+            spans.add(span_identity)
+        by_case[case_id].append(item)
+
+    for case_id, items in by_case.items():
+        for field in ("answer", "question", "domain"):
+            if any(field in item for item in items) and any(item.get(field) != items[0].get(field) for item in items[1:]):
+                raise ValueError(f"Claims in case {case_id} disagree on case-level {field}.")
+    return dataset, "sha256:" + sha256(dataset_bytes).hexdigest(), by_case
+
+
+def inspect_review_dataset(dataset_bytes: bytes, *, require_evaluation_ready: bool = False) -> dict[str, Any]:
+    """Validate a reviewer dataset and summarize its readiness for evaluation."""
+    dataset, dataset_id, by_case = _load_review_dataset(
+        dataset_bytes, require_evaluation_ready=require_evaluation_ready)
+    claims = dataset["claims"]
+    evaluation_ready = (isinstance(dataset.get("policy"), str) and bool(dataset["policy"].strip())
+                        and dataset.get("split") in {"fitting", "calibration", "held_out"}
+                        and all("answer" in item and "answer_span" in item for item in claims))
+    return {"valid": True, "dataset_id": dataset_id, "claims": len(claims), "cases": len(by_case),
+            "split": dataset.get("split"), "evaluation_ready": evaluation_ready}
 
 
 def build_claim_evaluation_suite(
@@ -30,31 +93,8 @@ def build_claim_evaluation_suite(
     """
     if not isinstance(name, str) or not name.strip() or any(ord(char) < 32 for char in name):
         raise ValueError("Evaluation suite name must be nonempty and contain no control characters.")
-    if not isinstance(dataset_bytes, bytes):
-        raise ValueError("Frozen claim dataset must be supplied as exact file bytes.")
-    if len(dataset_bytes) > MAX_DATASET_BYTES:
-        raise ValueError("Frozen claim dataset must be 20 MB or smaller.")
-    try:
-        dataset = load_json(dataset_bytes.decode("utf-8"))
-    except (UnicodeError, ValueError) as parse_error:
-        raise ValueError("Frozen claim dataset must be valid UTF-8 JSON.") from parse_error
-    schema = json.loads(files("grounded").joinpath("review-dataset.schema.json").read_text(encoding="utf-8"))
-    errors = list(Draft202012Validator(schema).iter_errors(dataset))
-    if errors:
-        schema_error = sorted(errors, key=lambda item: list(map(str, item.absolute_path)))[0]
-        location = ".".join(map(str, schema_error.absolute_path)) or "root"
-        raise ValueError(f"Invalid frozen claim dataset at {location}: {schema_error.message}")
-    policy = dataset.get("policy")
-    if not isinstance(policy, str) or not policy.strip():
-        raise ValueError("Frozen claim dataset must include nonempty policy text for evaluation.")
-    split = dataset.get("split")
-    if not isinstance(split, str) or split not in {"fitting", "calibration", "held_out"}:
-        raise ValueError('Frozen claim dataset must declare split as "fitting", "calibration", or "held_out".')
-    claims = dataset.get("claims")
-    if not isinstance(claims, list) or not 1 <= len(claims) <= 100000:
-        raise ValueError("Frozen claim dataset must contain between 1 and 100000 claims.")
-
-    dataset_id = "sha256:" + sha256(dataset_bytes).hexdigest()
+    dataset, dataset_id, by_case = _load_review_dataset(dataset_bytes, require_evaluation_ready=True)
+    policy, split, claims = dataset["policy"], dataset["split"], dataset["claims"]
     verified = verify_adjudication_artifact(artifact)
     if artifact["dataset_id"] != dataset_id:  # type: ignore[index]
         raise ValueError("Adjudication artifact belongs to a different exact dataset digest.")
@@ -64,38 +104,7 @@ def build_claim_evaluation_suite(
                 if citation not in policy:
                     raise ValueError(f"Reviewer policy citation is absent from the frozen policy text: {citation!r}.")
 
-    source: dict[tuple[str, str], dict[str, Any]] = {}
-    by_case: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    answer_spans: set[tuple[str, int, int]] = set()
-    for index, item in enumerate(claims):
-        required = {"case_id", "claim_id", "claim_text", "answer", "answer_span"}
-        allowed = required | {"question", "domain"}
-        if not isinstance(item, dict) or not required <= set(item) or set(item) - allowed:
-            raise ValueError(f"Claim {index + 1} must contain identity, text, answer, and answer_span fields.")
-        case_id, claim_id = item["case_id"], item["claim_id"]
-        if not isinstance(case_id, str) or not _ID.fullmatch(case_id) or not isinstance(claim_id, str) or not _ID.fullmatch(claim_id):
-            raise ValueError(f"Claim {index + 1} has an invalid case_id or claim_id.")
-        text, answer, span = item["claim_text"], item["answer"], item["answer_span"]
-        if not isinstance(text, str) or not text.strip() or len(text) > 10000:
-            raise ValueError(f"Claim {case_id}/{claim_id} must have nonempty claim_text.")
-        if not isinstance(answer, str) or not answer.strip():
-            raise ValueError(f"Claim {case_id}/{claim_id} must have nonempty answer text.")
-        if (not isinstance(span, list) or len(span) != 2 or type(span[0]) is not int or type(span[1]) is not int
-                or span[0] < 0 or span[0] >= span[1] or span[1] > len(answer) or answer[span[0]:span[1]] != text):
-            raise ValueError(f"Claim {case_id}/{claim_id} text must exactly match its half-open answer_span.")
-        span_identity = (case_id, span[0], span[1])
-        if span_identity in answer_spans:
-            raise ValueError(f"Duplicate exact answer_span in case {case_id}: {span}.")
-        answer_spans.add(span_identity)
-        for field in ("question", "domain"):
-            if field in item and (not isinstance(item[field], str) or not item[field].strip()):
-                raise ValueError(f"Claim {case_id}/{claim_id} has an invalid {field}.")
-        identity = (case_id, claim_id)
-        if identity in source:
-            raise ValueError(f"Duplicate frozen claim identity {case_id}/{claim_id}.")
-        row = dict(item)
-        source[identity] = row
-        by_case[case_id].append(row)
+    source = {(item["case_id"], item["claim_id"]): item for item in claims}
 
     finals = artifact["final_labels"]  # type: ignore[index]
     final_map: dict[tuple[str, str], dict[str, Any]] = {}
@@ -113,10 +122,6 @@ def build_claim_evaluation_suite(
     for case_id in sorted(by_case):
         items = by_case[case_id]
         first = items[0]
-        for item in items[1:]:
-            for field in ("answer", "question", "domain"):
-                if item.get(field) != first.get(field):
-                    raise ValueError(f"Claims in case {case_id} disagree on case-level {field}.")
         expected_claims = []
         for item in items:
             identity = (case_id, item["claim_id"])

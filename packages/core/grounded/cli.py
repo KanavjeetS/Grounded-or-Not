@@ -31,7 +31,7 @@ from grounded.published_claim_diagnostic import diagnose_published_claim_at
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
-from grounded.review_dataset import build_claim_evaluation_suite
+from grounded.review_dataset import build_claim_evaluation_suite, inspect_review_dataset
 from grounded.factcg import FactCGScorer, benchmark_cases, validate_benchmark_cases
 from grounded.grounding_diagnostic import score_support
 from grounded.slot_validation import compare_durations
@@ -219,7 +219,7 @@ def check(
                 typer.echo(f"Normalized dates: {dates}")
             if slots.get("quantities"):
                 quantities = ", ".join(
-                    f"{item['text']} → {f'{item['comparator']} ' if item['comparator'] else ''}{item['value']} {item['unit'] or ''}".strip()
+                    f"{item['text']} → {(item['comparator'] + ' ') if item['comparator'] else ''}{item['value']} {item['unit'] or ''}".strip()
                     for item in slots["quantities"]
                 )
                 typer.echo(f"Normalized quantities: {quantities}")
@@ -916,6 +916,21 @@ def compile_review_evaluation(
                            "dataset_id": suite["label_provenance"]["dataset_id"],
                            "split": suite["label_provenance"]["split"],
                            "answer_labels_included": False}))
+
+
+@app.command("validate-review-dataset")
+def validate_review_dataset_file(
+    dataset: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    require_evaluation_ready: bool = typer.Option(False, "--require-evaluation-ready",
+                                                   help="Require frozen policy, split, answers and exact claim spans."),
+) -> None:
+    """Validate the shared frozen reviewer dataset contract and exact spans."""
+    try:
+        result = inspect_review_dataset(dataset.read_bytes(), require_evaluation_ready=require_evaluation_ready)
+    except (OSError, UnicodeError, ValueError, TypeError) as error:
+        typer.echo(f"Unable to validate review dataset: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, ensure_ascii=False))
 
 
 @app.command("eval")

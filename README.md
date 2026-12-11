@@ -212,9 +212,12 @@ The split is frozen before review as `fitting`, `calibration`, or `held_out`, an
 After two reviewers have complete coverage and disagreements are adjudicated, compile labels into a claim-only evaluation suite:
 
 ```powershell
+grounded validate-review-dataset claims.json --require-evaluation-ready
 grounded compile-review-eval claims.json adjudicated.json --name refunds-sme-round-1 --out eval/suites/refunds-sme-round-1.yaml
 grounded eval eval/suites/refunds-sme-round-1.yaml --format json
 ```
+
+The validator checks the dataset against the shared [review dataset schema](schemas/review-dataset.schema.json), exact answer spans, duplicate claim identities and spans, and case-level field consistency. Without `--require-evaluation-ready`, it also accepts legacy label-only datasets for reviewer-agreement studies and reports whether the file is ready to compile for evaluation.
 
 The compiler verifies the canonical adjudication artifact, exact dataset byte digest, full claim coverage, each claim text digest, each answer span, and that supplied citation strings occur in the frozen policy. It uses the policy embedded in the frozen dataset. Citation presence does not establish relevance or correctness. Evaluation JSON results carry the canonical suite digest, verifier pipeline version, and source dataset/adjudication digests when available. Compiled cases deliberately have no `expected_answer`; they measure claim-span and claim-label behavior while answer-level accuracy, abstention, and unsafe-pass metrics keep a zero denominator. Add answer labels only after separately collecting and adjudicating answer-level judgments.
 

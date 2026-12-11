@@ -12,7 +12,7 @@ import yaml
 from grounded.cli import app
 from grounded.evaluation import evaluate_suite
 from grounded.review_agreement import adjudicate_reviews
-from grounded.review_dataset import build_claim_evaluation_suite
+from grounded.review_dataset import build_claim_evaluation_suite, inspect_review_dataset
 
 
 def fixture_data():
@@ -120,7 +120,7 @@ def test_compiler_rejects_mismatched_frozen_sources(mutation, message):
     dataset, dataset_bytes, artifact = fixture_data()
     if mutation == "dataset_digest":
         changed = json.loads(dataset_bytes)
-        changed["claims"][0]["question"] = "changed question"
+        changed["policy"] = "A changed but structurally valid policy."
         dataset_bytes = (json.dumps(changed, separators=(",", ":")) + "\n").encode()
     elif mutation == "claim_text":
         dataset["claims"][0]["answer"] = "No refund! We can help."
@@ -174,3 +174,36 @@ def test_compile_review_eval_cli_writes_suite_and_refuses_to_overwrite(tmp_path)
     assert evaluation["metrics"]["evaluated_answers"] == 0
     assert evaluation["claim_metrics"]["annotated_cases"] == 1
     assert CliRunner().invoke(app, args).exit_code == 2
+
+
+def test_inspect_review_dataset_reports_contract_and_evaluation_readiness():
+    _, dataset_bytes, _ = fixture_data()
+    result = inspect_review_dataset(dataset_bytes, require_evaluation_ready=True)
+    assert result == {
+        "valid": True,
+        "dataset_id": "sha256:" + sha256(dataset_bytes).hexdigest(),
+        "claims": 2,
+        "cases": 1,
+        "split": "held_out",
+        "evaluation_ready": True,
+    }
+
+
+def test_validate_review_dataset_cli_accepts_legacy_labels_but_can_require_eval_ready(tmp_path):
+    dataset, dataset_bytes, _ = fixture_data()
+    del dataset["policy"], dataset["split"]
+    for claim in dataset["claims"]:
+        del claim["answer"], claim["answer_span"]
+    path = tmp_path / "legacy-review.json"
+    path.write_text(json.dumps(dataset), encoding="utf-8")
+
+    legacy = CliRunner().invoke(app, ["validate-review-dataset", str(path)])
+    assert legacy.exit_code == 0, legacy.output
+    summary = json.loads(legacy.stdout)
+    assert summary["valid"] is True
+    assert summary["evaluation_ready"] is False
+    assert summary["claims"] == 2 and summary["cases"] == 1
+
+    strict = CliRunner().invoke(app, ["validate-review-dataset", str(path), "--require-evaluation-ready"])
+    assert strict.exit_code == 2
+    assert "nonempty policy text" in strict.stderr

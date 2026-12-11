@@ -3502,6 +3502,53 @@
       }
     },
     {
+      "name": "validate-review-dataset",
+      "help": "Validate the shared frozen reviewer dataset contract and exact spans.",
+      "parameters": [
+        {
+          "name": "dataset",
+          "kind": "argument",
+          "flags": [
+            "dataset"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "require_evaluation_ready",
+          "kind": "option",
+          "flags": [
+            "--require-evaluation-ready"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Require frozen policy, split, answers and exact claim spans.",
+          "default": false
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
       "name": "eval",
       "help": "Run labelled cases and optional metric gates against the current verifier.",
       "parameters": [
