@@ -2,6 +2,7 @@ name: grounded-or-not
 
 services:
   api:
+    image: grounded-or-not-api:local
     build:
       context: .
       dockerfile: Dockerfile
@@ -42,6 +43,7 @@ services:
         max-file: "3"
 
   dashboard:
+    image: grounded-or-not-dashboard:local
     build:
       context: .
       dockerfile: Dockerfile
