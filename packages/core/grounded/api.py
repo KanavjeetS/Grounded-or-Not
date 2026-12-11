@@ -35,6 +35,7 @@ from grounded.serialization import load_json, load_yaml
 from grounded.runtime_health import runtime_health
 from grounded.request_limits import RequestBodyLimitMiddleware, configured_max_request_bytes
 from grounded.request_ids import RequestIDMiddleware
+from grounded.telemetry import configure_tracing, end_request_span, start_request_span
 from pathlib import Path
 
 
@@ -270,13 +271,32 @@ class StrictJSONRoute(APIRoute):
         original_handler = super().get_route_handler()
 
         async def strict_handler(request: Request) -> Response:
-            body = await request.body()
-            if body:
-                try:
-                    load_json(body)
-                except (UnicodeError, ValueError) as error:
-                    raise HTTPException(status_code=422, detail=f"Invalid JSON request body: {error}") from error
-            return await original_handler(request)
+            span, token = start_request_span(
+                getattr(request.app.state, "grounded_tracer", None),
+                request.method,
+                self.path,
+                getattr(request.state, "request_id", None),
+                request.headers.get("traceparent"),
+            )
+            status_code: int | None = None
+            try:
+                body = await request.body()
+                if body:
+                    try:
+                        load_json(body)
+                    except (UnicodeError, ValueError) as error:
+                        raise HTTPException(status_code=422, detail=f"Invalid JSON request body: {error}") from error
+                response = await original_handler(request)
+                status_code = response.status_code
+                return response
+            except HTTPException as error:
+                status_code = error.status_code
+                raise
+            except Exception:
+                status_code = 500
+                raise
+            finally:
+                end_request_span(span, token, status_code)
 
         return strict_handler
 
@@ -285,6 +305,7 @@ app = FastAPI(title="Grounded local development API", version="0.1.0")
 app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=configured_max_request_bytes())
 app.add_middleware(RequestIDMiddleware)
 app.router.route_class = StrictJSONRoute
+configure_tracing(app)
 grounding_service = LocalGroundingService(os.environ.get("GROUNDED_FACTCG_MODEL_DIR"))
 nli_service = LocalNliService(os.environ.get("GROUNDED_NLI_MODEL_DIR"))
 

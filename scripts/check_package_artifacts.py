@@ -25,6 +25,7 @@ REQUIRED_FILES = {
     "grounded/review-dataset.schema.json",
     "grounded/client.py",
     "grounded/request_ids.py",
+    "grounded/telemetry.py",
 }
 EXPECTED_SUMMARY = "Conservative policy checks for customer-support AI answers."
 REPOSITORY_URL = "https://github.com/KanavjeetS/Grounded-or-Not"
@@ -87,7 +88,7 @@ def main() -> int:
             "import sys; "
             "from typer.testing import CliRunner; from grounded.cli import app; "
             "from grounded.client import AsyncGroundedClient, GroundedClient; "
-            "from grounded.request_ids import RequestIDMiddleware; "
+            "from grounded.request_ids import RequestIDMiddleware; from grounded.telemetry import configure_tracing; "
             "result = CliRunner().invoke(app, ['interface']); "
             "print(result.stdout, end=''); "
             "print('\\nImported grounded from: ' + sys.modules['grounded'].__file__, file=sys.stderr); "
@@ -212,7 +213,7 @@ def main() -> int:
     if claim_diagnostic_schema_bytes != repository_claim_diagnostic_schema or claim_diagnostic_schema_bytes != packaged_claim_diagnostic_schema:
         print("The packaged claim diagnostic schema differs from the shared or core package contract.", file=sys.stderr)
         return 1
-    print(f"{wheels[0].name} contains the CLI contract, HTTP request IDs, and Python SDK.")
+    print(f"{wheels[0].name} contains the CLI contract, HTTP request IDs, opt-in telemetry hooks, and Python SDK.")
     return 0
 
 
