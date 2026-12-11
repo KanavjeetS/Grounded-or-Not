@@ -23,6 +23,7 @@ WORKDIR /opt/app-root/src
 COPY --from=api-build --chown=1001:0 /opt/venv /opt/venv
 USER 0
 RUN microdnf -y update \
+    && microdnf -y remove python3-pip-wheel \
     && microdnf -y clean all --enablerepo='*' \
     && mkdir -p /var/lib/grounded/policies \
     && chown -R 1001:0 /var/lib/grounded
