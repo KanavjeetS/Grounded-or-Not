@@ -82,6 +82,8 @@ To run the dashboard browser regression suite, use `npx playwright install chrom
 
 The API emits no telemetry by default. To export privacy-minimized traces over OTLP/HTTP, set `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) to an OTLP HTTP collector and optionally set `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER`, and `OTEL_TRACES_SAMPLER_ARG`. Standard `OTEL_EXPORTER_OTLP_HEADERS` can authenticate to the collector. Spans contain the HTTP method, route template, response status, and validated request ID. To export request counts and latency histograms, also set `OTEL_METRICS_EXPORTER=otlp`; metrics include only the method, route template, and response status. Neither traces nor metrics record request URLs, query strings, headers, bodies, answer text, policy text, or exception details. Set `OTEL_TRACES_EXPORTER=none` or `OTEL_METRICS_EXPORTER=none` to disable that signal even when an endpoint is configured.
 
+Every API response, including errors and health probes, carries `Cache-Control: no-store` so browsers and HTTP intermediaries are instructed not to retain response bodies that may contain answers, policies, or evidence. This header does not replace access controls or server-side log and storage retention policies.
+
 The initial dashboard report uses fictional policy text and is fixed. To submit your own text to the development pipeline, start the API from the repository root in one terminal:
 
 ```powershell

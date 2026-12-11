@@ -35,6 +35,7 @@ from grounded.serialization import load_json, load_yaml
 from grounded.runtime_health import runtime_health
 from grounded.request_limits import RequestBodyLimitMiddleware, configured_max_request_bytes
 from grounded.request_ids import RequestIDMiddleware
+from grounded.response_security import NoStoreMiddleware
 from grounded.request_auth import APIKeyAuthMiddleware
 from grounded.telemetry import configure_telemetry, end_request_span, record_http_metrics, start_request_span
 from pathlib import Path
@@ -322,6 +323,7 @@ app = FastAPI(title="Grounded local development API", version="0.1.0")
 app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=configured_max_request_bytes())
 app.add_middleware(APIKeyAuthMiddleware)
 app.add_middleware(RequestIDMiddleware)
+app.add_middleware(NoStoreMiddleware)
 app.router.route_class = StrictJSONRoute
 configure_telemetry(app)
 grounding_service = LocalGroundingService(os.environ.get("GROUNDED_FACTCG_MODEL_DIR"))
