@@ -70,7 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           trap 'docker compose down' EXIT
-          docker compose up --build --detach
+          docker compose up --build --detach --wait --wait-timeout 120
           python - <<'PY'
           import json
           from urllib.request import Request, urlopen
