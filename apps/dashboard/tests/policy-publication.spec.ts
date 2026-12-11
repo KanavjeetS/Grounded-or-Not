@@ -88,10 +88,10 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   await page.locator('#publication-approvals').setInputFiles({ name: 'approvals.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(approvals)) });
   await page.locator('#publication-keyring').setInputFiles({ name: 'keyring.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(keyring)) });
   await page.getByRole('button', { name: 'Verify and create publication' }).click();
-  await expect(page.getByRole('status')).toContainText('reviewer-a, reviewer-b');
+  await expect(page.locator('.policy-publication').getByRole('status')).toContainText('reviewer-a, reviewer-b');
   await page.getByLabel('POLICY ITEM').selectOption('refunds.txt/1#c1');
   await page.getByRole('button', { name: 'Create inclusion proof' }).click();
-  await expect(page.getByRole('status')).toContainText('Verified clause inclusion');
+  await expect(page.locator('.policy-publication').getByRole('status')).toContainText('Verified clause inclusion');
   const proofDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download verified inclusion proof' }).click();
   expect((await proofDownload).suggestedFilename()).toBe('policy-clause-refunds.txt_1_c1-proof.json');
