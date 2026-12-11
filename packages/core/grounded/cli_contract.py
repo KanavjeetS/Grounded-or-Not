@@ -57,6 +57,7 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "compare-reviews": {"success": 0, "invalid_input": 2},
     "adjudicate-reviews": {"success": 0, "invalid_input": 2},
     "verify-adjudication": {"success": 0, "invalid_input": 2},
+    "compile-review-eval": {"success": 0, "invalid_input": 2},
     "eval": {"success": 0, "invalid_input": 2, "failed_or_skipped_cases": 10},
     "validate": {"valid": 0, "invalid": 2},
 }

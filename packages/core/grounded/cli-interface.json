@@ -3409,6 +3409,99 @@
       }
     },
     {
+      "name": "compile-review-eval",
+      "help": "Bind a frozen claim dataset and adjudication artifact into an eval suite.",
+      "parameters": [
+        {
+          "name": "dataset",
+          "kind": "argument",
+          "flags": [
+            "dataset"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "artifact",
+          "kind": "argument",
+          "flags": [
+            "artifact"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "name",
+          "kind": "option",
+          "flags": [
+            "--name"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Name for the resulting evaluation suite.",
+          "default": null
+        },
+        {
+          "name": "out",
+          "kind": "option",
+          "flags": [
+            "--out"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "New .yaml, .yml, or .json suite path.",
+          "constraints": {
+            "path": {
+              "exists": false,
+              "file_okay": true,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
       "name": "eval",
       "help": "Run labelled cases and optional metric gates against the current verifier.",
       "parameters": [

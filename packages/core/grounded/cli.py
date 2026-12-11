@@ -31,6 +31,7 @@ from grounded.published_claim_diagnostic import diagnose_published_claim_at
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
+from grounded.review_dataset import build_claim_evaluation_suite
 from grounded.factcg import FactCGScorer, benchmark_cases, validate_benchmark_cases
 from grounded.grounding_diagnostic import score_support
 from grounded.slot_validation import compare_durations
@@ -888,6 +889,32 @@ def verify_adjudication_file(
         typer.echo(f"Unable to verify adjudication artifact: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps(result))
+
+
+@app.command("compile-review-eval")
+def compile_review_evaluation(
+    dataset: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    artifact: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    name: str = typer.Option(..., "--name", help="Name for the resulting evaluation suite."),
+    out: Path = typer.Option(..., "--out", help="New .yaml, .yml, or .json suite path."),
+) -> None:
+    """Bind a frozen claim dataset and adjudication artifact into an eval suite."""
+    try:
+        suite = build_claim_evaluation_suite(dataset.read_bytes(), _read_json(artifact), name=name)
+        if out.suffix.lower() == ".json":
+            content = (json.dumps(suite, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        elif out.suffix.lower() in {".yaml", ".yml"}:
+            content = yaml.safe_dump(suite, allow_unicode=True, sort_keys=False).encode("utf-8")
+        else:
+            raise ValueError("Output filename must end with .yaml, .yml, or .json.")
+        create_new_file_atomic(out, content)
+    except (OSError, UnicodeError, ValueError, TypeError, yaml.YAMLError) as error:
+        typer.echo(f"Unable to compile review evaluation suite: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps({"suite": name, "cases": len(suite["cases"]),
+                           "reviewed_claims": suite["label_provenance"]["reviewed_claims"],
+                           "dataset_id": suite["label_provenance"]["dataset_id"],
+                           "answer_labels_included": False}))
 
 
 @app.command("eval")

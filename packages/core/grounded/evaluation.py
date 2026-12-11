@@ -18,8 +18,15 @@ SUITE_SCHEMA = {
     "properties": {
         "name": {"type": "string", "minLength": 1, "pattern": r"^[^\x00-\x1f]+$"},
         "policy": {"type": "string", "minLength": 1, "pattern": r"\S"},
+        "label_provenance": {"type": "object", "required": ["dataset_id", "adjudication_artifact_sha256", "reviewed_claims", "answer_labels_included"],
+                             "properties": {
+                                 "dataset_id": {"type": "string", "pattern": r"^sha256:[0-9a-f]{64}$"},
+                                 "adjudication_artifact_sha256": {"type": "string", "pattern": r"^sha256:[0-9a-f]{64}$"},
+                                 "reviewed_claims": {"type": "integer", "minimum": 1},
+                                 "answer_labels_included": {"const": False},
+                             }, "additionalProperties": False},
         "cases": {"type": "array", "minItems": 1, "items": {
-            "type": "object", "required": ["id", "answer", "expected_answer"], "additionalProperties": False,
+            "type": "object", "required": ["id", "answer"], "additionalProperties": False,
             "properties": {
                 "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
                 "description": {"type": "string"},
@@ -45,7 +52,11 @@ SUITE_SCHEMA = {
                 "expected_findings": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": True},
                 "comparison_answer": {"type": "string", "minLength": 1, "pattern": r"\S"},
                 "replay": {"type": "boolean"}
-            }
+            },
+            "anyOf": [
+                {"required": ["expected_answer"]},
+                {"required": ["expected_claims", "claim_annotations_complete"]},
+            ]
         }}
     }
 }
@@ -107,6 +118,9 @@ def evaluate_suite(suite: dict[str, Any]) -> dict[str, Any]:
     if len(ids) != len(set(ids)):
         raise ValueError("Evaluation case IDs must be unique.")
     for case in suite["cases"]:
+        if "expected_answer" not in case and (case.get("claim_annotations_complete") is not True
+                                                or not isinstance(case.get("expected_claims"), list)):
+            raise ValueError(f"Case {case['id']} without expected_answer requires complete exact-span claim annotations.")
         expected_claims = case.get("expected_claims", [])
         if expected_claims and isinstance(expected_claims[0], dict):
             if not all(isinstance(item, dict) for item in expected_claims):
@@ -143,18 +157,19 @@ def evaluate_suite(suite: dict[str, Any]) -> dict[str, Any]:
             # cannot create. Keep it visible as pending even if local hashes match.
             results.append({"id": case["id"], "status": "skipped", "reasons": ["Two-replica canonical replay is not available in the local evaluator."]})
             continue
-        expected = case["expected_answer"]
         actual = report["answer_verdict"]
         if actual not in ANSWER_VERDICTS:
             raise ValueError(f"Verifier returned an unknown answer verdict for {case['id']}.")
-        confusion[expected][actual] += 1
-        evaluated.append({"expected": expected, "actual": actual,
-                          "material": case.get("material_violation", expected == "POLICY_VIOLATION"),
-                          "material_label_explicit": "material_violation" in case,
-                          "domain": case.get("domain", "unspecified")})
         reasons = []
-        if actual != expected:
-            reasons.append(f"Expected answer {expected}, received {actual}.")
+        expected = case.get("expected_answer")
+        if expected is not None:
+            confusion[expected][actual] += 1
+            evaluated.append({"expected": expected, "actual": actual,
+                              "material": case.get("material_violation", expected == "POLICY_VIOLATION"),
+                              "material_label_explicit": "material_violation" in case,
+                              "domain": case.get("domain", "unspecified")})
+            if actual != expected:
+                reasons.append(f"Expected answer {expected}, received {actual}.")
         if "expected_claims" in case:
             actual_claims = [claim["verdict"] for claim in report["claims"]]
             expected_claims = case["expected_claims"]
@@ -196,8 +211,13 @@ def evaluate_suite(suite: dict[str, Any]) -> dict[str, Any]:
             comparison = verify(case["comparison_answer"], suite["policy"], **options)
             if comparison["answer_verdict"] != actual:
                 reasons.append("Answer verdict changed relative to the comparison answer.")
-        results.append({"id": case["id"], "status": "failed" if reasons else "passed",
-                        "expected_answer": expected, "actual_answer": actual, "reasons": reasons})
+        case_result = {"id": case["id"], "status": "failed" if reasons else "passed",
+                       "actual_answer": actual, "reasons": reasons}
+        if expected is not None:
+            case_result["expected_answer"] = expected
+        else:
+            case_result["evaluation_scope"] = "claims_only"
+        results.append(case_result)
 
     def metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         count = len(rows)

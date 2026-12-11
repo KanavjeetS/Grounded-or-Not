@@ -3,8 +3,8 @@ import { parseJsonStrict } from './contracts/json';
 
 const LABELS = ['SUPPORTED', 'CONDITION_OMITTED', 'CONTRADICTED', 'UNSUPPORTED', 'OFF_TOPIC', 'NOT_CHECKWORTHY', 'ABSTAIN'] as const;
 type Label = typeof LABELS[number];
-type Claim = { case_id: string; claim_id: string; claim_text: string };
-type Dataset = { dataset_id: string; claims: Claim[] };
+type Claim = { case_id: string; claim_id: string; claim_text: string; answer?: string; answer_span?: [number, number]; question?: string; domain?: string };
+type Dataset = { dataset_id: string; claims: Claim[]; policy?: string };
 type SavedLabel = { case_id: string; claim_id: string; claim_sha256: string; label: Label };
 type LabelSet = { schema_version: '1.0'; dataset_id: string; reviewer_id: string; labels: SavedLabel[] };
 
@@ -18,9 +18,11 @@ const claimKey = (claim: Pick<Claim, 'case_id' | 'claim_id'>) => JSON.stringify(
 function parseDataset(value: unknown): Claim[] {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Dataset must be a JSON object.');
   const dataset = value as Record<string, unknown>;
-  if (Object.keys(dataset).sort().join(',') !== 'claims,schema_version' || dataset.schema_version !== '1.0') {
-    throw new Error('Dataset must contain only schema_version "1.0" and claims.');
+  const datasetKeys = Object.keys(dataset).sort().join(',');
+  if (!['claims,schema_version', 'claims,policy,schema_version'].includes(datasetKeys) || dataset.schema_version !== '1.0') {
+    throw new Error('Dataset must contain schema_version "1.0", claims, and optional policy.');
   }
+  if ('policy' in dataset && (typeof dataset.policy !== 'string' || !dataset.policy.trim())) throw new Error('Dataset policy must be nonempty text.');
   if (!Array.isArray(dataset.claims) || dataset.claims.length < 1 || dataset.claims.length > 100_000) {
     throw new Error('Dataset must contain between 1 and 100,000 claims.');
   }
@@ -28,13 +30,28 @@ function parseDataset(value: unknown): Claim[] {
   return dataset.claims.map((value, index) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Claim ${index + 1} must be an object.`);
     const row = value as Record<string, unknown>;
-    if (Object.keys(row).sort().join(',') !== 'case_id,claim_id,claim_text'
+    const required = ['case_id', 'claim_id', 'claim_text'];
+    const optional = ['answer', 'answer_span', 'question', 'domain'];
+    if (required.some(key => !(key in row)) || Object.keys(row).some(key => ![...required, ...optional].includes(key))
       || typeof row.case_id !== 'string' || !ID_PATTERN.test(row.case_id)
       || typeof row.claim_id !== 'string' || !ID_PATTERN.test(row.claim_id)
       || typeof row.claim_text !== 'string' || !row.claim_text.trim() || row.claim_text.length > 10_000) {
       throw new Error(`Claim ${index + 1} must have valid case_id, claim_id, and claim_text fields.`);
     }
-    const claim = { case_id: row.case_id, claim_id: row.claim_id, claim_text: row.claim_text };
+    if (('answer' in row) !== ('answer_span' in row)) throw new Error(`Claim ${index + 1} must provide answer and answer_span together.`);
+    if ('answer' in row && (typeof row.answer !== 'string' || !row.answer.trim() || !Array.isArray(row.answer_span)
+      || row.answer_span.length !== 2 || !row.answer_span.every(Number.isInteger)
+      || row.answer_span[0] < 0 || row.answer_span[0] >= row.answer_span[1] || row.answer_span[1] > [...row.answer].length
+      || [...row.answer].slice(row.answer_span[0], row.answer_span[1]).join('') !== row.claim_text)) {
+      throw new Error(`Claim ${index + 1} text must exactly match its half-open answer_span.`);
+    }
+    for (const field of ['question', 'domain'] as const) {
+      if (field in row && (typeof row[field] !== 'string' || !row[field].trim())) throw new Error(`Claim ${index + 1} has an invalid ${field}.`);
+    }
+    const claim: Claim = { case_id: row.case_id, claim_id: row.claim_id, claim_text: row.claim_text };
+    if (typeof row.answer === 'string' && Array.isArray(row.answer_span)) claim.answer = row.answer, claim.answer_span = row.answer_span as [number, number];
+    if (typeof row.question === 'string') claim.question = row.question;
+    if (typeof row.domain === 'string') claim.domain = row.domain;
     const key = claimKey(claim);
     if (seen.has(key)) throw new Error(`Duplicate claim ID: ${claim.case_id} / ${claim.claim_id}.`);
     seen.add(key);
@@ -95,9 +112,10 @@ export default function ReviewAnnotation() {
     setBusy(true);
     try {
       const [text, bytes] = await Promise.all([file.text(), file.arrayBuffer()]);
-      const claims = parseDataset(parseJsonStrict(text));
+      const parsed = parseJsonStrict(text) as Record<string, unknown>;
+      const claims = parseDataset(parsed);
       const datasetId = `sha256:${await sha256(bytes)}`;
-      if (current === loadId.current) setDataset({ dataset_id: datasetId, claims });
+      if (current === loadId.current) setDataset({ dataset_id: datasetId, claims, ...(typeof parsed.policy === 'string' ? { policy: parsed.policy } : {}) });
     } catch (cause) {
       if (current === loadId.current) setError(cause instanceof Error ? cause.message : 'Unable to load the frozen claim dataset.');
     } finally {
@@ -215,9 +233,15 @@ export default function ReviewAnnotation() {
       {status && <p role="status" className="gate-pass">{status}</p>}
     </form>
       <div className="annotation-queue" onKeyDown={handleKeys} tabIndex={0} aria-label="Claim annotation queue">
+        {dataset?.policy && <aside className="annotation-policy"><p className="label">FROZEN POLICY TEXT</p><p className="sub">This policy is part of the exact dataset digest.</p><pre>{dataset.policy}</pre></aside>}
         {claim ? <>
           <p className="label">CLAIM {index + 1} OF {dataset?.claims.length}</p>
           <p className="sub">{claim.case_id} / {claim.claim_id}</p>
+          {claim.question && <p className="sub">Question · {claim.question}</p>}
+          {claim.domain && <p className="sub">Domain · {claim.domain}</p>}
+          {claim.answer && claim.answer_span && <><p className="label">SOURCE ANSWER</p><p className="annotation-answer">
+            {[...claim.answer].slice(0, claim.answer_span[0]).join('')}<mark>{claim.claim_text}</mark>{[...claim.answer].slice(claim.answer_span[1]).join('')}
+          </p></>}
           <blockquote className="annotation-claim">{claim.claim_text}</blockquote>
           <details className="annotation-guide"><summary>Label definitions</summary>
             <dl>
@@ -243,8 +267,10 @@ export default function ReviewAnnotation() {
     </div>
     <details><summary>Dataset format</summary><pre>{`{
   "schema_version": "1.0",
+  "policy": "Frozen policy text used for this review.",
   "claims": [
-    { "case_id": "case-001", "claim_id": "claim-1", "claim_text": "Returns are accepted within 14 days." }
+    { "case_id": "case-001", "claim_id": "claim-1", "claim_text": "Returns are accepted within 14 days.",
+      "answer": "Returns are accepted within 14 days.", "answer_span": [0, 36], "domain": "returns" }
   ]
 }`}</pre></details>
   </section>;

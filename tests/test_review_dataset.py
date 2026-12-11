@@ -1,0 +1,117 @@
+import json
+from hashlib import sha256
+
+import pytest
+from typer.testing import CliRunner
+import yaml
+
+from grounded.cli import app
+from grounded.evaluation import evaluate_suite
+from grounded.review_agreement import adjudicate_reviews
+from grounded.review_dataset import build_claim_evaluation_suite
+
+
+def fixture_data():
+    dataset = {"schema_version": "1.0", "policy": "Refund policy", "claims": [
+        {"case_id": "case-1", "claim_id": "claim-1", "claim_text": "No refund.",
+         "answer": "No refund. We can help.", "answer_span": [0, 10], "question": "Can I get a refund?", "domain": "refunds"},
+        {"case_id": "case-1", "claim_id": "claim-2", "claim_text": "We can help.",
+         "answer": "No refund. We can help.", "answer_span": [11, 23], "question": "Can I get a refund?", "domain": "refunds"},
+    ]}
+    dataset_bytes = (json.dumps(dataset, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+    digest = "sha256:" + sha256(dataset_bytes).hexdigest()
+    hashes = [sha256(item["claim_text"].encode()).hexdigest() for item in dataset["claims"]]
+    left = {"schema_version": "1.0", "dataset_id": digest, "reviewer_id": "reviewer-a", "labels": [
+        {"case_id": "case-1", "claim_id": f"claim-{i}", "claim_sha256": hashes[i - 1], "label": label}
+        for i, label in enumerate(["CONTRADICTED", "NOT_CHECKWORTHY"], 1)]}
+    right = {**left, "reviewer_id": "reviewer-b", "labels": [dict(item) for item in left["labels"]]}
+    artifact = adjudicate_reviews(left, right, "adjudicator-c", [])
+    return dataset, dataset_bytes, artifact
+
+
+def test_compile_adjudicated_labels_into_claim_only_suite_without_answer_gold():
+    _, dataset_bytes, artifact = fixture_data()
+    suite = build_claim_evaluation_suite(dataset_bytes, artifact, name="Frozen refund review")
+    assert suite["label_provenance"]["answer_labels_included"] is False
+    assert suite["cases"] == [{
+        "id": "case-1", "answer": "No refund. We can help.", "expected_claims": [
+            {"answer_span": [0, 10], "verdict": "CONTRADICTED"},
+            {"answer_span": [11, 23], "verdict": "NOT_CHECKWORTHY"},
+        ], "claim_annotations_complete": True, "question": "Can I get a refund?", "domain": "refunds",
+    }]
+
+
+def test_claim_only_evaluation_omits_answer_metrics_and_keeps_claim_metrics(monkeypatch):
+    _, dataset_bytes, artifact = fixture_data()
+    suite = build_claim_evaluation_suite(dataset_bytes, artifact, name="claims-only")
+    monkeypatch.setattr("grounded.evaluation.verify", lambda answer, policy, **options: {
+        "answer_verdict": "NEEDS_REVIEW", "claims": [
+            {"answer_span": [0, 10], "verdict": "CONTRADICTED"},
+            {"answer_span": [11, 23], "verdict": "NOT_CHECKWORTHY"},
+        ], "missing_required_facts": [],
+    })
+    result = evaluate_suite(suite)
+    assert result["metrics"]["evaluated_answers"] == 0
+    assert result["confusion"]["GROUNDED"]["NEEDS_REVIEW"] == 0
+    assert result["claim_metrics"]["claim_label_accuracy"] == 1
+    assert result["cases"][0]["evaluation_scope"] == "claims_only"
+
+
+@pytest.mark.parametrize("mutation, message", [
+    ("dataset_digest", "different exact dataset digest"),
+    ("claim_text", "Claim text digest differs"),
+    ("span", "exactly match its half-open answer_span"),
+    ("coverage", "coverage differ"),
+])
+def test_compiler_rejects_mismatched_frozen_sources(mutation, message):
+    dataset, dataset_bytes, artifact = fixture_data()
+    if mutation == "dataset_digest":
+        changed = json.loads(dataset_bytes)
+        changed["claims"][0]["question"] = "changed question"
+        dataset_bytes = (json.dumps(changed, separators=(",", ":")) + "\n").encode()
+    elif mutation == "claim_text":
+        dataset["claims"][0]["answer"] = "No refund! We can help."
+        dataset["claims"][0]["claim_text"] = "No refund!"
+        dataset["claims"][1]["answer"] = "No refund! We can help."
+        dataset_bytes = (json.dumps(dataset, separators=(",", ":")) + "\n").encode()
+        artifact["dataset_id"] = "sha256:" + sha256(dataset_bytes).hexdigest()
+        import rfc8785
+        unhashed = {key: value for key, value in artifact.items() if key != "artifact_sha256"}
+        artifact["artifact_sha256"] = "sha256:" + sha256(rfc8785.dumps(unhashed)).hexdigest()
+    elif mutation == "span":
+        dataset["claims"][0]["answer_span"] = [0, 9]
+        dataset_bytes = (json.dumps(dataset, separators=(",", ":")) + "\n").encode()
+        # Re-bind the valid artifact to the changed frozen file to reach span validation.
+        left, right = [], []
+        digest = "sha256:" + sha256(dataset_bytes).hexdigest()
+        for reviewer in ("reviewer-a", "reviewer-b"):
+            labels = [{"case_id": "case-1", "claim_id": item["claim_id"],
+                       "claim_sha256": sha256(item["claim_text"].encode()).hexdigest(),
+                       "label": "CONTRADICTED" if index == 0 else "NOT_CHECKWORTHY"}
+                      for index, item in enumerate(dataset["claims"])]
+            (left if reviewer == "reviewer-a" else right).append({"schema_version": "1.0", "dataset_id": digest,
+                 "reviewer_id": reviewer, "labels": labels})
+        artifact = adjudicate_reviews(left[0], right[0], "adjudicator-c", [])
+    elif mutation == "coverage":
+        artifact["final_labels"].pop()
+        artifact["reviewed_claims"].pop()
+        import rfc8785
+        artifact["artifact_sha256"] = "sha256:" + sha256(rfc8785.dumps({k: v for k, v in artifact.items() if k != "artifact_sha256"})).hexdigest()
+    with pytest.raises(ValueError, match=message):
+        build_claim_evaluation_suite(dataset_bytes, artifact, name="bad")
+
+
+def test_compile_review_eval_cli_writes_suite_and_refuses_to_overwrite(tmp_path):
+    _, dataset_bytes, artifact = fixture_data()
+    dataset_path, artifact_path, out_path = [tmp_path / name for name in
+        ("dataset.json", "adjudication.json", "suite.yaml")]
+    dataset_path.write_bytes(dataset_bytes)
+    artifact_path.write_text(json.dumps(artifact), encoding="utf-8")
+    args = ["compile-review-eval", str(dataset_path), str(artifact_path),
+            "--name", "claims-only", "--out", str(out_path)]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    suite = yaml.safe_load(out_path.read_text(encoding="utf-8"))
+    assert len(suite["cases"]) == 1 and suite["cases"][0].get("expected_answer") is None
+    assert json.loads(result.stdout)["answer_labels_included"] is False
+    assert CliRunner().invoke(app, args).exit_code == 2

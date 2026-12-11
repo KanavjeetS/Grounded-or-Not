@@ -186,20 +186,34 @@ Label each evaluated case with `material_violation: true` or `false` independent
 
 For claim-level measurement, annotate `expected_claims` as objects with an exact half-open Unicode code-point `answer_span` and a `verdict`, then set `claim_annotations_complete: true` for that case. For example, for `answer: "No refund."`, use `expected_claims: [{answer_span: [0, 10], verdict: CONTRADICTED, material_violation: true}]`. Use `expected_claims: []` with the completeness flag for a fully reviewed answer containing no claims. Complete annotations let the evaluator measure exact-span precision/recall, label accuracy, and per-label precision/recall; missing expected spans and extra predicted spans count as errors. Per-label and material-claim recall include two-sided 95% Wilson score intervals; these are descriptive intervals and require independent, representative held-out samples for production interpretation. Material claim precision/recall additionally require an explicit `material_violation` boolean for every annotated claim. Claim-level gates include `min_claim_annotation_coverage`, `min_claim_span_precision`, `min_claim_span_recall`, `min_claim_label_accuracy`, `min_contradicted_recall`, `min_condition_omitted_recall`, `min_material_claim_label_coverage`, `min_material_claim_precision`, and `min_material_claim_recall`. Legacy label-only `expected_claims` arrays remain useful for illustrative case regression but do not count as claim-level evaluation evidence.
 
-To create reviewer labels in the dashboard, freeze a dataset JSON file and upload it in **Label a frozen claim dataset**. Its shape is:
+To create reviewer labels in the dashboard, freeze a dataset JSON file and upload it in **Label a frozen claim dataset**. Include the exact policy text and each claim's source answer and half-open Unicode code-point span so reviewers can see the policy and later measure claim extraction:
 
 ```json
 {
   "schema_version": "1.0",
+  "policy": "Returns are accepted within 14 days when the item is unused.",
   "claims": [{
     "case_id": "case-001",
     "claim_id": "c1",
-    "claim_text": "Returns are accepted within 14 days."
+    "claim_text": "Returns are accepted within 14 days.",
+    "answer": "Returns are accepted within 14 days.",
+    "answer_span": [0, 36],
+    "question": "What is the return window?",
+    "domain": "returns"
   }]
 }
 ```
 
-Each reviewer loads the same exact file, assigns one of the seven claim labels, and downloads a label-set JSON file. The dashboard shows the distinctions from [the label guide](eval/LABEL_GUIDE.md), including why missing support alone is not contradiction and when to abstain. It computes `dataset_id` from the exact uploaded bytes and `claim_sha256` from each exact UTF-8 `claim_text`; changing file whitespace or line endings changes the dataset ID. Use **Download progress** for a partial label set, then upload that file under **Resume from progress file** after reloading the same dataset. Resuming checks the dataset digest, reviewer ID, claim IDs, and claim-text hashes before restoring labels. The reviewer ID locks after the first label and can only be changed by resetting the review. The queue supports keyboard keys `1` through `7` for labels and left/right arrows to move between claims. The application does not authenticate reviewer identity or enforce that reviews are independent; arrange those controls outside the browser session.
+`answer_span` is a half-open `[start, end]` span into `answer`; the substring must exactly equal `claim_text`. The policy, answer, span, question, and domain are part of the same frozen bytes. Each reviewer loads the same exact file, assigns one of the seven claim labels, and downloads a label-set JSON file. The dashboard shows the policy and the distinctions from [the label guide](eval/LABEL_GUIDE.md), including why missing support alone is not contradiction and when to abstain. It computes `dataset_id` from the exact uploaded bytes and `claim_sha256` from each exact UTF-8 `claim_text`; changing file whitespace or line endings changes the dataset ID. Use **Download progress** for a partial label set, then upload that file under **Resume from progress file** after reloading the same dataset. Resuming checks the dataset digest, reviewer ID, claim IDs, and claim-text hashes before restoring labels. The reviewer ID locks after the first label and can only be changed by resetting the review. The queue supports keyboard keys `1` through `7` for labels and left/right arrows to move between claims. Legacy claim-only files without `policy`, `answer`, and `answer_span` remain labelable for agreement studies but cannot be compiled into an exact-span evaluation suite. The application does not authenticate reviewer identity or enforce that reviews are independent; arrange those controls outside the browser session.
+
+After two reviewers have complete coverage and disagreements are adjudicated, compile labels into a claim-only evaluation suite:
+
+```powershell
+grounded compile-review-eval claims.json adjudicated.json --name refunds-sme-round-1 --out eval/suites/refunds-sme-round-1.yaml
+grounded eval eval/suites/refunds-sme-round-1.yaml --format json
+```
+
+The compiler verifies the canonical adjudication artifact, exact dataset byte digest, full claim coverage, each claim text digest, and each answer span. It uses the policy embedded in the frozen dataset. Compiled cases deliberately have no `expected_answer`; they measure claim-span and claim-label behavior while answer-level accuracy, abstention, and unsafe-pass metrics keep a zero denominator. Add answer labels only after separately collecting and adjudicating answer-level judgments.
 
 For reviewer agreement, have two reviewers independently label the same fixed claim dataset, then run `grounded compare-reviews reviewer-a.json reviewer-b.json` or use **Compare reviewer labels** in the dashboard. Each output label set has this shape (the hashes below are illustrative):
 

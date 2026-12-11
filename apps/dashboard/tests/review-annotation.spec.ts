@@ -3,17 +3,21 @@ import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 
 test('labels a frozen dataset with keyboard controls and exports core-compatible hashes', async ({ page }) => {
-  const datasetText = JSON.stringify({ schema_version: '1.0', claims: [
-    { case_id: 'case-1', claim_id: 'c1', claim_text: 'Unused items can be returned within fourteen days.' },
-    { case_id: 'case-1', claim_id: 'c2', claim_text: 'Clearance items are final sale. 📦' },
+  const firstText = 'Unused items can be returned within fourteen days.';
+  const secondText = 'Clearance items are final sale. 📦';
+  const datasetText = JSON.stringify({ schema_version: '1.0', policy: 'Unused items may be returned within fourteen days.', claims: [
+    { case_id: 'case-1', claim_id: 'c1', claim_text: firstText, answer: `📦 ${firstText}`, answer_span: [2, 2 + [...firstText].length] },
+    { case_id: 'case-1', claim_id: 'c2', claim_text: secondText, answer: secondText, answer_span: [0, [...secondText].length] },
   ] });
   const datasetId = `sha256:${createHash('sha256').update(Buffer.from(datasetText, 'utf8')).digest('hex')}`;
   const claimHash = (text: string) => createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
-  await page.goto('/');
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
   await page.locator('#review-dataset').setInputFiles({
     name: 'frozen-claims.json', mimeType: 'application/json', buffer: Buffer.from(datasetText, 'utf8'),
   });
   await expect(page.getByText('CLAIM 1 OF 2')).toBeVisible();
+  await expect(page.getByText('FROZEN POLICY TEXT', { exact: true })).toBeVisible();
+  await expect(page.locator('.annotation-answer mark')).toHaveText(firstText);
   await page.getByText('Label definitions').click();
   await expect(page.getByText('Do not infer contradiction from silence.', { exact: false })).toBeVisible();
   const queue = page.getByLabel('Claim annotation queue');
@@ -58,7 +62,7 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
 });
 
 test('rejects duplicate JSON keys and duplicate claim identities', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
   await page.locator('#review-dataset').setInputFiles({
     name: 'duplicate-keys.json', mimeType: 'application/json', buffer: Buffer.from('{"schema_version":"1.0","schema_version":"1.0","claims":[]}'),
   });
@@ -80,7 +84,7 @@ test('saves partial progress and resumes only against the same reviewer and data
     { case_id: 'case-2', claim_id: 'c2', claim_text: 'Clearance is final sale.' },
   ] });
   const datasetId = `sha256:${createHash('sha256').update(Buffer.from(datasetText, 'utf8')).digest('hex')}`;
-  await page.goto('/');
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
   const uploadDataset = () => page.locator('#review-dataset').setInputFiles({
     name: 'frozen-progress.json', mimeType: 'application/json', buffer: Buffer.from(datasetText, 'utf8'),
   });
