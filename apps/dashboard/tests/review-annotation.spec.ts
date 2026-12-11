@@ -15,7 +15,7 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
   await page.locator('#review-dataset').setInputFiles({
     name: 'frozen-claims.json', mimeType: 'application/json', buffer: Buffer.from(datasetText, 'utf8'),
   });
-  await expect(page.getByText('CLAIM 1 OF 2')).toBeVisible();
+  await expect(page.getByText('CLAIM 1 OF 2', { exact: true })).toBeVisible();
   await expect(page.getByText('FROZEN POLICY TEXT', { exact: true })).toBeVisible();
   await expect(page.getByText('Evaluation split · held out', { exact: false })).toBeVisible();
   await expect(page.locator('.annotation-answer mark')).toHaveText(firstText);
@@ -37,7 +37,7 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
   await page.keyboard.press('1');
   await expect(page.getByLabel('REVIEWER ID')).toHaveAttribute('readonly', '');
   await page.keyboard.press('ArrowRight');
-  await expect(page.getByText('CLAIM 2 OF 2')).toBeVisible();
+  await expect(page.getByText('CLAIM 2 OF 2', { exact: true })).toBeVisible();
   await page.getByLabel('RATIONALE (OPTIONAL)').fill('The final-sale clause overrides the general return window.');
   await page.getByLabel('POLICY CLAUSE CITATIONS (OPTIONAL · ONE PER LINE)').fill('§4.3');
   await queue.focus();
@@ -139,7 +139,7 @@ test('saves partial progress and resumes only against the same reviewer and data
 
   await page.getByRole('button', { name: 'Reset review' }).click();
   await uploadDataset();
-  await expect(page.getByText('CLAIM 1 OF 2')).toBeVisible();
+  await expect(page.getByText('CLAIM 1 OF 2', { exact: true })).toBeVisible();
   await page.getByLabel('REVIEWER ID').fill('sme-other');
   await page.locator('#resume-label-set').setInputFiles({ name: 'progress.json', mimeType: 'application/json', buffer: progressBytes });
   await expect(page.getByRole('alert')).toContainText('different reviewer ID');
@@ -155,7 +155,7 @@ test('saves partial progress and resumes only against the same reviewer and data
   });
   await expect(page.getByText('Restored 1 labels for sme-b.')).toBeVisible();
   await expect(page.getByLabel('REVIEWER ID')).toHaveValue('sme-b');
-  await expect(page.getByText('CLAIM 2 OF 2')).toBeVisible();
+  await expect(page.getByText('CLAIM 2 OF 2', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Download label set (1/2)' })).toBeDisabled();
   await page.getByRole('button', { name: 'Previous claim' }).click();
   await expect(page.getByRole('button', { name: /2 CONDITION_OMITTED/ })).toHaveAttribute('aria-pressed', 'true');

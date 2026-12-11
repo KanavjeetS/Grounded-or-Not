@@ -262,7 +262,10 @@ export default function ReviewAnnotation() {
       {error && <p className="error" role="alert">{error}</p>}
       {status && <p role="status" className="gate-pass">{status}</p>}
     </form>
-      <div className="annotation-queue" onKeyDown={handleKeys} tabIndex={0} aria-label="Claim annotation queue">
+      <div className="annotation-queue" role="region" onKeyDown={handleKeys} tabIndex={0} aria-label="Claim annotation queue">
+        <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {claim ? `Claim ${index + 1} of ${dataset?.claims.length}. Case ${claim.case_id}, claim ${claim.claim_id}.${claim.question ? ` Question: ${claim.question}.` : ''} ${claim.claim_text}` : 'Upload a frozen claim dataset to start a review.'}
+        </p>
         {dataset?.policy && <aside className="annotation-policy"><p className="label">FROZEN POLICY TEXT</p><p className="sub">This policy is part of the exact dataset digest.</p><pre>{dataset.policy}</pre></aside>}
         {claim ? <>
           <p className="label">CLAIM {index + 1} OF {dataset?.claims.length}</p>
