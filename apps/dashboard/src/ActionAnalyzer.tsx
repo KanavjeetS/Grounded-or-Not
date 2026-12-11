@@ -182,7 +182,7 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
   return <section className="action-analysis"><p className="eyebrow">DRAFT RULE ANALYSIS</p><h3>Analyze an action</h3>
     <p className="sub">Use the loaded snapshot and rules to explore what the policy permits under specific customer facts.</p>
     <div className="explorer-grid"><form onSubmit={analyze} onChange={() => { setResult(null); setClaimResult(null); setReadiness(null); setReadinessError(''); }}>
-      <label><input type="checkbox" checked={diagnostic} onChange={event => setDiagnostic(event.target.checked)} disabled={busy} /> Diagnose a structured permission claim</label>
+      <label className="checkbox-toggle analysis-toggle"><input type="checkbox" checked={diagnostic} onChange={event => setDiagnostic(event.target.checked)} disabled={busy} /> Diagnose a structured permission claim</label>
       <label htmlFor="analysis-subject">SUBJECT</label><input id="analysis-subject" value={subject} onChange={event => { setSubject(event.target.value); setResult(null); }} disabled={busy} required />
       <label htmlFor="analysis-action">ACTION</label><input id="analysis-action" value={action} onChange={event => { setAction(event.target.value); setResult(null); }} placeholder="e.g. receive_refund" disabled={busy} required />
       <label htmlFor="analysis-object">OBJECT</label><input id="analysis-object" value={objectName} onChange={event => { setObjectName(event.target.value); setResult(null); }} disabled={busy} required />

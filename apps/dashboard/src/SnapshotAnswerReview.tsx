@@ -54,12 +54,12 @@ export default function SnapshotAnswerReview({ snapshot, rules, answer, action, 
 
   return <section className="action-analysis"><p className="eyebrow">DRAFT SNAPSHOT REVIEW</p><h3>Inspect evidence for the answer</h3>
     <p className="sub">Use the loaded snapshot, rules, optional action and index with the current Playground answer. Claims, action binding, and policy coverage remain unverified.</p>
-    <details><summary>Optional structured claim bindings</summary><p className="sub">Supply exact provisional claim text, a structured claim, and a required-facts registry. Bindings are caller-provided and require review.</p>
+    <details className="structured-bindings"><summary>Optional structured claim bindings</summary><p className="sub">Supply exact provisional claim text, a structured claim, and a required-facts registry. Bindings are caller-provided and require review.</p>
       <label htmlFor="snapshot-bindings">CLAIM BINDINGS JSON</label><textarea id="snapshot-bindings" value={bindings} disabled={busy} onChange={event => setBindings(event.target.value)} rows={6} />
       <label htmlFor="snapshot-context">CUSTOMER CONTEXT JSON</label><textarea id="snapshot-context" value={context} disabled={busy} onChange={event => setContext(event.target.value)} rows={3} />
       <label htmlFor="snapshot-asof">POLICY AS-OF DATE</label><input id="snapshot-asof" type="date" value={asOf} disabled={busy} onChange={event => setAsOf(event.target.value)} />
     </details>
-    <label><input type="checkbox" checked={includeModels} disabled={busy} onChange={event => setIncludeModels(event.target.checked)} /> Include experimental model observations</label>
+    <label className="checkbox-toggle"><input type="checkbox" checked={includeModels} disabled={busy} onChange={event => setIncludeModels(event.target.checked)} /> Include experimental model observations</label>
     <button type="button" onClick={review} disabled={!snapshot || !rules || !answer.trim() || busy}>{busy ? 'Inspecting…' : 'Review snapshot evidence'}</button>
     {error && <p className="error" role="alert">{error}</p>}
     <div aria-live="polite">{result && <><p className="label">{result.answer_verdict.replaceAll('_', ' ')} · DRAFT SNAPSHOT</p>
