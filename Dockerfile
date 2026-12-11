@@ -1,15 +1,16 @@
-FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS api-build
+FROM python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS api-build
 
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_LINK_MODE=copy
 
 WORKDIR /app
+RUN apk add --no-cache --virtual .build-deps build-base cmake
 RUN python -m pip install --no-cache-dir uv==0.13.7
 COPY pyproject.toml uv.lock README.md ./
 COPY packages/core ./packages/core
 RUN uv sync --locked --no-dev --extra server --no-editable
 
-FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS api
+FROM python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS api
 
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -19,11 +20,10 @@ ENV PATH="/opt/venv/bin:$PATH" \
 
 WORKDIR /app
 COPY --from=api-build /opt/venv /opt/venv
-RUN apt-get update \
-    && apt-get upgrade -y \
-    && rm -rf /var/lib/apt/lists/* \
-    && addgroup --system --gid 10001 grounded \
-    && adduser --system --uid 10001 --ingroup grounded --home /app grounded \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache libstdc++ \
+    && addgroup -S -g 10001 grounded \
+    && adduser -S -u 10001 -G grounded -h /app grounded \
     && mkdir -p /var/lib/grounded/policies \
     && chown -R 10001:10001 /var/lib/grounded
 
