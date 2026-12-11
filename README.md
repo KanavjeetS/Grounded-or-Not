@@ -213,7 +213,7 @@ grounded compile-review-eval claims.json adjudicated.json --name refunds-sme-rou
 grounded eval eval/suites/refunds-sme-round-1.yaml --format json
 ```
 
-The compiler verifies the canonical adjudication artifact, exact dataset byte digest, full claim coverage, each claim text digest, and each answer span. It uses the policy embedded in the frozen dataset. Compiled cases deliberately have no `expected_answer`; they measure claim-span and claim-label behavior while answer-level accuracy, abstention, and unsafe-pass metrics keep a zero denominator. Add answer labels only after separately collecting and adjudicating answer-level judgments.
+The compiler verifies the canonical adjudication artifact, exact dataset byte digest, full claim coverage, each claim text digest, each answer span, and that supplied citation strings occur in the frozen policy. It uses the policy embedded in the frozen dataset. Citation presence does not establish relevance or correctness. Compiled cases deliberately have no `expected_answer`; they measure claim-span and claim-label behavior while answer-level accuracy, abstention, and unsafe-pass metrics keep a zero denominator. Add answer labels only after separately collecting and adjudicating answer-level judgments.
 
 For reviewer agreement, have two reviewers independently label the same fixed claim dataset, then run `grounded compare-reviews reviewer-a.json reviewer-b.json` or use **Compare reviewer labels** in the dashboard. Each output label set has this shape (the hashes below are illustrative):
 

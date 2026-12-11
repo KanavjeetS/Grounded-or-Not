@@ -33,7 +33,7 @@ This ordering is implemented in `packages/core/grounded/aggregation.py`. It is d
 
 - Freeze the exact dataset, including the policy text, case answers, exact claim spans, and relevant context, before annotation. Give each dataset a SHA-256 digest and each claim its exact UTF-8 text digest, as required by the reviewer-comparison contract.
 - Have two reviewers label the same claims independently. Do not expose model predictions or the other reviewer's labels before both submissions are complete.
-- Record the label, cited clause IDs, applicable context, and a short rationale in the reviewer label set. The tool preserves citations as reviewer-supplied text; it does not validate them against a clause tree or source span. Use `ABSTAIN` with a reason when the case cannot be resolved from the supplied artifacts.
+- Record the label, cited clause IDs, applicable context, and a short rationale in the reviewer label set. For a frozen dataset with policy text, each supplied citation must occur verbatim in that text; this checks presence only, not relevance or correctness. Use `ABSTAIN` with a reason when the case cannot be resolved from the supplied artifacts.
 - Compare the two files with `grounded compare-reviews reviewer-a.json reviewer-b.json`. Review disagreements and unmatched claims; an adjudicator records a third decision without overwriting either original label file.
 - Report nominal Cohen's kappa and paired coverage together. Kappa is undefined for no paired items or when chance agreement is 1. The Phase 0 target is κ ≥ 0.75, but this threshold does not establish label validity or model quality by itself.
 

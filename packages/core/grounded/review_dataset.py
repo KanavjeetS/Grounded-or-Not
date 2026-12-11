@@ -48,6 +48,11 @@ def build_claim_evaluation_suite(
     verified = verify_adjudication_artifact(artifact)
     if artifact["dataset_id"] != dataset_id:  # type: ignore[index]
         raise ValueError("Adjudication artifact belongs to a different exact dataset digest.")
+    for reviewed in artifact["reviewed_claims"]:  # type: ignore[index]
+        for annotation in reviewed.get("reviewer_annotations", {}).values():
+            for citation in annotation.get("policy_citations", []):
+                if citation not in policy:
+                    raise ValueError(f"Reviewer policy citation is absent from the frozen policy text: {citation!r}.")
 
     source: dict[tuple[str, str], dict[str, Any]] = {}
     by_case: dict[str, list[dict[str, Any]]] = defaultdict(list)

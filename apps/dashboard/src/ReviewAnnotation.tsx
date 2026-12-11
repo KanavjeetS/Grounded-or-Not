@@ -151,6 +151,9 @@ export default function ReviewAnnotation() {
       if (note.rationale.trim().length > 2_000 || citations.length > 20 || citations.some(item => item.length > 500)) {
         throw new Error('Keep rationale within 2,000 characters and provide at most 20 citations of 500 characters each.');
       }
+      if (dataset?.policy && citations.some(citation => !dataset.policy?.includes(citation))) {
+        throw new Error('Each policy citation must appear verbatim in the frozen policy text.');
+      }
       setLabels(previous => ({ ...previous, [claimKey(claim)]: {
         case_id: claim.case_id, claim_id: claim.claim_id, claim_sha256: claimHash, label,
         ...(note.rationale.trim() ? { rationale: note.rationale.trim() } : {}),
@@ -293,7 +296,7 @@ export default function ReviewAnnotation() {
           <label htmlFor="review-policy-citations">POLICY CLAUSE CITATIONS (OPTIONAL · ONE PER LINE)</label>
           <textarea id="review-policy-citations" maxLength={10_000} rows={2} value={notes[claimKey(claim)]?.policy_citations ?? ''}
             onChange={event => updateNote('policy_citations', event.target.value)} />
-          <p className="sub">Citations and rationales are reviewer supplied; clause references are not validated against the policy text.</p>
+          <p className="sub">Each citation must appear verbatim in the frozen policy. Its relevance and the rationale remain subject to reviewer and SME judgment.</p>
           <details className="annotation-guide"><summary>Label definitions</summary>
             <dl>
               <dt>SUPPORTED</dt><dd>Policy supports the claim with its stated conditions, scope, and context.</dd>

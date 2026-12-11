@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test';
 test('labels a frozen dataset with keyboard controls and exports core-compatible hashes', async ({ page }) => {
   const firstText = 'Unused items can be returned within fourteen days.';
   const secondText = 'Clearance items are final sale. 📦';
-  const datasetText = JSON.stringify({ schema_version: '1.0', policy: 'Unused items may be returned within fourteen days.', claims: [
+  const datasetText = JSON.stringify({ schema_version: '1.0', policy: '§2.1 Unused items may be returned within fourteen days. §4.3 Clearance items are final sale.', claims: [
     { case_id: 'case-1', claim_id: 'c1', claim_text: firstText, answer: `📦 ${firstText}`, answer_span: [2, 2 + [...firstText].length] },
     { case_id: 'case-1', claim_id: 'c2', claim_text: secondText, answer: secondText, answer_span: [0, [...secondText].length] },
   ] });
@@ -27,7 +27,11 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
   await expect(firstLabel).toHaveAttribute('aria-pressed', 'false');
   await page.getByLabel('REVIEWER ID').fill('sme-a');
   await page.getByLabel('RATIONALE (OPTIONAL)').fill('The answer matches the unused-item clause.');
-  await page.getByLabel('POLICY CLAUSE CITATIONS (OPTIONAL · ONE PER LINE)').fill('§2.1\n§2.2');
+  await page.getByLabel('POLICY CLAUSE CITATIONS (OPTIONAL · ONE PER LINE)').fill('§999');
+  await queue.focus();
+  await page.keyboard.press('1');
+  await expect(page.getByRole('alert')).toContainText('must appear verbatim');
+  await page.getByLabel('POLICY CLAUSE CITATIONS (OPTIONAL · ONE PER LINE)').fill('§2.1');
   await firstLabel.focus();
   await page.keyboard.press('1');
   await expect(page.getByLabel('REVIEWER ID')).toHaveAttribute('readonly', '');
@@ -51,7 +55,7 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
     schema_version: '1.0', dataset_id: datasetId, reviewer_id: 'sme-a',
     labels: [
       { case_id: 'case-1', claim_id: 'c1', claim_sha256: claimHash('Unused items can be returned within fourteen days.'), label: 'SUPPORTED',
-        rationale: 'The answer matches the unused-item clause.', policy_citations: ['§2.1', '§2.2'] },
+        rationale: 'The answer matches the unused-item clause.', policy_citations: ['§2.1'] },
       { case_id: 'case-1', claim_id: 'c2', claim_sha256: claimHash('Clearance items are final sale. 📦'), label: 'CONTRADICTED',
         rationale: 'The final-sale clause overrides the general return window.', policy_citations: ['§4.3'] },
     ],

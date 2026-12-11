@@ -74,6 +74,18 @@ def test_compiler_rejects_duplicate_exact_spans_and_oversized_datasets():
         build_claim_evaluation_suite(b" " * (20 * 1024 * 1024 + 1), artifact, name="oversized")
 
 
+def test_compiler_rejects_policy_citations_absent_from_frozen_policy():
+    _, dataset_bytes, artifact = fixture_data()
+    artifact["reviewed_claims"][0]["reviewer_annotations"] = {
+        "reviewer-a": {"policy_citations": ["§999"]}, "reviewer-b": {},
+    }
+    import rfc8785
+    artifact["artifact_sha256"] = "sha256:" + sha256(rfc8785.dumps(
+        {key: value for key, value in artifact.items() if key != "artifact_sha256"})).hexdigest()
+    with pytest.raises(ValueError, match="citation is absent from the frozen policy"):
+        build_claim_evaluation_suite(dataset_bytes, artifact, name="invalid-citation")
+
+
 @pytest.mark.parametrize("mutation, message", [
     ("dataset_digest", "different exact dataset digest"),
     ("claim_text", "Claim text digest differs"),
