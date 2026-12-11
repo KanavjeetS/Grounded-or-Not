@@ -34,12 +34,19 @@ def build_claim_evaluation_suite(
         dataset = load_json(dataset_bytes.decode("utf-8"))
     except (UnicodeError, ValueError) as error:
         raise ValueError("Frozen claim dataset must be valid UTF-8 JSON.") from error
-    if (not isinstance(dataset, dict) or set(dataset) not in ({"schema_version", "claims"}, {"schema_version", "claims", "policy"})
+    allowed_roots = (
+        {"schema_version", "claims"}, {"schema_version", "claims", "policy"},
+        {"schema_version", "claims", "policy", "split"},
+    )
+    if (not isinstance(dataset, dict) or set(dataset) not in allowed_roots
             or dataset.get("schema_version") != "1.0"):
-        raise ValueError('Frozen claim dataset must contain schema_version "1.0", claims, and optional policy.')
+        raise ValueError('Frozen claim dataset must contain schema_version "1.0", claims, policy, and optional split.')
     policy = dataset.get("policy")
     if not isinstance(policy, str) or not policy.strip():
         raise ValueError("Frozen claim dataset must include nonempty policy text for evaluation.")
+    split = dataset.get("split")
+    if not isinstance(split, str) or split not in {"fitting", "calibration", "held_out"}:
+        raise ValueError('Frozen claim dataset must declare split as "fitting", "calibration", or "held_out".')
     claims = dataset.get("claims")
     if not isinstance(claims, list) or not 1 <= len(claims) <= 100000:
         raise ValueError("Frozen claim dataset must contain between 1 and 100000 claims.")
@@ -128,5 +135,5 @@ def build_claim_evaluation_suite(
     # all cross-record consistency and the canonical integrity hash are checked.
     assert verified["valid"] is True
     return {"name": name.strip(), "policy": policy, "cases": cases,
-            "label_provenance": {"dataset_id": dataset_id, "adjudication_artifact_sha256": verified["artifact_sha256"],
+            "label_provenance": {"dataset_id": dataset_id, "split": split, "adjudication_artifact_sha256": verified["artifact_sha256"],
                                  "reviewed_claims": len(source), "answer_labels_included": False}}

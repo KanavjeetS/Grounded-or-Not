@@ -20,9 +20,10 @@ SUITE_SCHEMA = {
     "properties": {
         "name": {"type": "string", "minLength": 1, "pattern": r"^[^\x00-\x1f]+$"},
         "policy": {"type": "string", "minLength": 1, "pattern": r"\S"},
-        "label_provenance": {"type": "object", "required": ["dataset_id", "adjudication_artifact_sha256", "reviewed_claims", "answer_labels_included"],
+        "label_provenance": {"type": "object", "required": ["dataset_id", "split", "adjudication_artifact_sha256", "reviewed_claims", "answer_labels_included"],
                              "properties": {
                                  "dataset_id": {"type": "string", "pattern": r"^sha256:[0-9a-f]{64}$"},
+                                 "split": {"enum": ["fitting", "calibration", "held_out"]},
                                  "adjudication_artifact_sha256": {"type": "string", "pattern": r"^sha256:[0-9a-f]{64}$"},
                                  "reviewed_claims": {"type": "integer", "minimum": 1},
                                  "answer_labels_included": {"const": False},

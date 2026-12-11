@@ -14,7 +14,7 @@ type Evaluation = {
   suite: string;
   suite_sha256?: string;
   verifier_pipeline?: string;
-  label_provenance?: { dataset_id: string; adjudication_artifact_sha256: string; reviewed_claims: number; answer_labels_included: false };
+  label_provenance?: { dataset_id: string; split: string; adjudication_artifact_sha256: string; reviewed_claims: number; answer_labels_included: false };
   statistical_scope: string;
   metrics: Metrics;
   domains: Record<string, Metrics>;
@@ -85,7 +85,7 @@ export default function EvaluationPanel() {
       {result.claim_metrics ? <section className="scenario"><strong>Exact-span claim evaluation</strong><p className="sub">Complete annotations cover {percent(result.claim_metrics.claim_annotation_coverage)} of cases. Span precision {percent(result.claim_metrics.claim_span_precision)} · span recall {percent(result.claim_metrics.claim_span_recall)} · label accuracy {percent(result.claim_metrics.claim_label_accuracy)}.</p><p className="sub">Contradicted recall {percent(result.claim_metrics.per_label.CONTRADICTED?.recall ?? null)} (95% Wilson CI {interval(result.claim_metrics.per_label.CONTRADICTED?.recall_ci_95)}) · condition-omitted recall {percent(result.claim_metrics.per_label.CONDITION_OMITTED?.recall ?? null)} (95% Wilson CI {interval(result.claim_metrics.per_label.CONDITION_OMITTED?.recall_ci_95)}). Material-claim labels cover {percent(result.claim_metrics.material_claim_label_coverage)}; material-claim precision {percent(result.claim_metrics.material_claim_precision)} · recall {percent(result.claim_metrics.material_claim_recall)} (95% Wilson CI {interval(result.claim_metrics.material_claim_recall_ci_95)}). Missing and extra claim spans are counted as errors.</p></section>
         : <p className="sub">Claim-level precision, recall, and span metrics are unavailable: this suite has no complete exact-span claim annotations.</p>}
       {result.suite_sha256 && <p className="sub">Suite digest · <code>{result.suite_sha256}</code>{result.verifier_pipeline && ` · Verifier ${result.verifier_pipeline}`}</p>}
-      {result.label_provenance && <p className="sub">Reviewed data · {result.label_provenance.reviewed_claims} claims · dataset <code>{result.label_provenance.dataset_id}</code> · adjudication <code>{result.label_provenance.adjudication_artifact_sha256}</code></p>}
+      {result.label_provenance && <p className="sub">Reviewed data · {result.label_provenance.reviewed_claims} claims · {result.label_provenance.split.replace('_', ' ')} split · dataset <code>{result.label_provenance.dataset_id}</code> · adjudication <code>{result.label_provenance.adjudication_artifact_sha256}</code></p>}
       {result.gates?.map(gate => <p key={gate.gate} className={gate.passed ? 'gate-pass' : 'error'}>{gate.passed ? 'Passed' : 'Failed'} · {gate.gate.replaceAll('_', ' ')} · {gate.gate === 'min_material_violation_answers' ? `${gate.measured ?? '—'} / ${gate.threshold}` : `${percent(gate.measured)} / ${percent(gate.threshold)}`}{gate.reason && ` · ${gate.reason}`}</p>)}
       <details><summary>Results by domain</summary>{Object.entries(result.domains).map(([domain, metrics]) => {
         const claimMetrics = result.claim_metrics_by_domain[domain];

@@ -4,7 +4,7 @@ import { parseJsonStrict } from './contracts/json';
 const LABELS = ['SUPPORTED', 'CONDITION_OMITTED', 'CONTRADICTED', 'UNSUPPORTED', 'OFF_TOPIC', 'NOT_CHECKWORTHY', 'ABSTAIN'] as const;
 type Label = typeof LABELS[number];
 type Claim = { case_id: string; claim_id: string; claim_text: string; answer?: string; answer_span?: [number, number]; question?: string; domain?: string };
-type Dataset = { dataset_id: string; claims: Claim[]; policy?: string };
+type Dataset = { dataset_id: string; claims: Claim[]; policy?: string; split?: 'fitting' | 'calibration' | 'held_out' };
 type SavedLabel = { case_id: string; claim_id: string; claim_sha256: string; label: Label; rationale?: string; policy_citations?: string[] };
 type LabelSet = { schema_version: '1.0'; dataset_id: string; reviewer_id: string; labels: SavedLabel[] };
 type ReviewerNotes = { rationale: string; policy_citations: string };
@@ -20,10 +20,11 @@ function parseDataset(value: unknown): Claim[] {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Dataset must be a JSON object.');
   const dataset = value as Record<string, unknown>;
   const datasetKeys = Object.keys(dataset).sort().join(',');
-  if (!['claims,schema_version', 'claims,policy,schema_version'].includes(datasetKeys) || dataset.schema_version !== '1.0') {
-    throw new Error('Dataset must contain schema_version "1.0", claims, and optional policy.');
+  if (!['claims,schema_version', 'claims,policy,schema_version', 'claims,policy,schema_version,split'].includes(datasetKeys) || dataset.schema_version !== '1.0') {
+    throw new Error('Dataset must contain schema_version "1.0", claims, policy, and optional split.');
   }
   if ('policy' in dataset && (typeof dataset.policy !== 'string' || !dataset.policy.trim())) throw new Error('Dataset policy must be nonempty text.');
+  if ('split' in dataset && !['fitting', 'calibration', 'held_out'].includes(String(dataset.split))) throw new Error('Dataset split must be fitting, calibration, or held_out.');
   if (!Array.isArray(dataset.claims) || dataset.claims.length < 1 || dataset.claims.length > 100_000) {
     throw new Error('Dataset must contain between 1 and 100,000 claims.');
   }
@@ -133,7 +134,9 @@ export default function ReviewAnnotation() {
       const parsed = parseJsonStrict(text) as Record<string, unknown>;
       const claims = parseDataset(parsed);
       const datasetId = `sha256:${await sha256(bytes)}`;
-      if (current === loadId.current) setDataset({ dataset_id: datasetId, claims, ...(typeof parsed.policy === 'string' ? { policy: parsed.policy } : {}) });
+      if (current === loadId.current) setDataset({ dataset_id: datasetId, claims,
+        ...(typeof parsed.policy === 'string' ? { policy: parsed.policy } : {}),
+        ...(parsed.split === 'fitting' || parsed.split === 'calibration' || parsed.split === 'held_out' ? { split: parsed.split } : {}) });
     } catch (cause) {
       if (current === loadId.current) setError(cause instanceof Error ? cause.message : 'Unable to load the frozen claim dataset.');
     } finally {
@@ -276,6 +279,7 @@ export default function ReviewAnnotation() {
       {completed > 0 && completed < (dataset?.claims.length ?? 0) && <button type="button" disabled={busy || !reviewerId.trim()} onClick={downloadProgress}>Download progress ({completed})</button>}
       {dataset && <button type="button" disabled={busy} onClick={resetReview}>Reset review</button>}
       {dataset && <p className="sub">Frozen dataset · <code>{dataset.dataset_id}</code></p>}
+      {dataset?.split && <p className="sub">Evaluation split · <strong>{dataset.split.replace('_', ' ')}</strong></p>}
       {error && <p className="error" role="alert">{error}</p>}
       {status && <p role="status" className="gate-pass">{status}</p>}
     </form>
@@ -322,6 +326,7 @@ export default function ReviewAnnotation() {
     <details><summary>Dataset format</summary><pre>{`{
   "schema_version": "1.0",
   "policy": "Frozen policy text used for this review.",
+  "split": "held_out",
   "claims": [
     { "case_id": "case-001", "claim_id": "claim-1", "claim_text": "Returns are accepted within 14 days.",
       "answer": "Returns are accepted within 14 days.", "answer_span": [0, 36], "domain": "returns" }

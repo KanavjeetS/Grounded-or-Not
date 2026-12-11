@@ -914,6 +914,7 @@ def compile_review_evaluation(
     typer.echo(json.dumps({"suite": name, "cases": len(suite["cases"]),
                            "reviewed_claims": suite["label_provenance"]["reviewed_claims"],
                            "dataset_id": suite["label_provenance"]["dataset_id"],
+                           "split": suite["label_provenance"]["split"],
                            "answer_labels_included": False}))
 
 

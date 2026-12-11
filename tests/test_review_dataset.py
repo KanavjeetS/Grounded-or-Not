@@ -13,7 +13,7 @@ from grounded.review_dataset import build_claim_evaluation_suite
 
 
 def fixture_data():
-    dataset = {"schema_version": "1.0", "policy": "Refund policy", "claims": [
+    dataset = {"schema_version": "1.0", "policy": "Refund policy", "split": "held_out", "claims": [
         {"case_id": "case-1", "claim_id": "claim-1", "claim_text": "No refund.",
          "answer": "No refund. We can help.", "answer_span": [0, 10], "question": "Can I get a refund?", "domain": "refunds"},
         {"case_id": "case-1", "claim_id": "claim-2", "claim_text": "We can help.",
@@ -34,6 +34,7 @@ def test_compile_adjudicated_labels_into_claim_only_suite_without_answer_gold():
     _, dataset_bytes, artifact = fixture_data()
     suite = build_claim_evaluation_suite(dataset_bytes, artifact, name="Frozen refund review")
     assert suite["label_provenance"]["answer_labels_included"] is False
+    assert suite["label_provenance"]["split"] == "held_out"
     assert suite["cases"] == [{
         "id": "case-1", "answer": "No refund. We can help.", "expected_claims": [
             {"answer_span": [0, 10], "verdict": "CONTRADICTED"},
@@ -76,6 +77,14 @@ def test_compiler_rejects_duplicate_exact_spans_and_oversized_datasets():
         build_claim_evaluation_suite(dataset_bytes, artifact, name="duplicate-span")
     with pytest.raises(ValueError, match="20 MB or smaller"):
         build_claim_evaluation_suite(b" " * (20 * 1024 * 1024 + 1), artifact, name="oversized")
+
+
+def test_compiler_requires_split_assignment_before_annotation():
+    dataset, _, artifact = fixture_data()
+    del dataset["split"]
+    dataset_bytes = (json.dumps(dataset, separators=(",", ":")) + "\n").encode()
+    with pytest.raises(ValueError, match="declare split"):
+        build_claim_evaluation_suite(dataset_bytes, artifact, name="unassigned-split")
 
 
 def test_compiler_rejects_policy_citations_absent_from_frozen_policy():
@@ -147,6 +156,7 @@ def test_compile_review_eval_cli_writes_suite_and_refuses_to_overwrite(tmp_path)
     suite = yaml.safe_load(out_path.read_text(encoding="utf-8"))
     assert len(suite["cases"]) == 1 and suite["cases"][0].get("expected_answer") is None
     assert json.loads(result.stdout)["answer_labels_included"] is False
+    assert json.loads(result.stdout)["split"] == "held_out"
     evaluated = CliRunner().invoke(app, ["eval", str(out_path), "--format", "json"])
     assert evaluated.exit_code == 10
     evaluation = json.loads(evaluated.stdout)

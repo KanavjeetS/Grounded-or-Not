@@ -11,7 +11,7 @@ test('shows material label coverage, domain metrics and gate failure reason', as
     per_label: { CONTRADICTED: { precision: 1, recall: 1, recall_ci_95: [0.2, 1], f1: 1 }, CONDITION_OMITTED: { precision: 0, recall: 0, recall_ci_95: [0, 0.8], f1: 0 } },
     material_claim_recall_ci_95: [0.2, 1] };
   await page.route('**/v1/eval', route => route.fulfill({ json: { suite: 'sample', suite_sha256: 'a'.repeat(64), verifier_pipeline: '0.26.0-test',
-    label_provenance: { dataset_id: `sha256:${'b'.repeat(64)}`, adjudication_artifact_sha256: `sha256:${'c'.repeat(64)}`, reviewed_claims: 3, answer_labels_included: false },
+    label_provenance: { dataset_id: `sha256:${'b'.repeat(64)}`, split: 'held_out', adjudication_artifact_sha256: `sha256:${'c'.repeat(64)}`, reviewed_claims: 3, answer_labels_included: false },
     statistical_scope: 'sample', metrics,
     domains: { refunds: metrics }, claim_metrics: claimMetrics, claim_metrics_by_domain: { refunds: claimMetrics },
     cases: [{ id: 'case-claim', status: 'passed', evaluation_scope: 'claims_only', actual_answer: 'NEEDS_REVIEW', reasons: [] }], gates: [{ gate: 'min_material_violation_answers', threshold: 300, measured: 1,
@@ -22,6 +22,7 @@ test('shows material label coverage, domain metrics and gate failure reason', as
   await expect(page.getByText('Explicit material-violation labels: 1 / 2.', { exact: false })).toBeVisible();
   await expect(page.getByText('Verifier 0.26.0-test', { exact: false })).toBeVisible();
   await expect(page.getByText('Reviewed data · 3 claims', { exact: false })).toBeVisible();
+  await expect(page.getByText('held out split', { exact: false })).toBeVisible();
   await expect(page.getByText('Claims only', { exact: true })).toBeVisible();
   await expect(page.getByText('Every evaluated answer needs an explicit material-violation label.', { exact: false })).toBeVisible();
   await expect(page.getByText('1 / 300', { exact: false })).toBeVisible();

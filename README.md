@@ -192,6 +192,7 @@ To create reviewer labels in the dashboard, freeze a dataset JSON file and uploa
 {
   "schema_version": "1.0",
   "policy": "Returns are accepted within 14 days when the item is unused.",
+  "split": "held_out",
   "claims": [{
     "case_id": "case-001",
     "claim_id": "c1",
@@ -205,6 +206,8 @@ To create reviewer labels in the dashboard, freeze a dataset JSON file and uploa
 ```
 
 `answer_span` is a half-open `[start, end]` span into `answer`; the substring must exactly equal `claim_text`. The policy, answer, span, question, and domain are part of the same frozen bytes. Each reviewer loads the same exact file, assigns one of the seven claim labels, and downloads a label-set JSON file. Optional rationales and policy clause citations travel with each label through comparison and adjudication. Citations remain reviewer-supplied text and are not verified against a clause tree or source span. The dashboard shows the policy and the distinctions from [the label guide](eval/LABEL_GUIDE.md), including why missing support alone is not contradiction and when to abstain. It computes `dataset_id` from the exact uploaded bytes and `claim_sha256` from each exact UTF-8 `claim_text`; changing file whitespace or line endings changes the dataset ID. Use **Download progress** for a partial label set, then upload that file under **Resume from progress file** after reloading the same dataset. Resuming checks the dataset digest, reviewer ID, claim IDs, and claim-text hashes before restoring labels and notes. The reviewer ID locks after the first label and can only be changed by resetting the review. The queue supports keyboard keys `1` through `7` for labels and left/right arrows to move between claims. Legacy claim-only files without `policy`, `answer`, and `answer_span` remain labelable for agreement studies but cannot be compiled into an exact-span evaluation suite. The application does not authenticate reviewer identity or enforce that reviews are independent; arrange those controls outside the browser session.
+
+The split is frozen before review as `fitting`, `calibration`, or `held_out`, and is included in the dataset digest and evaluation report. Reviewer citation strings must occur verbatim in the frozen policy when it is present; this confirms presence only, not relevance or correctness.
 
 After two reviewers have complete coverage and disagreements are adjudicated, compile labels into a claim-only evaluation suite:
 

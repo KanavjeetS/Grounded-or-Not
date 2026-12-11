@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test';
 test('labels a frozen dataset with keyboard controls and exports core-compatible hashes', async ({ page }) => {
   const firstText = 'Unused items can be returned within fourteen days.';
   const secondText = 'Clearance items are final sale. 📦';
-  const datasetText = JSON.stringify({ schema_version: '1.0', policy: '§2.1 Unused items may be returned within fourteen days. §4.3 Clearance items are final sale.', claims: [
+  const datasetText = JSON.stringify({ schema_version: '1.0', policy: '§2.1 Unused items may be returned within fourteen days. §4.3 Clearance items are final sale.', split: 'held_out', claims: [
     { case_id: 'case-1', claim_id: 'c1', claim_text: firstText, answer: `📦 ${firstText}`, answer_span: [2, 2 + [...firstText].length] },
     { case_id: 'case-1', claim_id: 'c2', claim_text: secondText, answer: secondText, answer_span: [0, [...secondText].length] },
   ] });
@@ -17,6 +17,7 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
   });
   await expect(page.getByText('CLAIM 1 OF 2')).toBeVisible();
   await expect(page.getByText('FROZEN POLICY TEXT', { exact: true })).toBeVisible();
+  await expect(page.getByText('Evaluation split · held out', { exact: false })).toBeVisible();
   await expect(page.locator('.annotation-answer mark')).toHaveText(firstText);
   await page.getByText('Label definitions').click();
   await expect(page.getByText('Do not infer contradiction from silence.', { exact: false })).toBeVisible();
