@@ -76,6 +76,15 @@ test('rejects duplicate JSON keys and duplicate claim identities', async ({ page
     })),
   });
   await expect(page.getByRole('alert')).toContainText('Duplicate claim ID');
+  await page.locator('#review-dataset').setInputFiles({
+    name: 'duplicate-spans.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+      schema_version: '1.0', policy: 'Frozen.', claims: [
+        { case_id: 'case-1', claim_id: 'c1', claim_text: 'First.', answer: 'First.', answer_span: [0, 6] },
+        { case_id: 'case-1', claim_id: 'c2', claim_text: 'First.', answer: 'First.', answer_span: [0, 6] },
+      ],
+    })),
+  });
+  await expect(page.getByRole('alert')).toContainText('Duplicate answer span');
 });
 
 test('saves partial progress and resumes only against the same reviewer and dataset', async ({ page }) => {

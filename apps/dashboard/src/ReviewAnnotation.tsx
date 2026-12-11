@@ -27,6 +27,7 @@ function parseDataset(value: unknown): Claim[] {
     throw new Error('Dataset must contain between 1 and 100,000 claims.');
   }
   const seen = new Set<string>();
+  const seenSpans = new Set<string>();
   return dataset.claims.map((value, index) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Claim ${index + 1} must be an object.`);
     const row = value as Record<string, unknown>;
@@ -35,7 +36,7 @@ function parseDataset(value: unknown): Claim[] {
     if (required.some(key => !(key in row)) || Object.keys(row).some(key => ![...required, ...optional].includes(key))
       || typeof row.case_id !== 'string' || !ID_PATTERN.test(row.case_id)
       || typeof row.claim_id !== 'string' || !ID_PATTERN.test(row.claim_id)
-      || typeof row.claim_text !== 'string' || !row.claim_text.trim() || row.claim_text.length > 10_000) {
+      || typeof row.claim_text !== 'string' || !row.claim_text.trim() || [...row.claim_text].length > 10_000) {
       throw new Error(`Claim ${index + 1} must have valid case_id, claim_id, and claim_text fields.`);
     }
     if (('answer' in row) !== ('answer_span' in row)) throw new Error(`Claim ${index + 1} must provide answer and answer_span together.`);
@@ -44,6 +45,11 @@ function parseDataset(value: unknown): Claim[] {
       || row.answer_span[0] < 0 || row.answer_span[0] >= row.answer_span[1] || row.answer_span[1] > [...row.answer].length
       || [...row.answer].slice(row.answer_span[0], row.answer_span[1]).join('') !== row.claim_text)) {
       throw new Error(`Claim ${index + 1} text must exactly match its half-open answer_span.`);
+    }
+    if (typeof row.answer === 'string' && Array.isArray(row.answer_span)) {
+      const spanKey = JSON.stringify([row.case_id, ...row.answer_span]);
+      if (seenSpans.has(spanKey)) throw new Error(`Duplicate answer span for case ${row.case_id}.`);
+      seenSpans.add(spanKey);
     }
     for (const field of ['question', 'domain'] as const) {
       if (field in row && (typeof row[field] !== 'string' || !row[field].trim())) throw new Error(`Claim ${index + 1} has an invalid ${field}.`);

@@ -10,6 +10,7 @@ from grounded.serialization import load_json
 
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}")
+MAX_DATASET_BYTES = 20 * 1024 * 1024
 
 
 def build_claim_evaluation_suite(
@@ -27,6 +28,8 @@ def build_claim_evaluation_suite(
         raise ValueError("Evaluation suite name must be nonempty and contain no control characters.")
     if not isinstance(dataset_bytes, bytes):
         raise ValueError("Frozen claim dataset must be supplied as exact file bytes.")
+    if len(dataset_bytes) > MAX_DATASET_BYTES:
+        raise ValueError("Frozen claim dataset must be 20 MB or smaller.")
     try:
         dataset = load_json(dataset_bytes.decode("utf-8"))
     except (UnicodeError, ValueError) as error:
@@ -48,6 +51,7 @@ def build_claim_evaluation_suite(
 
     source: dict[tuple[str, str], dict[str, Any]] = {}
     by_case: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    answer_spans: set[tuple[str, int, int]] = set()
     for index, item in enumerate(claims):
         required = {"case_id", "claim_id", "claim_text", "answer", "answer_span"}
         allowed = required | {"question", "domain"}
@@ -64,6 +68,10 @@ def build_claim_evaluation_suite(
         if (not isinstance(span, list) or len(span) != 2 or type(span[0]) is not int or type(span[1]) is not int
                 or span[0] < 0 or span[0] >= span[1] or span[1] > len(answer) or answer[span[0]:span[1]] != text):
             raise ValueError(f"Claim {case_id}/{claim_id} text must exactly match its half-open answer_span.")
+        span_identity = (case_id, span[0], span[1])
+        if span_identity in answer_spans:
+            raise ValueError(f"Duplicate exact answer_span in case {case_id}: {span}.")
+        answer_spans.add(span_identity)
         for field in ("question", "domain"):
             if field in item and (not isinstance(item[field], str) or not item[field].strip()):
                 raise ValueError(f"Claim {case_id}/{claim_id} has an invalid {field}.")

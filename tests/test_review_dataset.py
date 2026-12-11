@@ -57,6 +57,23 @@ def test_claim_only_evaluation_omits_answer_metrics_and_keeps_claim_metrics(monk
     assert result["cases"][0]["evaluation_scope"] == "claims_only"
 
 
+def test_compiler_rejects_duplicate_exact_spans_and_oversized_datasets():
+    dataset, _, _ = fixture_data()
+    dataset["claims"][1] = {**dataset["claims"][0], "claim_id": "claim-2"}
+    dataset_bytes = (json.dumps(dataset, separators=(",", ":")) + "\n").encode()
+    digest = "sha256:" + sha256(dataset_bytes).hexdigest()
+    label_rows = [{"case_id": "case-1", "claim_id": item["claim_id"],
+                   "claim_sha256": sha256(item["claim_text"].encode()).hexdigest(), "label": "CONTRADICTED"}
+                  for item in dataset["claims"]]
+    left = {"schema_version": "1.0", "dataset_id": digest, "reviewer_id": "reviewer-a", "labels": label_rows}
+    right = {**left, "reviewer_id": "reviewer-b", "labels": [dict(item) for item in label_rows]}
+    artifact = adjudicate_reviews(left, right, "adjudicator-c", [])
+    with pytest.raises(ValueError, match="Duplicate exact answer_span"):
+        build_claim_evaluation_suite(dataset_bytes, artifact, name="duplicate-span")
+    with pytest.raises(ValueError, match="20 MB or smaller"):
+        build_claim_evaluation_suite(b" " * (20 * 1024 * 1024 + 1), artifact, name="oversized")
+
+
 @pytest.mark.parametrize("mutation, message", [
     ("dataset_digest", "different exact dataset digest"),
     ("claim_text", "Claim text digest differs"),
