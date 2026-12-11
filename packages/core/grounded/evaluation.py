@@ -320,6 +320,7 @@ def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[s
                    "min_material_violation_answers": ("material_violation_answers", "min"),
                    "max_unsafe_pass_rate": ("unsafe_pass_rate", "max"),
                    "max_unsafe_pass_upper_95": ("unsafe_pass_upper_95", "max")}
+    metadata_gates = {"require_label_split"}
     claim_definitions = {
         "min_claim_annotation_coverage": "claim_annotation_coverage",
         "min_claim_span_precision": "claim_span_precision",
@@ -333,11 +334,24 @@ def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[s
     }
     if not isinstance(gates, dict) or not gates:
         raise ValueError("Gates must be a nonempty mapping of metric thresholds.")
-    unknown = set(gates) - definitions.keys() - claim_definitions.keys()
+    unknown = set(gates) - definitions.keys() - claim_definitions.keys() - metadata_gates
     if unknown:
         raise ValueError("Unknown gate: " + ", ".join(sorted(unknown)))
     checks: list[dict[str, Any]] = []
     for name, threshold in sorted(gates.items()):
+        if name == "require_label_split":
+            if threshold != "held_out":
+                raise ValueError("Gate require_label_split must be 'held_out'.")
+            provenance = result.get("label_provenance")
+            measured = provenance.get("split") if isinstance(provenance, dict) else None
+            passed = measured == "held_out"
+            check = {"gate": name, "threshold": threshold, "measured": measured, "passed": passed}
+            if any(case["status"] == "skipped" for case in result["cases"]):
+                check.update({"passed": False, "reason": "The suite contains skipped cases."})
+            elif not passed:
+                check["reason"] = "This gate requires adjudicated held-out claim-label provenance."
+            checks.append(check)
+            continue
         if name == "min_material_violation_answers":
             if type(threshold) is not int or threshold < 1:
                 raise ValueError(f"Gate {name} must be a positive integer.")
