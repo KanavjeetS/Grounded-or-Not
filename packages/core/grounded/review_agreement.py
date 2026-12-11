@@ -135,11 +135,11 @@ def compare_reviews(left: dict[str, Any], right: dict[str, Any]) -> dict[str, An
             continue
         disagreement: dict[str, Any] = {**item_id(key), "claim_sha256": a[key]["claim_sha256"],
                                         "left": a[key]["label"], "right": b[key]["label"]}
-        for side, item in (("left", a[key]), ("right", b[key])):
-            if "rationale" in item:
-                disagreement[f"{side}_rationale"] = item["rationale"]
-            if "policy_citations" in item:
-                disagreement[f"{side}_policy_citations"] = item["policy_citations"]
+        for side, claim_label in (("left", a[key]), ("right", b[key])):
+            if "rationale" in claim_label:
+                disagreement[f"{side}_rationale"] = claim_label["rationale"]
+            if "policy_citations" in claim_label:
+                disagreement[f"{side}_policy_citations"] = claim_label["policy_citations"]
         disagreements.append(disagreement)
     result = {"schema_version": "1.0", "dataset_id": left["dataset_id"],
             "reviewers": [left["reviewer_id"], right["reviewer_id"]], "paired_claims": count,
@@ -175,16 +175,16 @@ def compare_reviews(left: dict[str, Any], right: dict[str, Any]) -> dict[str, An
             first, second = answer_a[case_id], answer_b[case_id]
             if first["label"] == second["label"] and first["material_violation"] == second["material_violation"]:
                 continue
-            item: dict[str, Any] = {"case_id": case_id, "answer_sha256": first["answer_sha256"],
-                                    "left": first["label"], "right": second["label"],
-                                    "left_material_violation": first["material_violation"],
-                                    "right_material_violation": second["material_violation"]}
+            answer_disagreement: dict[str, Any] = {"case_id": case_id, "answer_sha256": first["answer_sha256"],
+                                                   "left": first["label"], "right": second["label"],
+                                                   "left_material_violation": first["material_violation"],
+                                                   "right_material_violation": second["material_violation"]}
             for side, source in (("left", first), ("right", second)):
                 if "rationale" in source:
-                    item[f"{side}_rationale"] = source["rationale"]
+                    answer_disagreement[f"{side}_rationale"] = source["rationale"]
                 if "policy_citations" in source:
-                    item[f"{side}_policy_citations"] = source["policy_citations"]
-            answer_disagreements.append(item)
+                    answer_disagreement[f"{side}_policy_citations"] = source["policy_citations"]
+            answer_disagreements.append(answer_disagreement)
         case_ids_a = {key[0] for key in a}
         case_ids_b = {key[0] for key in b}
         result.update({"paired_answers": answer_count,
@@ -343,33 +343,33 @@ def adjudicate_reviews(
                                for item in [*answer_a.values(), *answer_b.values()])
         for case_id in sorted(answer_a):
             first, second = answer_a[case_id], answer_b[case_id]
-            decision = indexed_answer_decisions.get(case_id)
-            label = decision["label"] if decision else first["label"]
-            material_violation = decision["material_violation"] if decision else first["material_violation"]
+            answer_decision = indexed_answer_decisions.get(case_id)
+            label = answer_decision["label"] if answer_decision else first["label"]
+            material_violation = answer_decision["material_violation"] if answer_decision else first["material_violation"]
             reviewer_labels = {
                 reviewer_ids[0]: {"label": first["label"], "material_violation": first["material_violation"]},
                 reviewer_ids[1]: {"label": second["label"], "material_violation": second["material_violation"]},
             }
-            reviewed: dict[str, Any] = {
+            reviewed_answer: dict[str, Any] = {
                 "case_id": case_id, "answer_sha256": first["answer_sha256"],
                 "reviewer_labels": reviewer_labels, "final_label": label,
                 "final_material_violation": material_violation,
-                "resolution": "adjudicated" if decision else "reviewer_consensus",
+                "resolution": "adjudicated" if answer_decision else "reviewer_consensus",
             }
             if has_answer_notes:
-                reviewed["reviewer_annotations"] = {
+                reviewed_answer["reviewer_annotations"] = {
                     reviewer_id: {field: source[field] for field in ("rationale", "policy_citations") if field in source}
                     for reviewer_id, source in ((reviewer_ids[0], first), (reviewer_ids[1], second))
                 }
-            reviewed_answers.append(reviewed)
+            reviewed_answers.append(reviewed_answer)
             final_answer_labels.append({"case_id": case_id, "answer_sha256": first["answer_sha256"],
                                         "label": label, "material_violation": material_violation})
-            if decision:
+            if answer_decision:
                 answer_adjudications.append({
                     "case_id": case_id, "answer_sha256": first["answer_sha256"],
                     "reviewer_labels": [reviewer_labels[reviewer_ids[0]], reviewer_labels[reviewer_ids[1]]],
                     "adjudicated_label": label, "adjudicated_material_violation": material_violation,
-                    "rationale": decision["rationale"],
+                    "rationale": answer_decision["rationale"],
                 })
         artifact.update({"reviewed_answers": reviewed_answers, "final_answer_labels": final_answer_labels,
                          "answer_adjudications": answer_adjudications})
