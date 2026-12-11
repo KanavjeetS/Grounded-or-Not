@@ -153,6 +153,7 @@ jobs:
           output-format: json
           output-file: artifacts/api-image.grype.json
       - name: Scan dashboard image for high-severity vulnerabilities
+        if: always()
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           sbom: artifacts/dashboard-image.spdx.json
@@ -160,6 +161,32 @@ jobs:
           severity-cutoff: high
           output-format: json
           output-file: artifacts/dashboard-image.grype.json
+      - name: Summarize high-severity image findings
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          for path in sorted(Path("artifacts").glob("*.grype.json")):
+              report = json.loads(path.read_text(encoding="utf-8"))
+              findings = [
+                  match for match in report.get("matches", [])
+                  if match.get("vulnerability", {}).get("severity", "").lower() in {"high", "critical"}
+              ]
+              print(f"{path.name}: {len(findings)} high or critical findings")
+              for match in findings:
+                  vulnerability = match.get("vulnerability", {})
+                  package = match.get("artifact", {})
+                  fixes = vulnerability.get("fix", {}).get("versions", [])
+                  print(
+                      f"  {vulnerability.get('severity', 'unknown')} "
+                      f"{vulnerability.get('id', 'unknown-id')}: "
+                      f"{package.get('name', 'unknown-package')} "
+                      f"{package.get('version', 'unknown-version')}; "
+                      f"fixed in {', '.join(fixes) if fixes else 'no fixed version reported'}"
+                  )
+          PY
       - name: Upload container vulnerability reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
