@@ -45,9 +45,13 @@ with GroundedClient("http://127.0.0.1:18091", timeout=30) as client:
     print(report.answer_verdict)
 ```
 
-The TypeScript SDK is under [`packages/sdk-typescript`](packages/sdk-typescript). It uses Node's Fetch API and generated request/report types, validates both sides of the wire contract, accepts custom headers for an upstream gateway, and deliberately does not retry verification POSTs. From that directory run `npm ci`, `npm test`, and `npm pack`; install the resulting tarball in a Node.js 22+ application. Both SDKs call `/v1/verify`, `/health/live`, and `/health/ready`. The local API currently provides no authentication; a caller-supplied header only has meaning when an authenticated gateway is configured in front of it. Liveness reports only whether the process can answer; readiness reports runtime state and does not indicate that the verifier has production quality or that deployment gates have passed.
+The TypeScript SDK is under [`packages/sdk-typescript`](packages/sdk-typescript). It uses Node's Fetch API and generated request/report types, validates both sides of the wire contract, accepts custom headers for an upstream gateway, and deliberately does not retry verification POSTs. From that directory run `npm ci`, `npm test`, and `npm pack`; install the resulting tarball in a Node.js 22+ application. Both SDKs call `/v1/verify`, `/health/live`, and `/health/ready`. The API supports an optional shared bearer key for a single-tenant deployment; SDK callers can pass it through custom `Authorization` headers. Liveness reports only whether the process can answer; readiness reports runtime state and does not indicate that the verifier has production quality or that deployment gates have passed.
 
 Every local API response includes `X-Request-ID`. A valid caller-supplied ID is echoed; otherwise the API generates a safe opaque value. The Python `GroundedAPIError.request_id` and TypeScript `GroundedAPIError.requestId` expose it when the API returns an HTTP error. Routes can read the same value from request state for structured logging.
+
+### Optional API key
+
+Set `GROUNDED_API_KEY` to a randomly generated 32–512 character URL-safe secret to require `Authorization: Bearer <key>` on API routes. Liveness and readiness probes remain public. `grounded serve` refuses non-loopback binds without a configured key. Store the key in a secret manager and rotate it through deployment configuration; this shared-key guard provides no user identity, per-key scopes, or tenant isolation. Use an authenticated gateway or a full identity integration for multi-user deployments.
 
 ### Optional Tier A clause proposals
 
@@ -94,7 +98,7 @@ docker compose exec api grounded doctor
 
 Open `http://127.0.0.1:18080`. Override the dashboard port with `GROUNDED_DASHBOARD_PORT` if needed. The API is reachable only through the dashboard proxy; only the dashboard port is published, bound to loopback. The containers run as non-root users with read-only root filesystems, dropped Linux capabilities, a no-new-privileges setting, bounded request bodies, and capped JSON-file logs. The API has no external network egress in this Compose profile. Local policy history is stored in the named `policy-store` volume; `docker compose down` preserves it. The Python CLI is installed in the API image and can be run with `docker compose exec api grounded ...` for files already available in that container.
 
-This profile is for a single local operator. The API has no authentication or tenant isolation, so do not publish the port or place this stack on an untrusted network. It is not the PRD's production SaaS/VPC deployment; the verification core still reports its documented review/abstention limitations.
+This profile is for a single local operator. The API supports an optional shared bearer key but has no tenant isolation, so do not publish its port or place this stack on an untrusted network without an authenticated gateway. It is not the PRD's production SaaS/VPC deployment; the verification core still reports its documented review/abstention limitations.
 
 For CI, `grounded check` supports `--format json` (the default), `table`, `junit`, and `sarif`. JUnit contains one test for the answer. SARIF includes findings and, where the claim span is verified, Unicode-code-point locations in the answer file; abstentions are marked for review. JUnit and SARIF messages do not embed the policy or answer text, but SARIF includes the answer file path.
 

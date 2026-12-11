@@ -1,6 +1,7 @@
 """Command line access to the sample report."""
 
 import json
+from ipaddress import ip_address
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version as package_version
 import os
@@ -129,8 +130,15 @@ def serve(
 ) -> None:
     """Run the local development API for the dashboard and clients."""
     try:
+        if host.lower() != "localhost":
+            try:
+                is_loopback = ip_address(host).is_loopback
+            except ValueError:
+                is_loopback = False
+            if not is_loopback and not os.environ.get("GROUNDED_API_KEY"):
+                raise RuntimeError("Non-loopback binds require GROUNDED_API_KEY; use a random key of at least 32 URL-safe characters.")
         _run_local_api(host, port, use_tier_a)
-    except (OSError, RuntimeError) as error:
+    except (OSError, RuntimeError, ValueError) as error:
         typer.echo(f"Unable to start the local API: {error}", err=True)
         raise typer.Exit(3) from error
 

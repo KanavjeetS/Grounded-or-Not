@@ -91,6 +91,25 @@ def test_serve_starts_the_api_on_the_requested_interface(monkeypatch):
     assert options == {"host": "127.0.0.1", "port": 18092, "log_level": "info"}
 
 
+def test_serve_blocks_non_loopback_bind_without_api_key(monkeypatch):
+    monkeypatch.delenv("GROUNDED_API_KEY", raising=False)
+    monkeypatch.setattr(cli, "_run_local_api", lambda *_args: pytest.fail("unexpected server start"))
+    result = CliRunner().invoke(app, ["serve", "--host", "0.0.0.0"])
+    assert result.exit_code == 3
+    assert "GROUNDED_API_KEY" in result.stderr
+    assert "simulated runtime failure" not in result.stderr
+
+
+def test_serve_allows_non_loopback_bind_when_key_is_configured(monkeypatch):
+    key = "gnd_test_key_0123456789abcdefghijkl"
+    monkeypatch.setenv("GROUNDED_API_KEY", key)
+    calls = []
+    monkeypatch.setattr(cli, "_run_local_api", lambda host, port, tier_a: calls.append((host, port, tier_a)))
+    result = CliRunner().invoke(app, ["serve", "--host", "0.0.0.0"])
+    assert result.exit_code == 0, result.output
+    assert calls == [("0.0.0.0", 18091, False)]
+
+
 def test_score_ensemble_runtime_failure_exits_three(tmp_path, monkeypatch):
     evidence = write_file(tmp_path / "evidence.txt", "Policy evidence.")
     claim = write_file(tmp_path / "claim.txt", "The claim.")

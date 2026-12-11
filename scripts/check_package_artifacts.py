@@ -25,6 +25,7 @@ REQUIRED_FILES = {
     "grounded/review-dataset.schema.json",
     "grounded/client.py",
     "grounded/request_ids.py",
+    "grounded/request_auth.py",
     "grounded/telemetry.py",
 }
 EXPECTED_SUMMARY = "Conservative policy checks for customer-support AI answers."
@@ -88,7 +89,8 @@ def main() -> int:
             "import sys; "
             "from typer.testing import CliRunner; from grounded.cli import app; "
             "from grounded.client import AsyncGroundedClient, GroundedClient; "
-            "from grounded.request_ids import RequestIDMiddleware; from grounded.telemetry import configure_telemetry; "
+            "from grounded.request_ids import RequestIDMiddleware; from grounded.request_auth import APIKeyAuthMiddleware; "
+            "from grounded.telemetry import configure_telemetry; "
             "result = CliRunner().invoke(app, ['interface']); "
             "print(result.stdout, end=''); "
             "print('\\nImported grounded from: ' + sys.modules['grounded'].__file__, file=sys.stderr); "
