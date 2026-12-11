@@ -100,7 +100,7 @@ Open `http://127.0.0.1:18080`. Override the dashboard port with `GROUNDED_DASHBO
 
 This profile is for a single local operator. The API supports an optional shared bearer key but has no tenant isolation, so do not publish its port or place this stack on an untrusted network without an authenticated gateway. It is not the PRD's production SaaS/VPC deployment; the verification core still reports its documented review/abstention limitations.
 
-The container CI job scans the built API and dashboard images with Syft and stores SPDX JSON SBOMs as a 30-day GitHub Actions artifact named `container-image-sboms`. These describe the tested images; they are not signatures or attestations for released images.
+The container CI job scans the built API and dashboard images with Syft and stores SPDX JSON SBOMs as a 30-day GitHub Actions artifact named `container-image-sboms`. Grype also scans both SBOMs and fails CI on high or critical severity findings; JSON reports are retained as `container-image-vulnerability-reports`. These describe and assess the tested images; they are not signatures or attestations for released images.
 
 For CI, `grounded check` supports `--format json` (the default), `table`, `junit`, and `sarif`. JUnit contains one test for the answer. SARIF includes findings and, where the claim span is verified, Unicode-code-point locations in the answer file; abstentions are marked for review. JUnit and SARIF messages do not embed the policy or answer text, but SARIF includes the answer file path.
 
