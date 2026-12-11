@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from re import fullmatch
+from typing import Any, Literal, NotRequired, TypedDict, cast
 from urllib.parse import urlsplit, urlunsplit
-from .contracts import GroundedVerificationReport, GroundedVerificationRequest, validate_report
+from .contracts import (
+    GroundedVerificationReport,
+    GroundedVerificationRequest,
+    validate_report,
+)
 
 
 class GroundedAPIError(RuntimeError):
@@ -31,6 +36,37 @@ class GroundedTransportError(RuntimeError):
     """The HTTP client could not complete a request to the Grounded API."""
 
 
+class GroundedReplayInputs(TypedDict):
+    """Exact inputs accepted by the local replay endpoint."""
+
+    answer: str
+    policy: str
+    question: NotRequired[str]
+    conversation: NotRequired[list["GroundedConversationTurn"]]
+    customer_context: NotRequired[dict[str, Any]]
+    use_tier_a_decomposer: NotRequired[bool]
+
+
+class GroundedConversationTurn(TypedDict):
+    """One caller-provided turn retained for deterministic local replay."""
+
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class GroundedReplayResult(TypedDict):
+    """Integrity result from a same-pipeline local replay."""
+
+    schema_version: Literal["0.1"]
+    expected_hash: str
+    actual_hash: str
+    matched: bool
+    pipeline: str
+    scope: Literal["local_current_pipeline"]
+    degraded: bool
+    replica_guarantee_verified: Literal[False]
+
+
 def _base_url(value: str) -> str:
     if not value.strip():
         raise ValueError("base_url must not be empty")
@@ -46,6 +82,38 @@ def _base_url(value: str) -> str:
 def _request_payload(request: GroundedVerificationRequest | Mapping[str, Any]) -> dict[str, Any]:
     model = GroundedVerificationRequest.model_validate(request)
     return model.model_dump(mode="json", exclude_none=True)
+
+
+def _replay_request_payload(request: GroundedReplayInputs | Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(request, Mapping):
+        raise ValueError("Replay request must be an object.")
+    allowed = {
+        "answer", "policy", "question", "customer_context", "conversation", "use_tier_a_decomposer",
+    }
+    unexpected = set(request) - allowed
+    if unexpected:
+        raise ValueError("Replay request has unsupported fields.")
+    answer = request.get("answer")
+    policy = request.get("policy")
+    if not isinstance(answer, str) or not answer or not isinstance(policy, str) or not policy:
+        raise ValueError("Replay request needs non-empty string answer and policy fields.")
+    verification_request: dict[str, Any] = {
+        "answer": answer,
+        "policy_set": policy,
+        "question": request.get("question", ""),
+    }
+    for field in ("customer_context", "conversation", "use_tier_a_decomposer"):
+        if field in request:
+            verification_request[field] = request[field]
+    model = GroundedVerificationRequest.model_validate(verification_request)
+    payload = model.model_dump(mode="json", exclude_none=True)
+    payload["policy"] = payload.pop("policy_set")
+    return payload
+
+
+def _replay_report_payload(report: GroundedVerificationReport | Mapping[str, Any]) -> dict[str, Any]:
+    candidate = report.model_dump(mode="json") if isinstance(report, GroundedVerificationReport) else report
+    return validate_report(candidate).model_dump(mode="json", exclude_unset=True)
 
 
 class GroundedClient:
@@ -82,6 +150,23 @@ class GroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_report(response)
+
+    def replay(
+        self,
+        report: GroundedVerificationReport | Mapping[str, Any],
+        request: GroundedReplayInputs | Mapping[str, Any],
+    ) -> GroundedReplayResult:
+        """Replay an exact report locally and compare its canonical identity."""
+        report_payload = _replay_report_payload(report)
+        provenance = report_payload.get("provenance")
+        if not isinstance(provenance, Mapping) or not isinstance(provenance.get("report_hash"), str):
+            raise ValueError("Replay report must include its canonical report hash.")
+        payload = {"report": report_payload, "request": _replay_request_payload(request)}
+        try:
+            response = self._http.post("v1/replay", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_replay_result(response, payload["report"])
 
     def health_ready(self) -> dict[str, Any]:
         """Return the service readiness document; readiness does not imply production readiness."""
@@ -156,6 +241,23 @@ class AsyncGroundedClient:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_report(response)
 
+    async def replay(
+        self,
+        report: GroundedVerificationReport | Mapping[str, Any],
+        request: GroundedReplayInputs | Mapping[str, Any],
+    ) -> GroundedReplayResult:
+        """Replay an exact report locally and compare its canonical identity."""
+        report_payload = _replay_report_payload(report)
+        provenance = report_payload.get("provenance")
+        if not isinstance(provenance, Mapping) or not isinstance(provenance.get("report_hash"), str):
+            raise ValueError("Replay report must include its canonical report hash.")
+        payload = {"report": report_payload, "request": _replay_request_payload(request)}
+        try:
+            response = await self._http.post("v1/replay", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_replay_result(response, payload["report"])
+
     async def health_ready(self) -> dict[str, Any]:
         try:
             response = await self._http.get("health/ready")
@@ -212,6 +314,41 @@ def _parse_report(response: Any) -> GroundedVerificationReport:
         return validate_report(body)
     except (ValueError, TypeError) as error:
         raise GroundedProtocolError(f"Grounded API returned an invalid verification report: {error}") from error
+
+
+def _parse_replay_result(response: Any, report: Mapping[str, Any]) -> GroundedReplayResult:
+    _raise_for_status(response)
+    try:
+        body = response.json()
+    except ValueError as error:
+        raise GroundedProtocolError("Grounded API returned invalid JSON from /v1/replay") from error
+    if not isinstance(body, dict):
+        raise GroundedProtocolError("Grounded API replay response must be a JSON object")
+    valid = (
+        body.get("schema_version") == "0.1"
+        and isinstance(body.get("expected_hash"), str)
+        and fullmatch(r"sha256:[0-9a-f]{64}", body["expected_hash"]) is not None
+        and isinstance(body.get("actual_hash"), str)
+        and fullmatch(r"sha256:[0-9a-f]{64}", body["actual_hash"]) is not None
+        and type(body.get("matched")) is bool
+        and isinstance(body.get("pipeline"), str)
+        and bool(body["pipeline"])
+        and body.get("scope") == "local_current_pipeline"
+        and type(body.get("degraded")) is bool
+        and body.get("replica_guarantee_verified") is False
+        and body.get("matched") == (body.get("expected_hash") == body.get("actual_hash"))
+    )
+    provenance = report.get("provenance")
+    if not isinstance(provenance, Mapping):
+        raise GroundedProtocolError("Replay report provenance is missing")
+    valid = valid and (
+        body.get("expected_hash") == provenance.get("report_hash")
+        and body.get("pipeline") == provenance.get("pipeline")
+        and body.get("degraded") == provenance.get("degraded")
+    )
+    if not valid:
+        raise GroundedProtocolError("Grounded API replay response does not match the replay contract")
+    return cast(GroundedReplayResult, body)
 
 
 def _parse_liveness(response: Any) -> dict[str, str]:

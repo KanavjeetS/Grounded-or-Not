@@ -61,6 +61,26 @@ export interface GroundedLiveness {
   service: string;
 }
 
+export interface GroundedReplayInputs {
+  answer: string;
+  policy: string;
+  question?: string;
+  conversation?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  customer_context?: Record<string, unknown>;
+  use_tier_a_decomposer?: boolean;
+}
+
+export interface GroundedReplayResult {
+  schema_version: '0.1';
+  expected_hash: string;
+  actual_hash: string;
+  matched: boolean;
+  pipeline: string;
+  scope: 'local_current_pipeline';
+  degraded: boolean;
+  replica_guarantee_verified: false;
+}
+
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 const addFormats = (formatsModule as unknown as { default: (instance: Ajv2020) => Ajv2020 }).default;
 addFormats(ajv);
@@ -99,6 +119,57 @@ export class GroundedClient {
     const body = await this.send('/v1/verify', request, options);
     if (!validateReport(body)) throw contractError('Verification report', validateReport);
     return body as GroundedVerificationReport;
+  }
+
+  async replay(
+    report: GroundedVerificationReport,
+    request: GroundedReplayInputs,
+    options: RequestOptions = {},
+  ): Promise<GroundedReplayResult> {
+    if (!validateReport(report)) throw contractError('Replay report', validateReport);
+    const expectedReportHash = report.provenance.report_hash;
+    if (typeof expectedReportHash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(expectedReportHash)) {
+      throw new GroundedContractError('Replay report must include its canonical report hash');
+    }
+    if (request === null || typeof request !== 'object' || Array.isArray(request)) {
+      throw new GroundedContractError('Replay inputs must be a JSON object');
+    }
+    const replayKeys = new Set(['answer', 'policy', 'question', 'conversation', 'customer_context', 'use_tier_a_decomposer']);
+    if (Object.keys(request).some(key => !replayKeys.has(key))) {
+      throw new GroundedContractError('Replay request contains unsupported fields');
+    }
+    const { answer, policy, question, conversation, customer_context, use_tier_a_decomposer } = request;
+    const verificationRequest: Record<string, unknown> = { answer, policy_set: policy };
+    if (question !== undefined) verificationRequest.question = question;
+    if (conversation !== undefined) verificationRequest.conversation = conversation;
+    if (customer_context !== undefined) verificationRequest.customer_context = customer_context;
+    if (use_tier_a_decomposer !== undefined) verificationRequest.use_tier_a_decomposer = use_tier_a_decomposer;
+    if (!validateRequest(verificationRequest)) throw contractError('Replay inputs', validateRequest);
+    const replayRequest: Record<string, unknown> = { answer, policy };
+    if (question !== undefined) replayRequest.question = question;
+    if (conversation !== undefined) replayRequest.conversation = conversation;
+    if (customer_context !== undefined) replayRequest.customer_context = customer_context;
+    if (use_tier_a_decomposer !== undefined) replayRequest.use_tier_a_decomposer = use_tier_a_decomposer;
+    const body = await this.send('/v1/replay', { report, request: replayRequest }, options);
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+      throw new GroundedProtocolError('Replay response must be a JSON object');
+    }
+    const result = body as Record<string, unknown>;
+    if (result.schema_version !== '0.1'
+      || typeof result.expected_hash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(result.expected_hash)
+      || typeof result.actual_hash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(result.actual_hash)
+      || typeof result.matched !== 'boolean'
+      || typeof result.pipeline !== 'string' || !result.pipeline
+      || result.scope !== 'local_current_pipeline'
+      || typeof result.degraded !== 'boolean'
+      || result.replica_guarantee_verified !== false
+      || result.matched !== (result.expected_hash === result.actual_hash)
+      || result.expected_hash !== expectedReportHash
+      || result.pipeline !== report.provenance.pipeline
+      || result.degraded !== report.provenance.degraded) {
+      throw new GroundedProtocolError('Replay response does not match the replay contract');
+    }
+    return body as GroundedReplayResult;
   }
 
   async healthReady(options: RequestOptions = {}): Promise<Record<string, unknown>> {

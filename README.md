@@ -43,9 +43,15 @@ with GroundedClient("http://127.0.0.1:18091", timeout=30) as client:
         "answer": "Refunds are reviewed within 14 days.",
     })
     print(report.answer_verdict)
+    replay = client.replay(report, {
+        "policy": "Refund requests are reviewed within 14 days.",
+        "question": "Can I get a refund?",
+        "answer": "Refunds are reviewed within 14 days.",
+    })
+    print(replay["matched"])
 ```
 
-The TypeScript SDK is under [`packages/sdk-typescript`](packages/sdk-typescript). It uses Node's Fetch API and generated request/report types, validates both sides of the wire contract, accepts custom headers for an upstream gateway, and deliberately does not retry verification POSTs. From that directory run `npm ci`, `npm test`, and `npm pack`; install the resulting tarball in a Node.js 22+ application. Both SDKs call `/v1/verify`, `/health/live`, and `/health/ready`. The API supports an optional shared bearer key for a single-tenant deployment; SDK callers can pass it through custom `Authorization` headers. When using the Vite dashboard proxy with a keyed API, set `GROUNDED_API_KEY` in both the API and Vite process environments; the proxy adds the key server-side and does not expose it to browser code. Liveness reports only whether the process can answer; readiness reports runtime state and does not indicate that the verifier has production quality or that deployment gates have passed.
+The TypeScript SDK is under [`packages/sdk-typescript`](packages/sdk-typescript). It uses Node's Fetch API and generated request/report types, validates both sides of the wire contract, accepts custom headers for an upstream gateway, and deliberately does not retry verification or replay POSTs. From that directory run `npm ci`, `npm test`, and `npm pack`; install the resulting tarball in a Node.js 22+ application. Both SDKs call `/v1/verify`, `/v1/replay`, `/health/live`, and `/health/ready`. Replay requires the exact report and original `answer` and `policy` inputs; its response is tied to the submitted report hash and explicitly does not guarantee cross-replica or historical replay. The API supports an optional shared bearer key for a single-tenant deployment; SDK callers can pass it through custom `Authorization` headers. When using the Vite dashboard proxy with a keyed API, set `GROUNDED_API_KEY` in both the API and Vite process environments; the proxy adds the key server-side and does not expose it to browser code. Liveness reports only whether the process can answer; readiness reports runtime state and does not indicate that the verifier has production quality or that deployment gates have passed.
 
 Every local API response includes `X-Request-ID`. A valid caller-supplied ID is echoed; otherwise the API generates a safe opaque value. The Python `GroundedAPIError.request_id` and TypeScript `GroundedAPIError.requestId` expose it when the API returns an HTTP error. Routes can read the same value from request state for structured logging.
 
