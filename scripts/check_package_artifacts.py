@@ -88,7 +88,7 @@ def main() -> int:
             "import sys; "
             "from typer.testing import CliRunner; from grounded.cli import app; "
             "from grounded.client import AsyncGroundedClient, GroundedClient; "
-            "from grounded.request_ids import RequestIDMiddleware; from grounded.telemetry import configure_tracing; "
+            "from grounded.request_ids import RequestIDMiddleware; from grounded.telemetry import configure_telemetry; "
             "result = CliRunner().invoke(app, ['interface']); "
             "print(result.stdout, end=''); "
             "print('\\nImported grounded from: ' + sys.modules['grounded'].__file__, file=sys.stderr); "

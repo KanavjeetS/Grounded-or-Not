@@ -68,9 +68,9 @@ npm run dev
 
 To run the dashboard browser regression suite, use `npx playwright install chromium` once in `apps/dashboard`, then run `npm run test:e2e`. The suite starts the local FastAPI and Vite servers, uses synthetic PDF and mocked responses for isolated UI cases, runs axe-core WCAG 2.2 AA checks on the dashboard and claim review queue, and runs the refund counterexample flow against the real API. Automated checks do not replace manual keyboard, screen-reader, zoom, and contrast review.
 
-### API tracing
+### API telemetry
 
-The API emits no traces by default. To export privacy-minimized request spans over OTLP/HTTP, set `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) to an OTLP HTTP collector and optionally set `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER`, and `OTEL_TRACES_SAMPLER_ARG`. Standard `OTEL_EXPORTER_OTLP_HEADERS` can authenticate to the collector. Spans contain the HTTP method, route template, response status, and validated request ID. They do not record request URLs, query strings, headers, bodies, answer text, policy text, or exception details. Set `OTEL_TRACES_EXPORTER=none` to disable exporting even when an endpoint is configured.
+The API emits no telemetry by default. To export privacy-minimized traces over OTLP/HTTP, set `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) to an OTLP HTTP collector and optionally set `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER`, and `OTEL_TRACES_SAMPLER_ARG`. Standard `OTEL_EXPORTER_OTLP_HEADERS` can authenticate to the collector. Spans contain the HTTP method, route template, response status, and validated request ID. To export request counts and latency histograms, also set `OTEL_METRICS_EXPORTER=otlp`; metrics include only the method, route template, and response status. Neither traces nor metrics record request URLs, query strings, headers, bodies, answer text, policy text, or exception details. Set `OTEL_TRACES_EXPORTER=none` or `OTEL_METRICS_EXPORTER=none` to disable that signal even when an endpoint is configured.
 
 The initial dashboard report uses fictional policy text and is fixed. To submit your own text to the development pipeline, start the API from the repository root in one terminal:
 

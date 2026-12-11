@@ -5,18 +5,24 @@ from __future__ import annotations
 import os
 from typing import Any
 
-def configure_tracing(app: Any, *, exporter: Any | None = None) -> Any | None:
-    """Configure OTLP tracing only when explicitly enabled by an endpoint.
+def configure_telemetry(app: Any, *, exporter: Any | None = None, metric_reader: Any | None = None) -> Any | None:
+    """Configure OTLP traces and metrics only when explicitly enabled by an endpoint.
 
-    An injected exporter is intended for deterministic tests. Production exports use
-    the standard OTEL_EXPORTER_OTLP_* environment variables.
+    Injected exporters/readers are intended for deterministic tests. Production
+    exports use the standard OTEL_EXPORTER_OTLP_* environment variables. Traces are
+    enabled by default when an endpoint is set; metrics require OTEL_METRICS_EXPORTER=otlp.
     """
     endpoint = os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
     exporter_name = os.environ.get("OTEL_TRACES_EXPORTER", "otlp").lower()
-    if exporter is None and (not endpoint or exporter_name == "none"):
+    metrics_name = os.environ.get("OTEL_METRICS_EXPORTER", "none").lower()
+    traces_enabled = exporter is not None or (bool(endpoint) and exporter_name == "otlp")
+    metrics_enabled = metric_reader is not None or (bool(endpoint) and metrics_name == "otlp")
+    if not traces_enabled and not metrics_enabled:
         return None
-    if exporter is None and exporter_name != "otlp":
+    if traces_enabled and exporter is None and exporter_name != "otlp":
         raise RuntimeError("OTEL_TRACES_EXPORTER must be 'otlp' or 'none'.")
+    if metrics_enabled and metric_reader is None and metrics_name != "otlp":
+        raise RuntimeError("OTEL_METRICS_EXPORTER must be 'otlp' or 'none'.")
 
     try:
         from opentelemetry.sdk.resources import Resource
@@ -28,39 +34,55 @@ def configure_tracing(app: Any, *, exporter: Any | None = None) -> Any | None:
             TraceIdRatioBased,
         )
         from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
+        from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+        from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
     except ImportError as error:
-        raise RuntimeError("Install the 'server' extra to enable OpenTelemetry tracing.") from error
+        raise RuntimeError("Install the 'server' extra to enable OpenTelemetry telemetry.") from error
 
-    service_name = os.environ.get("OTEL_SERVICE_NAME", "grounded-api")
-    try:
-        sampler_arg = float(os.environ.get("OTEL_TRACES_SAMPLER_ARG", "1.0"))
-    except ValueError as error:
-        raise RuntimeError("OTEL_TRACES_SAMPLER_ARG must be a number between 0 and 1.") from error
-    if not 0 <= sampler_arg <= 1:
-        raise RuntimeError("OTEL_TRACES_SAMPLER_ARG must be between 0 and 1.")
-    sampler_name = os.environ.get("OTEL_TRACES_SAMPLER", "parentbased_always_on").lower()
-    root_sampler = TraceIdRatioBased(sampler_arg)
-    samplers = {
-        "always_on": ALWAYS_ON,
-        "always_off": ALWAYS_OFF,
-        "traceidratio": root_sampler,
-        "parentbased_always_on": ParentBased(ALWAYS_ON),
-        "parentbased_always_off": ParentBased(ALWAYS_OFF),
-        "parentbased_traceidratio": ParentBased(root=root_sampler),
-    }
-    if sampler_name not in samplers:
-        raise RuntimeError(f"Unsupported OTEL_TRACES_SAMPLER value: {sampler_name}")
-    provider = TracerProvider(
-        resource=Resource.create({"service.name": service_name}), sampler=samplers[sampler_name]
-    )
-    active_exporter = exporter if exporter is not None else OTLPSpanExporter()
-    processor = SimpleSpanProcessor(active_exporter) if exporter is not None else BatchSpanProcessor(active_exporter)
-    provider.add_span_processor(processor)
-    app.state.grounded_tracer = provider.get_tracer("grounded.api", "0.1.0")
-    app.state.grounded_trace_provider = provider
-    app.router.on_shutdown.append(provider.shutdown)
-    return provider
+    resource = Resource.create({"service.name": os.environ.get("OTEL_SERVICE_NAME", "grounded-api")})
+    trace_provider = None
+    metric_provider = None
+    if traces_enabled:
+        try:
+            sampler_arg = float(os.environ.get("OTEL_TRACES_SAMPLER_ARG", "1.0"))
+        except ValueError as error:
+            raise RuntimeError("OTEL_TRACES_SAMPLER_ARG must be a number between 0 and 1.") from error
+        if not 0 <= sampler_arg <= 1:
+            raise RuntimeError("OTEL_TRACES_SAMPLER_ARG must be between 0 and 1.")
+        sampler_name = os.environ.get("OTEL_TRACES_SAMPLER", "parentbased_always_on").lower()
+        root_sampler = TraceIdRatioBased(sampler_arg)
+        samplers = {
+            "always_on": ALWAYS_ON,
+            "always_off": ALWAYS_OFF,
+            "traceidratio": root_sampler,
+            "parentbased_always_on": ParentBased(ALWAYS_ON),
+            "parentbased_always_off": ParentBased(ALWAYS_OFF),
+            "parentbased_traceidratio": ParentBased(root=root_sampler),
+        }
+        if sampler_name not in samplers:
+            raise RuntimeError(f"Unsupported OTEL_TRACES_SAMPLER value: {sampler_name}")
+        trace_provider = TracerProvider(resource=resource, sampler=samplers[sampler_name])
+        active_exporter = exporter if exporter is not None else OTLPSpanExporter()
+        processor = SimpleSpanProcessor(active_exporter) if exporter is not None else BatchSpanProcessor(active_exporter)
+        trace_provider.add_span_processor(processor)
+        app.state.grounded_tracer = trace_provider.get_tracer("grounded.api", "0.1.0")
+        app.state.grounded_trace_provider = trace_provider
+        app.router.on_shutdown.append(trace_provider.shutdown)
+    if metrics_enabled:
+        active_reader = metric_reader if metric_reader is not None else PeriodicExportingMetricReader(OTLPMetricExporter())
+        metric_provider = MeterProvider(resource=resource, metric_readers=[active_reader])
+        meter = metric_provider.get_meter("grounded.api", "0.1.0")
+        app.state.grounded_request_counter = meter.create_counter(
+            "grounded.http.server.requests", unit="{request}", description="Completed API route requests."
+        )
+        app.state.grounded_request_duration = meter.create_histogram(
+            "grounded.http.server.request.duration", unit="s", description="API route request duration."
+        )
+        app.state.grounded_metric_provider = metric_provider
+        app.router.on_shutdown.append(metric_provider.shutdown)
+    return trace_provider or metric_provider
 
 
 def start_request_span(
@@ -107,3 +129,23 @@ def end_request_span(span: Any | None, token: Any | None, status_code: int | Non
     finally:
         if token is not None:
             context.detach(token)
+
+
+def record_http_metrics(
+    counter: Any | None,
+    duration_histogram: Any | None,
+    method: str,
+    route: str,
+    status_code: int | None,
+    duration_seconds: float,
+) -> None:
+    """Record a request count and duration using low-cardinality route attributes."""
+    if counter is None or duration_histogram is None or status_code is None:
+        return
+    attributes = {
+        "http.request.method": method,
+        "http.route": route,
+        "http.response.status_code": status_code,
+    }
+    counter.add(1, attributes)
+    duration_histogram.record(duration_seconds, attributes)

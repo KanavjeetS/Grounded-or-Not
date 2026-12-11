@@ -35,8 +35,9 @@ from grounded.serialization import load_json, load_yaml
 from grounded.runtime_health import runtime_health
 from grounded.request_limits import RequestBodyLimitMiddleware, configured_max_request_bytes
 from grounded.request_ids import RequestIDMiddleware
-from grounded.telemetry import configure_tracing, end_request_span, start_request_span
+from grounded.telemetry import configure_telemetry, end_request_span, record_http_metrics, start_request_span
 from pathlib import Path
+from time import perf_counter
 
 
 class ReplayRequest(BaseModel):
@@ -271,6 +272,7 @@ class StrictJSONRoute(APIRoute):
         original_handler = super().get_route_handler()
 
         async def strict_handler(request: Request) -> Response:
+            started_at = perf_counter()
             span, token = start_request_span(
                 getattr(request.app.state, "grounded_tracer", None),
                 request.method,
@@ -297,6 +299,14 @@ class StrictJSONRoute(APIRoute):
                 raise
             finally:
                 end_request_span(span, token, status_code)
+                record_http_metrics(
+                    getattr(request.app.state, "grounded_request_counter", None),
+                    getattr(request.app.state, "grounded_request_duration", None),
+                    request.method,
+                    self.path,
+                    status_code,
+                    perf_counter() - started_at,
+                )
 
         return strict_handler
 
@@ -305,7 +315,7 @@ app = FastAPI(title="Grounded local development API", version="0.1.0")
 app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=configured_max_request_bytes())
 app.add_middleware(RequestIDMiddleware)
 app.router.route_class = StrictJSONRoute
-configure_tracing(app)
+configure_telemetry(app)
 grounding_service = LocalGroundingService(os.environ.get("GROUNDED_FACTCG_MODEL_DIR"))
 nli_service = LocalNliService(os.environ.get("GROUNDED_NLI_MODEL_DIR"))
 
