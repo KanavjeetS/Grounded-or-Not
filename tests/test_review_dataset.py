@@ -114,4 +114,9 @@ def test_compile_review_eval_cli_writes_suite_and_refuses_to_overwrite(tmp_path)
     suite = yaml.safe_load(out_path.read_text(encoding="utf-8"))
     assert len(suite["cases"]) == 1 and suite["cases"][0].get("expected_answer") is None
     assert json.loads(result.stdout)["answer_labels_included"] is False
+    evaluated = CliRunner().invoke(app, ["eval", str(out_path), "--format", "json"])
+    assert evaluated.exit_code == 10
+    evaluation = json.loads(evaluated.stdout)
+    assert evaluation["metrics"]["evaluated_answers"] == 0
+    assert evaluation["claim_metrics"]["annotated_cases"] == 1
     assert CliRunner().invoke(app, args).exit_code == 2
