@@ -16,6 +16,10 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
     name: 'frozen-claims.json', mimeType: 'application/json', buffer: Buffer.from(datasetText, 'utf8'),
   });
   await expect(page.getByText('CLAIM 1 OF 2', { exact: true })).toBeVisible();
+  const annotationRegion = page.getByRole('region', { name: 'Claim annotation queue' });
+  const announcement = annotationRegion.getByRole('status');
+  await expect(announcement).toHaveAttribute('aria-live', 'polite');
+  await expect(announcement).toContainText('Claim 1 of 2.');
   await expect(page.getByText('FROZEN POLICY TEXT', { exact: true })).toBeVisible();
   await expect(page.getByText('Evaluation split · held out', { exact: false })).toBeVisible();
   await expect(page.locator('.annotation-answer mark')).toHaveText(firstText);
@@ -38,6 +42,7 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
   await expect(page.getByLabel('REVIEWER ID')).toHaveAttribute('readonly', '');
   await page.keyboard.press('ArrowRight');
   await expect(page.getByText('CLAIM 2 OF 2', { exact: true })).toBeVisible();
+  await expect(announcement).toContainText('Claim 2 of 2.');
   await page.getByLabel('RATIONALE (OPTIONAL)').fill('The final-sale clause overrides the general return window.');
   await page.getByLabel('POLICY CLAUSE CITATIONS (OPTIONAL · ONE PER LINE)').fill('§4.3');
   await queue.focus();
