@@ -1,0 +1,38 @@
+name: Grounded answer policy gate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-answer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python -m pip install uv==0.13.7
+      - run: uv sync --locked
+      - name: Check answer against policy
+        id: grounded
+        continue-on-error: true
+        run: >-
+          uv run --locked grounded check
+          --policy examples/refunds/policies/refunds.txt
+          --answer examples/refunds/answer-30-days.txt
+          --format junit
+          --fail-on review > grounded-check.xml
+      - name: Archive the privacy-conscious JUnit result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: grounded-check-junit
+          path: grounded-check.xml
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Enforce the grounded verdict
+        if: steps.grounded.outcome == 'failure'
+        run: exit 1

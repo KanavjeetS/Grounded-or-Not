@@ -92,6 +92,8 @@ This profile is for a single local operator. The API has no authentication or te
 
 For CI, `grounded check` supports `--format json` (the default), `table`, `junit`, and `sarif`. JUnit contains one test for the answer. SARIF includes findings and, where the claim span is verified, Unicode-code-point locations in the answer file; abstentions are marked for review. JUnit and SARIF messages do not embed the policy or answer text, but SARIF includes the answer file path.
 
+Starter GitHub Actions and GitLab CI files are in [`docs/integrations`](docs/integrations/README.md). They use the synthetic refund example and `--fail-on review`; because the current verifier abstains on factual claims, the example is expected to fail and archive its JUnit result. Replace the synthetic inputs before using the job in another project. Do not use the current verifier to auto-approve customer answers; the PRD's evaluation and production gates remain open.
+
 By default the exit codes for `GROUNDED`, `PARTIALLY_GROUNDED`, `POLICY_VIOLATION`, and `NEEDS_REVIEW` are respectively 0, 10, 20, and 30. Invalid input exits 2. `--fail-on` changes only the CI exit policy and JUnit test status, not the report verdict:
 
 | Option | Verdicts that produce a nonzero exit |

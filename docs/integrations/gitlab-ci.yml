@@ -1,0 +1,23 @@
+image: python:3.12-slim
+
+stages:
+  - verify
+
+grounded-answer-policy-gate:
+  stage: verify
+  before_script:
+    - python -m pip install uv==0.13.7
+    - uv sync --locked
+  script:
+    - set +e
+    - uv run --locked grounded check --policy examples/refunds/policies/refunds.txt --answer examples/refunds/answer-30-days.txt --format junit --fail-on review > grounded-check.xml
+    - check_status=$?
+    - set -e
+    - test "$check_status" -eq 0
+  artifacts:
+    when: always
+    reports:
+      junit: grounded-check.xml
+    paths:
+      - grounded-check.xml
+    expire_in: 14 days
