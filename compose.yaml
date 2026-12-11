@@ -20,6 +20,7 @@ services:
     environment:
       GROUNDED_POLICY_STORE_DIR: /var/lib/grounded/policies
       GROUNDED_MAX_REQUEST_BYTES: ${GROUNDED_MAX_REQUEST_BYTES:-16777216}
+      GROUNDED_API_KEY: ${GROUNDED_API_KEY:-}
     volumes:
       - policy-store:/var/lib/grounded
     networks:
@@ -54,6 +55,10 @@ services:
       - no-new-privileges:true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m
+      - /etc/nginx/conf.d:rw,noexec,nosuid,size=1m,uid=101,gid=101,mode=0755
+    environment:
+      GROUNDED_API_KEY: ${GROUNDED_API_KEY:-}
+      NGINX_ENVSUBST_FILTER: ^GROUNDED_API_KEY$
     ports:
       - "127.0.0.1:${GROUNDED_DASHBOARD_PORT:-18080}:8080"
     depends_on:

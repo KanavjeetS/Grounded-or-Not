@@ -76,6 +76,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export GROUNDED_API_KEY="$(python -c 'print("x" * 40)')"
           trap 'docker compose down' EXIT
           docker compose up --build --detach --wait --wait-timeout 120
           python - <<'PY'
