@@ -22,6 +22,7 @@ REQUIRED_FILES = {
     "grounded/policy-publication.schema.json",
     "grounded/policy-publication-v1.0.schema.json",
     "grounded/review-adjudication.schema.json",
+    "grounded/review-dataset.schema.json",
 }
 EXPECTED_SUMMARY = "Conservative policy checks for customer-support AI answers."
 REPOSITORY_URL = "https://github.com/KanavjeetS/Grounded-or-Not"
@@ -62,6 +63,7 @@ def main() -> int:
             policy_publication_schema_bytes = wheel.read("grounded/policy-publication.schema.json")
             legacy_policy_publication_schema_bytes = wheel.read("grounded/policy-publication-v1.0.schema.json")
             review_adjudication_schema_bytes = wheel.read("grounded/review-adjudication.schema.json")
+            review_dataset_schema_bytes = wheel.read("grounded/review-dataset.schema.json")
             metadata_paths = [name for name in names if name.endswith(".dist-info/METADATA")]
             if len(metadata_paths) != 1:
                 print(f"Expected one wheel metadata file, found {len(metadata_paths)}.", file=sys.stderr)
@@ -147,6 +149,7 @@ def main() -> int:
     policy_publication_schema = json.loads(policy_publication_schema_bytes)
     legacy_policy_publication_schema = json.loads(legacy_policy_publication_schema_bytes)
     review_adjudication_schema = json.loads(review_adjudication_schema_bytes)
+    review_dataset_schema = json.loads(review_dataset_schema_bytes)
     Draft202012Validator.check_schema(schema)
     Draft202012Validator.check_schema(request_schema)
     Draft202012Validator.check_schema(claim_diagnostic_schema)
@@ -154,6 +157,7 @@ def main() -> int:
     Draft202012Validator.check_schema(policy_publication_schema)
     Draft202012Validator.check_schema(legacy_policy_publication_schema)
     Draft202012Validator.check_schema(review_adjudication_schema)
+    Draft202012Validator.check_schema(review_dataset_schema)
     Draft202012Validator(schema).validate(contract)
     repository_contract = (ROOT / "schemas" / "cli-interface.json").read_bytes()
     repository_schema = (ROOT / "schemas" / "cli-interface.schema.json").read_bytes()
@@ -163,6 +167,7 @@ def main() -> int:
     repository_policy_publication_schema = (ROOT / "schemas" / "policy-publication.schema.json").read_bytes()
     repository_legacy_policy_publication_schema = (ROOT / "schemas" / "policy-publication-v1.0.schema.json").read_bytes()
     repository_review_adjudication_schema = (ROOT / "schemas" / "review-adjudication.schema.json").read_bytes()
+    repository_review_dataset_schema = (ROOT / "schemas" / "review-dataset.schema.json").read_bytes()
     if contract_bytes != repository_contract or schema_bytes != repository_schema:
         print("The packaged CLI interface artifacts differ from the repository contracts.", file=sys.stderr)
         return 1
@@ -187,6 +192,11 @@ def main() -> int:
     if (review_adjudication_schema_bytes != repository_review_adjudication_schema
             or review_adjudication_schema_bytes != packaged_review_adjudication_schema):
         print("The packaged review adjudication schema differs from the shared or core package contract.", file=sys.stderr)
+        return 1
+    packaged_review_dataset_schema = (ROOT / "packages" / "core" / "grounded" / "review-dataset.schema.json").read_bytes()
+    if (review_dataset_schema_bytes != repository_review_dataset_schema
+            or review_dataset_schema_bytes != packaged_review_dataset_schema):
+        print("The packaged review dataset schema differs from the shared or core package contract.", file=sys.stderr)
         return 1
     if claim_diagnostic_schema_bytes != repository_claim_diagnostic_schema or claim_diagnostic_schema_bytes != packaged_claim_diagnostic_schema:
         print("The packaged claim diagnostic schema differs from the shared or core package contract.", file=sys.stderr)

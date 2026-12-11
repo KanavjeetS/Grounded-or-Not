@@ -1,15 +1,19 @@
 import React, { useRef, useState } from 'react';
+import Ajv2020 from 'ajv/dist/2020.js';
 import { parseJsonStrict } from './contracts/json';
+import reviewDatasetSchema from '../../../schemas/review-dataset.schema.json';
+import type { GroundedReviewDataset } from './contracts/review-dataset.generated';
 
 const LABELS = ['SUPPORTED', 'CONDITION_OMITTED', 'CONTRADICTED', 'UNSUPPORTED', 'OFF_TOPIC', 'NOT_CHECKWORTHY', 'ABSTAIN'] as const;
 type Label = typeof LABELS[number];
-type Claim = { case_id: string; claim_id: string; claim_text: string; answer?: string; answer_span?: [number, number]; question?: string; domain?: string };
+type Claim = GroundedReviewDataset['claims'][number];
 type Dataset = { dataset_id: string; claims: Claim[]; policy?: string; split?: 'fitting' | 'calibration' | 'held_out' };
 type SavedLabel = { case_id: string; claim_id: string; claim_sha256: string; label: Label; rationale?: string; policy_citations?: string[] };
 type LabelSet = { schema_version: '1.0'; dataset_id: string; reviewer_id: string; labels: SavedLabel[] };
 type ReviewerNotes = { rationale: string; policy_citations: string };
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$/;
+const validateReviewDataset = new Ajv2020({ allErrors: true, strict: false }).compile<GroundedReviewDataset>(reviewDatasetSchema);
 const sha256 = async (bytes: BufferSource): Promise<string> => {
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -17,49 +21,24 @@ const sha256 = async (bytes: BufferSource): Promise<string> => {
 const claimKey = (claim: Pick<Claim, 'case_id' | 'claim_id'>) => JSON.stringify([claim.case_id, claim.claim_id]);
 
 function parseDataset(value: unknown): Claim[] {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Dataset must be a JSON object.');
-  const dataset = value as Record<string, unknown>;
-  const datasetKeys = Object.keys(dataset).sort().join(',');
-  if (!['claims,schema_version', 'claims,policy,schema_version', 'claims,policy,schema_version,split'].includes(datasetKeys) || dataset.schema_version !== '1.0') {
-    throw new Error('Dataset must contain schema_version "1.0", claims, policy, and optional split.');
+  if (!validateReviewDataset(value)) {
+    const first = validateReviewDataset.errors?.[0];
+    throw new Error(first ? `Invalid dataset: ${first.instancePath || '/'} ${first.message ?? 'is invalid'}.` : 'Dataset does not match the frozen review contract.');
   }
-  if ('policy' in dataset && (typeof dataset.policy !== 'string' || !dataset.policy.trim())) throw new Error('Dataset policy must be nonempty text.');
-  if ('split' in dataset && !['fitting', 'calibration', 'held_out'].includes(String(dataset.split))) throw new Error('Dataset split must be fitting, calibration, or held_out.');
-  if (!Array.isArray(dataset.claims) || dataset.claims.length < 1 || dataset.claims.length > 100_000) {
-    throw new Error('Dataset must contain between 1 and 100,000 claims.');
-  }
+  const dataset = value;
   const seen = new Set<string>();
   const seenSpans = new Set<string>();
-  return dataset.claims.map((value, index) => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Claim ${index + 1} must be an object.`);
-    const row = value as Record<string, unknown>;
-    const required = ['case_id', 'claim_id', 'claim_text'];
-    const optional = ['answer', 'answer_span', 'question', 'domain'];
-    if (required.some(key => !(key in row)) || Object.keys(row).some(key => ![...required, ...optional].includes(key))
-      || typeof row.case_id !== 'string' || !ID_PATTERN.test(row.case_id)
-      || typeof row.claim_id !== 'string' || !ID_PATTERN.test(row.claim_id)
-      || typeof row.claim_text !== 'string' || !row.claim_text.trim() || [...row.claim_text].length > 10_000) {
-      throw new Error(`Claim ${index + 1} must have valid case_id, claim_id, and claim_text fields.`);
-    }
-    if (('answer' in row) !== ('answer_span' in row)) throw new Error(`Claim ${index + 1} must provide answer and answer_span together.`);
-    if ('answer' in row && (typeof row.answer !== 'string' || !row.answer.trim() || !Array.isArray(row.answer_span)
-      || row.answer_span.length !== 2 || !row.answer_span.every(Number.isInteger)
-      || row.answer_span[0] < 0 || row.answer_span[0] >= row.answer_span[1] || row.answer_span[1] > [...row.answer].length
-      || [...row.answer].slice(row.answer_span[0], row.answer_span[1]).join('') !== row.claim_text)) {
+  return dataset.claims.map((claim, index) => {
+    if (claim.answer !== undefined && claim.answer_span
+      && (claim.answer_span[0] >= claim.answer_span[1] || claim.answer_span[1] > [...claim.answer].length
+        || [...claim.answer].slice(claim.answer_span[0], claim.answer_span[1]).join('') !== claim.claim_text)) {
       throw new Error(`Claim ${index + 1} text must exactly match its half-open answer_span.`);
     }
-    if (typeof row.answer === 'string' && Array.isArray(row.answer_span)) {
-      const spanKey = JSON.stringify([row.case_id, ...row.answer_span]);
-      if (seenSpans.has(spanKey)) throw new Error(`Duplicate answer span for case ${row.case_id}.`);
+    if (claim.answer && claim.answer_span) {
+      const spanKey = JSON.stringify([claim.case_id, ...claim.answer_span]);
+      if (seenSpans.has(spanKey)) throw new Error(`Duplicate answer span for case ${claim.case_id}.`);
       seenSpans.add(spanKey);
     }
-    for (const field of ['question', 'domain'] as const) {
-      if (field in row && (typeof row[field] !== 'string' || !row[field].trim())) throw new Error(`Claim ${index + 1} has an invalid ${field}.`);
-    }
-    const claim: Claim = { case_id: row.case_id, claim_id: row.claim_id, claim_text: row.claim_text };
-    if (typeof row.answer === 'string' && Array.isArray(row.answer_span)) claim.answer = row.answer, claim.answer_span = row.answer_span as [number, number];
-    if (typeof row.question === 'string') claim.question = row.question;
-    if (typeof row.domain === 'string') claim.domain = row.domain;
     const key = claimKey(claim);
     if (seen.has(key)) throw new Error(`Duplicate claim ID: ${claim.case_id} / ${claim.claim_id}.`);
     seen.add(key);

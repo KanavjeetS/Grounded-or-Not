@@ -1,8 +1,11 @@
 import json
 from hashlib import sha256
+from importlib.resources import files
+from pathlib import Path
 
 import pytest
 import rfc8785
+from jsonschema import Draft202012Validator
 from typer.testing import CliRunner
 import yaml
 
@@ -28,6 +31,14 @@ def fixture_data():
     right = {**left, "reviewer_id": "reviewer-b", "labels": [dict(item) for item in left["labels"]]}
     artifact = adjudicate_reviews(left, right, "adjudicator-c", [])
     return dataset, dataset_bytes, artifact
+
+
+def test_frozen_review_dataset_schema_is_valid_and_shared_with_package():
+    schema = json.loads(files("grounded").joinpath("review-dataset.schema.json").read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    dataset, _, _ = fixture_data()
+    Draft202012Validator(schema).validate(dataset)
+    assert json.loads(Path("schemas/review-dataset.schema.json").read_text(encoding="utf-8")) == schema
 
 
 def test_compile_adjudicated_labels_into_claim_only_suite_without_answer_gold():

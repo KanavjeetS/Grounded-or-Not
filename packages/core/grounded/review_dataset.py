@@ -2,8 +2,12 @@
 
 from collections import defaultdict
 from hashlib import sha256
+from importlib.resources import files
+import json
 import re
 from typing import Any
+
+from jsonschema import Draft202012Validator
 
 from grounded.review_agreement import verify_adjudication_artifact
 from grounded.serialization import load_json
@@ -32,15 +36,14 @@ def build_claim_evaluation_suite(
         raise ValueError("Frozen claim dataset must be 20 MB or smaller.")
     try:
         dataset = load_json(dataset_bytes.decode("utf-8"))
-    except (UnicodeError, ValueError) as error:
-        raise ValueError("Frozen claim dataset must be valid UTF-8 JSON.") from error
-    allowed_roots = (
-        {"schema_version", "claims"}, {"schema_version", "claims", "policy"},
-        {"schema_version", "claims", "policy", "split"},
-    )
-    if (not isinstance(dataset, dict) or set(dataset) not in allowed_roots
-            or dataset.get("schema_version") != "1.0"):
-        raise ValueError('Frozen claim dataset must contain schema_version "1.0", claims, policy, and optional split.')
+    except (UnicodeError, ValueError) as parse_error:
+        raise ValueError("Frozen claim dataset must be valid UTF-8 JSON.") from parse_error
+    schema = json.loads(files("grounded").joinpath("review-dataset.schema.json").read_text(encoding="utf-8"))
+    errors = list(Draft202012Validator(schema).iter_errors(dataset))
+    if errors:
+        schema_error = sorted(errors, key=lambda item: list(map(str, item.absolute_path)))[0]
+        location = ".".join(map(str, schema_error.absolute_path)) or "root"
+        raise ValueError(f"Invalid frozen claim dataset at {location}: {schema_error.message}")
     policy = dataset.get("policy")
     if not isinstance(policy, str) or not policy.strip():
         raise ValueError("Frozen claim dataset must include nonempty policy text for evaluation.")
