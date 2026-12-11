@@ -90,14 +90,40 @@ def test_async_sdk_verifies_and_reports_readiness() -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/health/ready":
             return httpx.Response(200, json={"status": "ready", "production_ready": False})
+        if request.url.path == "/health/live":
+            return httpx.Response(200, json={"status": "alive", "service": "grounded-local-api"})
         return httpx.Response(200, json=report)
 
     async def run() -> None:
         async with AsyncGroundedClient("https://example.test", transport=httpx.MockTransport(handle)) as client:
             result = await client.verify({"answer": "A claim.", "policy_set": "A policy."})
             readiness = await client.health_ready()
+            liveness = await client.health_live()
         assert result.report_id == report["report_id"]
         assert readiness["status"] == "ready"
         assert readiness["production_ready"] is False
+        assert liveness == {"status": "alive", "service": "grounded-local-api"}
 
     asyncio.run(run())
+
+
+def test_sync_sdk_validates_liveness_document() -> None:
+    client = GroundedClient(
+        "https://example.test",
+        transport=httpx.MockTransport(lambda request: httpx.Response(
+            200, json={"status": "alive", "service": "grounded-local-api"}
+        ) if request.url.path == "/health/live" else pytest.fail("unexpected request")),
+    )
+    try:
+        assert client.health_live() == {"status": "alive", "service": "grounded-local-api"}
+    finally:
+        client.close()
+
+
+def test_sdk_rejects_malformed_liveness_document() -> None:
+    client = GroundedClient("https://example.test", transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"status": "alive"})))
+    try:
+        with pytest.raises(GroundedProtocolError, match="liveness response"):
+            client.health_live()
+    finally:
+        client.close()

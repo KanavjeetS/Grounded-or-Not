@@ -56,6 +56,11 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
+export interface GroundedLiveness {
+  status: string;
+  service: string;
+}
+
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 const addFormats = (formatsModule as unknown as { default: (instance: Ajv2020) => Ajv2020 }).default;
 addFormats(ajv);
@@ -102,6 +107,16 @@ export class GroundedClient {
       throw new GroundedProtocolError('Readiness response must be a JSON object');
     }
     return body as Record<string, unknown>;
+  }
+
+  async healthLive(options: RequestOptions = {}): Promise<GroundedLiveness> {
+    const body = await this.send('/health/live', undefined, options);
+    if (body === null || typeof body !== 'object' || Array.isArray(body)
+      || typeof (body as Record<string, unknown>).status !== 'string'
+      || typeof (body as Record<string, unknown>).service !== 'string') {
+      throw new GroundedProtocolError('Liveness response must contain string status and service fields');
+    }
+    return body as GroundedLiveness;
   }
 
   private async send(path: string, body: unknown, options: RequestOptions): Promise<unknown> {

@@ -63,6 +63,19 @@ test('reports malformed response JSON and reads readiness', async () => {
   assert.deepEqual(await ready.healthReady(), { status: 'ready', production_ready: false });
 });
 
+test('reads and validates process liveness', async () => {
+  const client = new GroundedClient({
+    baseUrl: 'https://example.test',
+    fetch: async input => new URL(input).pathname === '/health/live'
+      ? Response.json({ status: 'alive', service: 'grounded-local-api' })
+      : assert.fail('unexpected request'),
+  });
+  assert.deepEqual(await client.healthLive(), { status: 'alive', service: 'grounded-local-api' });
+
+  const malformed = new GroundedClient({ baseUrl: 'https://example.test', fetch: async () => Response.json({ status: 'alive' }) });
+  await assert.rejects(malformed.healthLive(), /Liveness response must contain string status and service fields/);
+});
+
 test('classifies network failures as transport errors', async () => {
   const client = new GroundedClient({ baseUrl: 'https://example.test', fetch: async () => { throw new TypeError('offline'); } });
   await assert.rejects(client.healthReady(), GroundedTransportError);

@@ -98,6 +98,14 @@ class GroundedClient:
             raise GroundedProtocolError("Grounded API readiness response must be a JSON object")
         return result
 
+    def health_live(self) -> dict[str, str]:
+        """Return the API process liveness document."""
+        try:
+            response = self._http.get("health/live")
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_liveness(response)
+
     def close(self) -> None:
         self._http.close()
 
@@ -162,6 +170,14 @@ class AsyncGroundedClient:
             raise GroundedProtocolError("Grounded API readiness response must be a JSON object")
         return result
 
+    async def health_live(self) -> dict[str, str]:
+        """Return the API process liveness document."""
+        try:
+            response = await self._http.get("health/live")
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_liveness(response)
+
     async def aclose(self) -> None:
         await self._http.aclose()
 
@@ -196,3 +212,14 @@ def _parse_report(response: Any) -> GroundedVerificationReport:
         return validate_report(body)
     except (ValueError, TypeError) as error:
         raise GroundedProtocolError(f"Grounded API returned an invalid verification report: {error}") from error
+
+
+def _parse_liveness(response: Any) -> dict[str, str]:
+    _raise_for_status(response)
+    try:
+        result = response.json()
+    except ValueError as error:
+        raise GroundedProtocolError("Grounded API returned invalid JSON from /health/live") from error
+    if not isinstance(result, dict) or not isinstance(result.get("status"), str) or not isinstance(result.get("service"), str):
+        raise GroundedProtocolError("Grounded API liveness response must contain string status and service fields")
+    return {"status": result["status"], "service": result["service"]}
