@@ -2,6 +2,7 @@ import json
 from hashlib import sha256
 
 import pytest
+import rfc8785
 from typer.testing import CliRunner
 import yaml
 
@@ -51,6 +52,9 @@ def test_claim_only_evaluation_omits_answer_metrics_and_keeps_claim_metrics(monk
         ], "missing_required_facts": [],
     })
     result = evaluate_suite(suite)
+    assert result["label_provenance"] == suite["label_provenance"]
+    assert result["suite_sha256"] == sha256(rfc8785.dumps(suite)).hexdigest()
+    assert result["verifier_pipeline"]
     assert result["metrics"]["evaluated_answers"] == 0
     assert result["confusion"]["GROUNDED"]["NEEDS_REVIEW"] == 0
     assert result["claim_metrics"]["claim_label_accuracy"] == 1

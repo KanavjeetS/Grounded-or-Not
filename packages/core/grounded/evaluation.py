@@ -1,13 +1,15 @@
 """Evaluate a verifier against labelled, answer-level regression cases."""
 
 from collections import Counter
+from hashlib import sha256
 import math
 from typing import Any
 from xml.etree import ElementTree
 
 from jsonschema import Draft202012Validator
+import rfc8785
 
-from grounded.verifier import verify
+from grounded.verifier import PIPELINE_VERSION, verify
 
 
 ANSWER_VERDICTS = ["GROUNDED", "PARTIALLY_GROUNDED", "POLICY_VIOLATION", "NEEDS_REVIEW"]
@@ -114,6 +116,10 @@ def evaluate_suite(suite: dict[str, Any]) -> dict[str, Any]:
     if errors:
         error = sorted(errors, key=lambda item: list(map(str, item.absolute_path)))[0]
         raise ValueError(f"Invalid suite at {'.'.join(map(str, error.absolute_path)) or 'root'}: {error.message}")
+    try:
+        suite_sha256 = sha256(rfc8785.dumps(suite)).hexdigest()
+    except (rfc8785.CanonicalizationError, TypeError, ValueError) as error:
+        raise ValueError("Evaluation suite cannot be represented as canonical JSON.") from error
     ids = [case["id"] for case in suite["cases"]]
     if len(ids) != len(set(ids)):
         raise ValueError("Evaluation case IDs must be unique.")
@@ -295,10 +301,14 @@ def evaluate_suite(suite: dict[str, Any]) -> dict[str, Any]:
                               {case_id for case_id, case_domain in annotated_case_domains.items() if case_domain == domain})
         for domain in sorted({case.get("domain", "unspecified") for case in suite["cases"]})
     }
-    return {"suite": suite["name"], "statistical_scope": "unsafe-pass bound is one-sided and assumes independent representative samples", "cases": results, "confusion": confusion,
+    result = {"suite": suite["name"], "suite_sha256": suite_sha256, "verifier_pipeline": PIPELINE_VERSION,
+            "statistical_scope": "unsafe-pass bound is one-sided and assumes independent representative samples", "cases": results, "confusion": confusion,
             "material_label_method": "explicit label, or POLICY_VIOLATION fallback when absent",
             "metrics": metrics(evaluated), "domains": by_domain,
             "claim_metrics": claim_results, "claim_metrics_by_domain": claim_results_by_domain}
+    if "label_provenance" in suite:
+        result["label_provenance"] = suite["label_provenance"]
+    return result
 
 
 def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[str, Any]]:

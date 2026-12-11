@@ -12,12 +12,15 @@ type ClaimMetrics = {
 };
 type Evaluation = {
   suite: string;
+  suite_sha256?: string;
+  verifier_pipeline?: string;
+  label_provenance?: { dataset_id: string; adjudication_artifact_sha256: string; reviewed_claims: number; answer_labels_included: false };
   statistical_scope: string;
   metrics: Metrics;
   domains: Record<string, Metrics>;
   claim_metrics: ClaimMetrics | null;
   claim_metrics_by_domain: Record<string, ClaimMetrics | null>;
-  cases: { id: string; status: string; expected_answer?: string; actual_answer?: string; reasons: string[] }[];
+  cases: { id: string; status: string; evaluation_scope?: string; expected_answer?: string; actual_answer?: string; reasons: string[] }[];
   gates?: { gate: string; threshold: number; measured: number | null; passed: boolean; reason?: string }[];
 };
 
@@ -81,12 +84,14 @@ export default function EvaluationPanel() {
       <p className="sub">Explicit material-violation labels: {result.metrics.explicit_material_labels} / {result.metrics.evaluated_answers}. Missing labels use the expected policy-violation verdict as a provisional fallback; unsafe-pass gates require every evaluated answer to be labelled.</p>
       {result.claim_metrics ? <section className="scenario"><strong>Exact-span claim evaluation</strong><p className="sub">Complete annotations cover {percent(result.claim_metrics.claim_annotation_coverage)} of cases. Span precision {percent(result.claim_metrics.claim_span_precision)} · span recall {percent(result.claim_metrics.claim_span_recall)} · label accuracy {percent(result.claim_metrics.claim_label_accuracy)}.</p><p className="sub">Contradicted recall {percent(result.claim_metrics.per_label.CONTRADICTED?.recall ?? null)} (95% Wilson CI {interval(result.claim_metrics.per_label.CONTRADICTED?.recall_ci_95)}) · condition-omitted recall {percent(result.claim_metrics.per_label.CONDITION_OMITTED?.recall ?? null)} (95% Wilson CI {interval(result.claim_metrics.per_label.CONDITION_OMITTED?.recall_ci_95)}). Material-claim labels cover {percent(result.claim_metrics.material_claim_label_coverage)}; material-claim precision {percent(result.claim_metrics.material_claim_precision)} · recall {percent(result.claim_metrics.material_claim_recall)} (95% Wilson CI {interval(result.claim_metrics.material_claim_recall_ci_95)}). Missing and extra claim spans are counted as errors.</p></section>
         : <p className="sub">Claim-level precision, recall, and span metrics are unavailable: this suite has no complete exact-span claim annotations.</p>}
+      {result.suite_sha256 && <p className="sub">Suite digest · <code>{result.suite_sha256}</code>{result.verifier_pipeline && ` · Verifier ${result.verifier_pipeline}`}</p>}
+      {result.label_provenance && <p className="sub">Reviewed data · {result.label_provenance.reviewed_claims} claims · dataset <code>{result.label_provenance.dataset_id}</code> · adjudication <code>{result.label_provenance.adjudication_artifact_sha256}</code></p>}
       {result.gates?.map(gate => <p key={gate.gate} className={gate.passed ? 'gate-pass' : 'error'}>{gate.passed ? 'Passed' : 'Failed'} · {gate.gate.replaceAll('_', ' ')} · {gate.gate === 'min_material_violation_answers' ? `${gate.measured ?? '—'} / ${gate.threshold}` : `${percent(gate.measured)} / ${percent(gate.threshold)}`}{gate.reason && ` · ${gate.reason}`}</p>)}
       <details><summary>Results by domain</summary>{Object.entries(result.domains).map(([domain, metrics]) => {
         const claimMetrics = result.claim_metrics_by_domain[domain];
         return <p className="sub" key={domain}>{domain}: {metrics.evaluated_answers} answers · {metrics.unsafe_passes} / {metrics.material_violation_answers} unsafe passes · {percent(metrics.material_label_coverage)} explicitly labelled · {percent(metrics.automatic_coverage)} automatic coverage{claimMetrics ? ` · claim span P/R ${percent(claimMetrics.claim_span_precision)}/${percent(claimMetrics.claim_span_recall)} · contradicted recall ${percent(claimMetrics.per_label.CONTRADICTED?.recall ?? null)}` : ''}</p>;
       })}</details>
     </> : <p className="sub">Case results and metrics will appear here after the evaluation runs.</p>}</div></div>
-    {result && <div className="case-table"><table><thead><tr><th>Case</th><th>Result</th><th>Expected</th><th>Actual</th><th>Details</th></tr></thead><tbody>{result.cases.map(item => <tr key={item.id}><td>{item.id}</td><td>{item.status}</td><td>{item.expected_answer ?? '—'}</td><td>{item.actual_answer ?? '—'}</td><td>{item.reasons.join(' ') || '—'}</td></tr>)}</tbody></table></div>}
+    {result && <div className="case-table"><table><thead><tr><th>Case</th><th>Scope</th><th>Result</th><th>Expected</th><th>Actual</th><th>Details</th></tr></thead><tbody>{result.cases.map(item => <tr key={item.id}><td>{item.id}</td><td>{item.evaluation_scope === 'claims_only' ? 'Claims only' : 'Answer'}</td><td>{item.status}</td><td>{item.expected_answer ?? '—'}</td><td>{item.actual_answer ?? '—'}</td><td>{item.reasons.join(' ') || '—'}</td></tr>)}</tbody></table></div>}
   </section>;
 }
