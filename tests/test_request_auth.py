@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from grounded.request_auth import APIKeyAuthMiddleware
 from grounded.request_ids import RequestIDMiddleware
 
-API_KEY = "gnd_test_key_0123456789abcdefghijkl"
+API_KEY = "x" * 40
 
 
 def make_app(api_key: str | None = API_KEY, *, use_environment: bool = True) -> FastAPI:

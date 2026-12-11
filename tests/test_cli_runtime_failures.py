@@ -101,7 +101,7 @@ def test_serve_blocks_non_loopback_bind_without_api_key(monkeypatch):
 
 
 def test_serve_allows_non_loopback_bind_when_key_is_configured(monkeypatch):
-    key = "gnd_test_key_0123456789abcdefghijkl"
+    key = "x" * 40
     monkeypatch.setenv("GROUNDED_API_KEY", key)
     calls = []
     monkeypatch.setattr(cli, "_run_local_api", lambda host, port, tier_a: calls.append((host, port, tier_a)))
