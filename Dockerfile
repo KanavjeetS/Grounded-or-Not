@@ -1,4 +1,4 @@
-FROM registry.access.redhat.com/ubi9/python-312:9.9-1796235315@sha256:fe8ca882d4a0168b1761ce4baaccd85c800eaffef63f9a130d0d4a74ea26424a AS api-build
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS api-build
 
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_LINK_MODE=copy \
@@ -6,12 +6,17 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
 
 WORKDIR /app
 USER 0
-RUN python3.12 -m pip install --no-cache-dir uv==0.13.7
+RUN apt-get update \
+    && apt-get -y upgrade \
+    && apt-get install -y --no-install-recommends python3.12 python3.12-venv python3-pip ca-certificates \
+    && python3.12 -m venv /opt/uv \
+    && /opt/uv/bin/pip install --no-cache-dir uv==0.13.7 \
+    && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml uv.lock README.md ./
 COPY packages/core ./packages/core
-RUN uv sync --locked --no-dev --extra server --no-editable
+RUN /opt/uv/bin/uv sync --locked --no-dev --extra server --no-editable
 
-FROM registry.access.redhat.com/ubi9/python-312-minimal:9.9-1796252975@sha256:3de78e07a8dd91d26b5167bbbf8a3156b9d4c803ed694a1bfc59ac1c9593aeeb AS api
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS api
 
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -22,9 +27,10 @@ ENV PATH="/opt/venv/bin:$PATH" \
 WORKDIR /opt/app-root/src
 COPY --from=api-build --chown=1001:0 /opt/venv /opt/venv
 USER 0
-RUN microdnf -y update \
-    && rpm -e --nodeps python3.12-pip-wheel \
-    && microdnf -y clean all --enablerepo='*' \
+RUN apt-get update \
+    && apt-get -y upgrade \
+    && apt-get install -y --no-install-recommends python3.12-minimal libpython3.12-stdlib ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /var/lib/grounded/policies \
     && chown -R 1001:0 /var/lib/grounded
 
