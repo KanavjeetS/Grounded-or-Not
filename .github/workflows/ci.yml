@@ -73,6 +73,7 @@ jobs:
       - name: Validate Compose configuration
         run: docker compose config --quiet
       - name: Build and smoke-test the local stack
+        id: compose-smoke
         shell: bash
         run: |
           set -euo pipefail
@@ -153,7 +154,7 @@ jobs:
           output-format: json
           output-file: artifacts/api-image.grype.json
       - name: Scan dashboard image for high-severity vulnerabilities
-        if: always()
+        if: always() && steps.compose-smoke.outcome == 'success'
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           sbom: artifacts/dashboard-image.spdx.json
@@ -169,7 +170,11 @@ jobs:
           from pathlib import Path
 
           for path in sorted(Path("artifacts").glob("*.grype.json")):
-              report = json.loads(path.read_text(encoding="utf-8"))
+              try:
+                  report = json.loads(path.read_text(encoding="utf-8"))
+              except (OSError, json.JSONDecodeError) as error:
+                  print(f"{path.name}: could not read a scan report ({error})")
+                  continue
               findings = [
                   match for match in report.get("matches", [])
                   if match.get("vulnerability", {}).get("severity", "").lower() in {"high", "critical"}

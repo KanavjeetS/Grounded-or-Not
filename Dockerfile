@@ -43,7 +43,7 @@ COPY schemas /workspace/schemas
 COPY packages/core/grounded/sample_report.json /workspace/packages/core/grounded/sample_report.json
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.30.7-alpine3.24@sha256:0c53a1f2890c3526bfd201440f0fd3970e5b78f80630f58284aad0d34b5ec7bd AS dashboard
+FROM nginx/nginx-unprivileged:1.30.7-alpine3.24@sha256:0c53a1f2890c3526bfd201440f0fd3970e5b78f80630f58284aad0d34b5ec7bd AS dashboard
 
 USER root
 RUN apk upgrade --no-cache
