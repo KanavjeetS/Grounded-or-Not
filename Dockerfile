@@ -11,7 +11,7 @@ COPY pyproject.toml uv.lock README.md ./
 COPY packages/core ./packages/core
 RUN uv sync --locked --no-dev --extra server --no-editable
 
-FROM registry.access.redhat.com/ubi9/python-312-minimal:9.9-1796252975@sha256:3de78e07a8dd91d26b5167bbbf8a3156b9d4c803ed694a1bfc59ac1c9593aeeb AS api
+FROM registry.access.redhat.com/ubi10/python-312-minimal:latest@sha256:14e5434d6ccd28ffdc4305b27831fc42f4935c2c00f25e276904afa56073b00d AS api
 
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
