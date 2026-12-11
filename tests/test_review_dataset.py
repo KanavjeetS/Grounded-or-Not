@@ -207,3 +207,29 @@ def test_validate_review_dataset_cli_accepts_legacy_labels_but_can_require_eval_
     strict = CliRunner().invoke(app, ["validate-review-dataset", str(path), "--require-evaluation-ready"])
     assert strict.exit_code == 2
     assert "nonempty policy text" in strict.stderr
+
+
+@pytest.mark.parametrize("mutation, expected_error", [
+    ("invalid split", "is not one of"),
+    ("answer span mismatch", "exactly match its half-open answer_span"),
+    ("duplicate claim identity", "Duplicate frozen claim identity"),
+    ("case-level inconsistency", "disagree on case-level question"),
+])
+def test_validate_review_dataset_cli_rejects_malformed_fields(tmp_path, mutation, expected_error):
+    dataset, _, _ = fixture_data()
+    if mutation == "invalid split":
+        dataset["split"] = "validation"
+    elif mutation == "answer span mismatch":
+        dataset["claims"][0]["answer_span"] = [0, 9]
+    elif mutation == "duplicate claim identity":
+        dataset["claims"][1]["claim_id"] = dataset["claims"][0]["claim_id"]
+    else:
+        dataset["claims"][1]["question"] = "Different question?"
+    path = tmp_path / "malformed-review.json"
+    path.write_text(json.dumps(dataset), encoding="utf-8")
+
+    result = CliRunner().invoke(app, ["validate-review-dataset", str(path)])
+
+    assert result.exit_code == 2
+    assert expected_error in result.stderr
+    assert "Traceback" not in result.stderr
