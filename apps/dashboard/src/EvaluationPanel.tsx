@@ -21,7 +21,7 @@ type Evaluation = {
   claim_metrics: ClaimMetrics | null;
   claim_metrics_by_domain: Record<string, ClaimMetrics | null>;
   cases: { id: string; status: string; evaluation_scope?: string; expected_answer?: string; actual_answer?: string; reasons: string[] }[];
-  gates?: { gate: string; threshold: number; measured: number | null; passed: boolean; reason?: string }[];
+  gates?: { gate: string; threshold: number | string; measured: number | string | null; passed: boolean; reason?: string }[];
 };
 
 function percent(value: number | null) {
@@ -86,7 +86,7 @@ export default function EvaluationPanel() {
         : <p className="sub">Claim-level precision, recall, and span metrics are unavailable: this suite has no complete exact-span claim annotations.</p>}
       {result.suite_sha256 && <p className="sub">Suite digest · <code>{result.suite_sha256}</code>{result.verifier_pipeline && ` · Verifier ${result.verifier_pipeline}`}</p>}
       {result.label_provenance && <p className="sub">Reviewed data · {result.label_provenance.reviewed_claims} claims · {result.label_provenance.split.replace('_', ' ')} split · dataset <code>{result.label_provenance.dataset_id}</code> · adjudication <code>{result.label_provenance.adjudication_artifact_sha256}</code></p>}
-      {result.gates?.map(gate => <p key={gate.gate} className={gate.passed ? 'gate-pass' : 'error'}>{gate.passed ? 'Passed' : 'Failed'} · {gate.gate.replaceAll('_', ' ')} · {gate.gate === 'min_material_violation_answers' ? `${gate.measured ?? '—'} / ${gate.threshold}` : `${percent(gate.measured)} / ${percent(gate.threshold)}`}{gate.reason && ` · ${gate.reason}`}</p>)}
+      {result.gates?.map(gate => <p key={gate.gate} className={gate.passed ? 'gate-pass' : 'error'}>{gate.passed ? 'Passed' : 'Failed'} · {gate.gate.replaceAll('_', ' ')} · {gate.gate === 'require_label_split' ? `${gate.measured ?? '—'} / ${gate.threshold}` : gate.gate === 'min_material_violation_answers' ? `${gate.measured ?? '—'} / ${gate.threshold}` : `${percent(typeof gate.measured === 'number' ? gate.measured : null)} / ${percent(typeof gate.threshold === 'number' ? gate.threshold : null)}`}{gate.reason && ` · ${gate.reason}`}</p>)}
       <details><summary>Results by domain</summary>{Object.entries(result.domains).map(([domain, metrics]) => {
         const claimMetrics = result.claim_metrics_by_domain[domain];
         return <p className="sub" key={domain}>{domain}: {metrics.evaluated_answers} answers · {metrics.unsafe_passes} / {metrics.material_violation_answers} unsafe passes · {percent(metrics.material_label_coverage)} explicitly labelled · {percent(metrics.automatic_coverage)} automatic coverage{claimMetrics ? ` · claim span P/R ${percent(claimMetrics.claim_span_precision)}/${percent(claimMetrics.claim_span_recall)} · contradicted recall ${percent(claimMetrics.per_label.CONTRADICTED?.recall ?? null)}` : ''}</p>;
