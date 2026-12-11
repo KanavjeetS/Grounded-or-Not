@@ -178,7 +178,7 @@ jobs:
               for match in findings:
                   vulnerability = match.get("vulnerability", {})
                   package = match.get("artifact", {})
-                  fixes = vulnerability.get("fix", {}).get("versions", [])
+                  fixes = (vulnerability.get("fix") or {}).get("versions", [])
                   print(
                       f"  {vulnerability.get('severity', 'unknown')} "
                       f"{vulnerability.get('id', 'unknown-id')}: "

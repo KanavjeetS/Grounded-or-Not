@@ -19,7 +19,10 @@ ENV PATH="/opt/venv/bin:$PATH" \
 
 WORKDIR /app
 COPY --from=api-build /opt/venv /opt/venv
-RUN addgroup --system --gid 10001 grounded \
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/* \
+    && addgroup --system --gid 10001 grounded \
     && adduser --system --uid 10001 --ingroup grounded --home /app grounded \
     && mkdir -p /var/lib/grounded/policies \
     && chown -R 10001:10001 /var/lib/grounded
@@ -42,6 +45,10 @@ RUN npm run build
 
 FROM nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03 AS dashboard
 
+USER root
+RUN apk upgrade --no-cache
+
 COPY deploy/docker/default.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=dashboard-build /workspace/apps/dashboard/dist /usr/share/nginx/html
+USER 101
 EXPOSE 8080
