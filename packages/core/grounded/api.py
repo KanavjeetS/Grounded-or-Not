@@ -182,6 +182,8 @@ class PolicyStoreClaimDiagnosticRequest(PolicyStoreResolveRequest):
 
 
 class EvidenceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     snapshot: dict[str, Any]
     rules: dict[str, Any]
     clause_ids: list[str] = Field(default_factory=list, max_length=100)
@@ -203,6 +205,8 @@ class SnapshotReviewRequest(BaseModel):
 
 
 class EvaluationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     suite: str = Field(min_length=1, max_length=2_000_000)
     gates: str | None = Field(default=None, max_length=100_000)
 
@@ -227,6 +231,8 @@ class ReviewAdjudicationVerifyRequest(BaseModel):
 
 
 class SearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     snapshot: dict[str, Any]
     index_path: str = Field(min_length=1, max_length=4096)
     query: str = Field(min_length=1, max_length=100_000)
