@@ -67,6 +67,7 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
     ],
   });
   const agreement = await page.request.post('http://127.0.0.1:18091/v1/review-agreement', {
+    headers: { authorization: `Bearer ${'x'.repeat(40)}` },
     data: { left: labels, right: { ...labels, reviewer_id: 'sme-b', labels: labels.labels.map(item => ({ ...item, label: 'SUPPORTED' })) } },
   });
   expect(agreement.status()).toBe(200);
