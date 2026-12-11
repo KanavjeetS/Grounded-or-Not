@@ -6,7 +6,7 @@
 
 ## Context
 
-The report contract distinguishes seven claim labels and four answer labels. The current verifier does not yet prove factual claim verdicts: candidates receive `ABSTAIN` and reports are marked degraded. A small exact-surface allowlist identifies standalone English greetings, empathy, and procedural filler as `NOT_CHECKWORTHY`; this narrow exception does not establish general check-worthiness classification. The project still needs deterministic behavior for fixtures, report consumers, and CI gates while the decision semantics and materiality policy are being validated.
+The report contract distinguishes seven claim labels and four answer labels. The current verifier does not generally prove factual claim verdicts and reports remain marked degraded. A small exact-surface allowlist identifies standalone English greetings, empathy, and procedural filler as `NOT_CHECKWORTHY`. A narrow identity rule can label a context-free, unqualified claim `SUPPORTED` when its complete text matches one unique policy paragraph after NFC and whitespace normalization. This does not establish general semantic verification. The project still needs deterministic behavior for fixtures, report consumers, and CI gates while the decision semantics and materiality policy are being validated.
 
 ## Current decision
 
@@ -28,7 +28,7 @@ The behavior is deterministic, conservative in the absence of evidence, and expl
 
 - A contradiction wins over an abstention; this precedence still needs review for mixed and low-materiality cases.
 - Unknown or informational materiality does not currently reduce contradiction severity.
-- Factual candidates still abstain and result in review. Only standalone phrases on the explicit conversational allowlist can yield an automatic `GROUNDED` result, and reports remain degraded.
+- Factual candidates abstain and result in review except for the restricted `exact_policy_echo_v1` identity case. Only standalone phrases on the explicit conversational allowlist or a qualifying exact policy echo can currently yield an automatic `GROUNDED` result; reports remain degraded.
 - CLI exit status is an integration signal, not a substitute for reading the structured report.
 - The generated interface contract freezes current command metadata and declared exit codes; it does not prove correctness of the verification decision.
 

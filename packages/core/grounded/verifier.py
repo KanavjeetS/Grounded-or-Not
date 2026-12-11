@@ -1,12 +1,13 @@
 """The first deterministic verification pipeline.
 
-Until semantic extraction and evidence checks are available, provisional sentence
-candidates are routed to review and never used to assert an automatic verdict.
+Only a narrow exact policy echo can currently receive factual support; all other
+provisional sentence candidates are routed to review.
 """
 
 from hashlib import sha256
 import json
 import re
+import unicodedata
 from typing import Any
 
 from grounded.checkworthiness import is_standalone_nonclaim_phrase
@@ -24,8 +25,25 @@ from grounded.contracts import validate_report, validate_request
 from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import extract_context_references, guard_segmentation
 
-PIPELINE_VERSION = "0.26.0-critical-slot-guard"
+PIPELINE_VERSION = "0.27.0-exact-policy-echo"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
+
+
+def _exact_policy_echo(claim: str, paragraphs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Return the sole policy paragraph that matches a claim except whitespace.
+
+    This narrow identity check is not semantic verification. It is safe only for
+    an unqualified, context-free claim whose complete text is copied from one
+    unique policy paragraph.
+    """
+    def key(value: str) -> str:
+        return re.sub(r"\s+", " ", unicodedata.normalize("NFC", value)).strip()
+
+    normalized = key(claim)
+    if not normalized:
+        return None
+    matches = [item for item in paragraphs if key(item["text"]) == normalized]
+    return matches[0] if len(matches) == 1 else None
 
 
 def verify(answer: str, policy: str, question: str = "", *,
@@ -84,6 +102,10 @@ def verify(answer: str, policy: str, question: str = "", *,
     segmentation = guard_segmentation(answer, candidate_segmentation)
     claims: list[dict[str, Any]] = []
     retrieval_attached = False
+    exact_echo_enabled = (
+        not question.strip() and customer_context is None and conversation is None
+        and len(segmentation["spans"]) == 1 and exhaustive
+    )
     for index, (start, end) in enumerate(segmentation["spans"], start=1):
         source_text = answer[start:end]
         text = source_text
@@ -123,13 +145,22 @@ def verify(answer: str, policy: str, question: str = "", *,
             "verdict": "ABSTAIN" if checkworthy else "NOT_CHECKWORTHY",
             "materiality": None, "slots": {"durations": durations, "markers": markers, "amounts": amounts, "dates": dates, "quantities": quantities}, "evidence": [],
         }
+        echo = _exact_policy_echo(text, paragraphs) if exact_echo_enabled and checkworthy else None
+        if (echo is not None and claim_kind == "factual_candidate"
+                and not condition_spans and not context_references):
+            claim["verdict"] = "SUPPORTED"
+            claim["decided_by"] = "exact_policy_echo_v1"
+            claim["evidence"] = [{
+                "clause": f"inline-policy/{paragraphs.index(echo) + 1}#{sha256(echo['text'].encode('utf-8')).hexdigest()}",
+                "role": "primary", "text": echo["text"], "chars": echo["chars"],
+            }]
         if text != source_text:
             claim["source_text"] = source_text
         syntax_by_claim = segmentation.get("syntactic_slots")
         if (isinstance(syntax_by_claim, list) and index <= len(syntax_by_claim)
                 and isinstance(syntax_by_claim[index - 1], list)):
             claim["syntactic_slots"] = syntax_by_claim[index - 1]
-        if checkworthy:
+        if checkworthy and claim["verdict"] == "ABSTAIN":
             claim["no_evidence_reason"] = "Policy compilation and evidence verification are not available yet."
         if checkworthy and not retrieval_attached:
             claim["candidate_retrieval"] = {"method": "exhaustive_paragraphs", "status": "complete" if exhaustive else "limit_exceeded",

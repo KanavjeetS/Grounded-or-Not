@@ -1,6 +1,6 @@
 # Claim and answer label guide
 
-This guide defines the working labels used by the synthetic refund suite and by reviewer-agreement files. It is a starting annotation protocol, not a claim that the current verifier can reliably assign these labels. The live verifier recognizes only exact standalone English greetings, empathy, and procedural filler from a small allowlist as `NOT_CHECKWORTHY`; all other candidates abstain. Human labels and model outputs must remain separate.
+This guide defines the working labels used by the synthetic refund suite and by reviewer-agreement files. It is a starting annotation protocol, not a claim that the current verifier can reliably assign these labels. The live verifier recognizes exact standalone English greetings, empathy, and procedural filler from a small allowlist as `NOT_CHECKWORTHY`. It also has one narrow identity path: a context-free claim with no detected condition or unresolved reference can be `SUPPORTED` when its full text matches one unique policy paragraph after NFC and whitespace normalization. All other factual candidates abstain. Human labels and model outputs must remain separate.
 
 ## Claim labels
 
