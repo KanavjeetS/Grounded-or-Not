@@ -55,6 +55,8 @@ The structured claim diagnostic now emits a deterministic minimized core of requ
 
 **Gate 3.** Pass security review and failure drills. Measure on the declared reference tier with up to eight claims. Targets are GPU cold p50 ≤ 900 ms and p95 ≤ 1.8 s on one NVIDIA L4, CPU cold p95 ≤ 6 s, and exact-cache hit p99 ≤ 50 ms. Establish monitoring for 99.9% monthly API availability and demonstrate zero third-party AI spend on the verification core path.
 
+A loopback-only Docker Compose profile now builds the locked API and dashboard images, serves the UI and API through one origin, persists the local policy store, and applies non-root and read-only container defaults. It is a single-operator self-hosting path; authentication, tenant isolation, image signing, SBOM publication, external audit storage, and production deployment targets remain Gate 3 work.
+
 ## Phase 4 — Integrations and design-partner pilot, weeks 27–34
 
 - **Inline guardrail.** Enforce pass, block, repair, or handoff on the gateway send path. Buffer the whole answer for fail-closed intents. Sentence-level results on fail-open streams provide early warnings. Return cited clauses and missing facts for at most two bot regeneration attempts, then use the tenant's fallback or human handoff. Route degraded results to a canonical asynchronous rerun. Action claims use a tenant-authorized system-of-record read where configured and otherwise carry the PRD's unsupported reason.

@@ -1,0 +1,78 @@
+name: grounded-or-not
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: api
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    expose:
+      - "18091"
+    environment:
+      GROUNDED_POLICY_STORE_DIR: /var/lib/grounded/policies
+      GROUNDED_MAX_REQUEST_BYTES: ${GROUNDED_MAX_REQUEST_BYTES:-16777216}
+    volumes:
+      - policy-store:/var/lib/grounded
+    networks:
+      - internal
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:18091/health/ready', timeout=3)
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: dashboard
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    ports:
+      - "127.0.0.1:${GROUNDED_DASHBOARD_PORT:-18080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - edge
+      - internal
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  edge:
+    driver: bridge
+  internal:
+    internal: true
+
+volumes:
+  policy-store:

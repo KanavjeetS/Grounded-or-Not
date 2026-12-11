@@ -1,0 +1,17 @@
+.git
+.venv
+__pycache__
+*.py[cod]
+*.egg-info
+node_modules
+apps/dashboard/node_modules
+apps/dashboard/dist
+apps/dashboard/test-results
+apps/dashboard/playwright-report
+.pytest-temp
+grounded-pytest-full
+tmp
+build
+dist
+policy-store
+.env

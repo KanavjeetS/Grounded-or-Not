@@ -1,0 +1,47 @@
+FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS api-build
+
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_LINK_MODE=copy
+
+WORKDIR /app
+RUN python -m pip install --no-cache-dir uv==0.13.7
+COPY pyproject.toml uv.lock README.md ./
+COPY packages/core ./packages/core
+RUN uv sync --locked --no-dev --extra server --no-editable
+
+FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS api
+
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    GROUNDED_POLICY_STORE_DIR=/var/lib/grounded/policies \
+    GROUNDED_MAX_REQUEST_BYTES=16777216
+
+WORKDIR /app
+COPY --from=api-build /opt/venv /opt/venv
+RUN addgroup --system --gid 10001 grounded \
+    && adduser --system --uid 10001 --ingroup grounded --home /app grounded \
+    && mkdir -p /var/lib/grounded/policies \
+    && chown -R 10001:10001 /var/lib/grounded
+
+USER 10001:10001
+EXPOSE 18091
+HEALTHCHECK --interval=30s --timeout=4s --start-period=15s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18091/health/ready', timeout=3)"]
+CMD ["uvicorn", "grounded.api:app", "--host", "0.0.0.0", "--port", "18091"]
+
+FROM node:22.24.0-alpine3.25@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS dashboard-build
+
+WORKDIR /workspace/apps/dashboard
+COPY apps/dashboard/package.json apps/dashboard/package-lock.json ./
+RUN npm ci
+COPY apps/dashboard ./
+COPY schemas /workspace/schemas
+COPY packages/core/grounded/sample_report.json /workspace/packages/core/grounded/sample_report.json
+RUN npm run build
+
+FROM nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03 AS dashboard
+
+COPY deploy/docker/default.conf /etc/nginx/conf.d/default.conf
+COPY --from=dashboard-build /workspace/apps/dashboard/dist /usr/share/nginx/html
+EXPOSE 8080

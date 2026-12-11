@@ -59,3 +59,47 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate Compose configuration
+        run: docker compose config --quiet
+      - name: Build and smoke-test the local stack
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'docker compose down' EXIT
+          docker compose up --build --detach
+          python - <<'PY'
+          import json
+          from urllib.request import Request, urlopen
+
+          base = "http://127.0.0.1:18080"
+          for path in ("/", "/health/ready", "/openapi.json"):
+              with urlopen(base + path, timeout=10) as response:
+                  assert response.status == 200, (path, response.status)
+                  if path == "/":
+                      assert "Grounded or Not" in response.read().decode("utf-8")
+                  elif path == "/health/ready":
+                      readiness = json.load(response)
+                      assert readiness["status"] == "ready"
+                      assert readiness["production_ready"] is False
+          request = Request(
+              base + "/v1/verify",
+              data=json.dumps({
+                  "policy_set": "Refund requests are reviewed within 14 days.",
+                  "question": "Can I get a refund?",
+                  "answer": "Refunds are reviewed within 14 days.",
+              }).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with urlopen(request, timeout=20) as response:
+              assert response.status == 200
+              report = json.load(response)
+              assert report["answer_verdict"] in {
+                  "GROUNDED", "PARTIALLY_GROUNDED", "POLICY_VIOLATION", "NEEDS_REVIEW"
+              }
+          PY
+          docker compose exec -T api grounded doctor
