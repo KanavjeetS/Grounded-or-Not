@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from grounded.api import app as api_app
 from grounded.request_auth import APIKeyAuthMiddleware, _required_scopes
 from grounded.oidc_auth import OIDCIdentity
 from grounded.request_ids import RequestIDMiddleware
@@ -59,6 +60,20 @@ def test_health_probe_remains_public_when_api_key_is_configured() -> None:
 def test_policy_store_restore_requires_dedicated_scope() -> None:
     assert _required_scopes("POST", "/v1/policy-store/restore") == ("policy:restore",)
     assert _required_scopes("POST", "/v1/policy-clause-span") == ("policy:prepare",)
+
+
+def test_every_api_route_has_an_explicit_non_admin_scope() -> None:
+    assert _required_scopes("POST", "/v1/policy/compile") == ("policy:prepare",)
+    assert _required_scopes("POST", "/v1/retrieval-evaluation") == ("evaluation:run",)
+
+    unclassified = {
+        (method, route.path)
+        for route in api_app.routes
+        if isinstance(getattr(route, "path", None), str) and route.path.startswith("/v1/")
+        for method in getattr(route, "methods", set())
+        if _required_scopes(method, route.path) == ("api:admin",)
+    }
+    assert not unclassified, f"API routes missing an explicit scope: {sorted(unclassified)}"
 
 
 def test_tenant_restore_route_requires_policy_restore_scope(tmp_path, monkeypatch) -> None:
