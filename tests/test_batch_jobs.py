@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -97,3 +98,34 @@ def test_queued_cancellation_emits_only_batch_metadata_to_webhook_outbox(isolate
     delivery = isolated_batch_store.get_batch(batch_id, "tenant-a")["webhook_delivery"]
     assert delivery["status"] == "pending"
     assert delivery["attempts"] == 1
+
+
+def test_concurrent_duplicate_submissions_create_one_durable_batch(isolated_batch_store):
+    def submit(_: int) -> str:
+        return isolated_batch_store.create_batch(
+            "tenant-a", ['{"question":"same request"}'],
+            idempotency_key_hash="d" * 64, request_hash="e" * 64,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        batch_ids = list(executor.map(submit, range(8)))
+
+    assert len(set(batch_ids)) == 1
+    assert len(isolated_batch_store.list_batches("tenant-a")) == 1
+
+
+def test_parallel_workers_claim_distinct_batch_items(isolated_batch_store):
+    batch_id = isolated_batch_store.create_batch("tenant-a", ["{}"] * 8)
+    assert isolated_batch_store.start_batch(batch_id, "tenant-a") is True
+
+    def claim(_: int) -> tuple[int, str] | None:
+        return isolated_batch_store.claim_next_item(batch_id, "tenant-a")
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        claimed = list(executor.map(claim, range(8)))
+
+    assert sorted(item[0] for item in claimed if item is not None) == list(range(1, 9))
+    assert all(item is not None for item in claimed)
+    summary = isolated_batch_store.get_batch(batch_id, "tenant-a")
+    assert summary is not None
+    assert summary["running"] == 8

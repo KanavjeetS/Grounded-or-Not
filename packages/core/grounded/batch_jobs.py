@@ -11,6 +11,8 @@ import sqlite3
 from typing import Any
 from uuid import uuid4
 
+from filelock import FileLock, Timeout as FileLockTimeout
+
 
 _TENANT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 _BATCH_ID = re.compile(r"[0-9a-f]{32}\Z")
@@ -227,32 +229,33 @@ def _connect() -> sqlite3.Connection:
     try:
         connection = sqlite3.connect(database, timeout=30, isolation_level=None)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout = 30000")
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA secure_delete = ON")
-        connection.execute("PRAGMA journal_mode = WAL")
-        connection.executescript(_SCHEMA)
-        connection.execute("BEGIN IMMEDIATE")
-        try:
-            columns = {
-                str(row["name"]) for row in connection.execute("PRAGMA table_info(verification_batches)")
-            }
-            if "idempotency_key_hash" not in columns:
-                connection.execute("ALTER TABLE verification_batches ADD COLUMN idempotency_key_hash TEXT")
-            if "request_hash" not in columns:
-                connection.execute("ALTER TABLE verification_batches ADD COLUMN request_hash TEXT")
-            connection.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS verification_batches_idempotency "
-                "ON verification_batches(tenant_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL",
-            )
-            connection.commit()
-        except sqlite3.Error:
-            connection.rollback()
-            raise
+        with FileLock(str(database.with_name(".verification-batches.init.lock")), timeout=30):
+            connection.execute("PRAGMA busy_timeout = 30000")
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("PRAGMA secure_delete = ON")
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.executescript(_SCHEMA)
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                columns = {
+                    str(row["name"]) for row in connection.execute("PRAGMA table_info(verification_batches)")
+                }
+                if "idempotency_key_hash" not in columns:
+                    connection.execute("ALTER TABLE verification_batches ADD COLUMN idempotency_key_hash TEXT")
+                if "request_hash" not in columns:
+                    connection.execute("ALTER TABLE verification_batches ADD COLUMN request_hash TEXT")
+                connection.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS verification_batches_idempotency "
+                    "ON verification_batches(tenant_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL",
+                )
+                connection.commit()
+            except sqlite3.Error:
+                connection.rollback()
+                raise
         if os.name != "nt":
             os.chmod(database, 0o600)
         return connection
-    except (OSError, sqlite3.Error) as error:
+    except (FileLockTimeout, OSError, sqlite3.Error) as error:
         if connection is not None:
             connection.close()
         raise BatchStoreError("The durable batch store could not be opened.") from error
