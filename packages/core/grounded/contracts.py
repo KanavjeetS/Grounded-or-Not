@@ -3,7 +3,7 @@
 import json
 from functools import lru_cache
 from importlib.resources import files
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -414,6 +414,28 @@ class ActiveGuardrailRequest(BaseModel):
     use_tier_a_decomposer: bool | None = Field(default=None, strict=True)
 
 
+class ActivePhraseBindingReference(ContractModel):
+    model_config = ConfigDict(extra="forbid")
+    binding_id: str = Field(min_length=1, max_length=200)
+    phrase: str = Field(min_length=1, max_length=2000)
+    reviewer_ids: list[str] = Field(min_length=2, max_length=20)
+
+
+class ActivePolicyDiagnostic(ContractModel):
+    """Structured rule candidate attached to an exactly signed phrase match."""
+
+    model_config = ConfigDict(extra="forbid")
+    claim_id: str = Field(min_length=1)
+    diagnostic_status: Literal["VERIFIED_SIGNED_EXACT_PHRASE_CANDIDATE"]
+    answer_verdict: Literal["NEEDS_REVIEW"]
+    binding: ActivePhraseBindingReference
+    claim_diagnostic: dict[str, Any]
+    phrase_binding_verified: Literal[True]
+    binding_review_record_signed: Literal[True]
+    reviewer_identities_authenticated: Literal[False]
+    policy_coverage_verified: Literal[False]
+
+
 class ActiveGuardrailResponse(ContractModel):
     """Guardrail report bound to a verified tenant publication."""
 
@@ -425,6 +447,8 @@ class ActiveGuardrailResponse(ContractModel):
     snapshot_id: str = Field(min_length=1, max_length=200)
     report: GroundedVerificationReport
     delivery: GuardrailDelivery
+    policy_diagnostics: list[ActivePolicyDiagnostic] = Field(default_factory=list, max_length=25)
+    policy_diagnostics_truncated: bool = False
 
 
 class GroundedVerificationRequest(BaseModel):

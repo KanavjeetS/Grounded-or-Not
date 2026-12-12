@@ -127,6 +127,18 @@ export interface GroundedActiveReplayInputs {
   use_tier_a_decomposer?: boolean;
 }
 
+export interface GroundedActivePolicyDiagnostic {
+  claim_id: string;
+  diagnostic_status: 'VERIFIED_SIGNED_EXACT_PHRASE_CANDIDATE';
+  answer_verdict: 'NEEDS_REVIEW';
+  binding: { binding_id: string; phrase: string; reviewer_ids: string[] };
+  claim_diagnostic: Record<string, unknown>;
+  phrase_binding_verified: true;
+  binding_review_record_signed: true;
+  reviewer_identities_authenticated: false;
+  policy_coverage_verified: false;
+}
+
 export interface GroundedReplayResult {
   schema_version: '0.1';
   expected_hash: string;
@@ -258,7 +270,10 @@ export class GroundedClient {
   async guardrailActive(
     request: Pick<GroundedVerificationRequest, 'answer' | 'question' | 'customer_context' | 'conversation' | 'use_tier_a_decomposer'>,
     options: RequestOptions = {},
-  ): Promise<Record<string, unknown> & { report: GroundedVerificationReport }> {
+  ): Promise<Record<string, unknown> & {
+    report: GroundedVerificationReport; policy_diagnostics: GroundedActivePolicyDiagnostic[];
+    policy_diagnostics_truncated: boolean;
+  }> {
     if (!request.answer.trim()) throw new GroundedContractError('answer must not be empty');
     const body = asRecord(await this.send('/v1/guardrail/active', request, options), 'Active guardrail response');
     const report = body.report;
@@ -268,6 +283,8 @@ export class GroundedClient {
       typeof body.resolved_at !== 'string' || Number.isNaN(Date.parse(body.resolved_at)) ||
       typeof body.publication_hash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(body.publication_hash) ||
       typeof body.snapshot_id !== 'string' || !body.snapshot_id.trim() ||
+      !Array.isArray(body.policy_diagnostics) || !body.policy_diagnostics.every(isActivePolicyDiagnostic) ||
+      typeof body.policy_diagnostics_truncated !== 'boolean' ||
       report === null || typeof report !== 'object' || Array.isArray(report) || !validateReport(report) ||
       delivery === null || typeof delivery !== 'object' || Array.isArray(delivery)) {
       throw new GroundedProtocolError('Active guardrail response is missing valid publication metadata or report');
@@ -279,7 +296,8 @@ export class GroundedClient {
       || decision.answer_verdict !== typedReport.answer_verdict || decision.report_id !== typedReport.report_id) {
       throw new GroundedProtocolError('Active guardrail decision does not match the report contract');
     }
-    return { ...body, report: typedReport };
+    return { ...body, report: typedReport, policy_diagnostics: body.policy_diagnostics,
+      policy_diagnostics_truncated: body.policy_diagnostics_truncated };
   }
 
   async analyzeAction(
@@ -893,6 +911,23 @@ function parseBatchItem(value: unknown, index: number): GroundedBatchItem {
 
 function isSha256(value: unknown): value is string {
   return typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value);
+}
+
+function isActivePolicyDiagnostic(value: unknown): value is GroundedActivePolicyDiagnostic {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  const binding = candidate.binding;
+  return typeof candidate.claim_id === 'string' &&
+    candidate.diagnostic_status === 'VERIFIED_SIGNED_EXACT_PHRASE_CANDIDATE' &&
+    candidate.answer_verdict === 'NEEDS_REVIEW' && binding !== null && typeof binding === 'object' &&
+    !Array.isArray(binding) && typeof (binding as Record<string, unknown>).binding_id === 'string' &&
+    typeof (binding as Record<string, unknown>).phrase === 'string' &&
+    Array.isArray((binding as Record<string, unknown>).reviewer_ids) &&
+    ((binding as Record<string, unknown>).reviewer_ids as unknown[]).every(id => typeof id === 'string') &&
+    candidate.claim_diagnostic !== null && typeof candidate.claim_diagnostic === 'object' &&
+    !Array.isArray(candidate.claim_diagnostic) && candidate.phrase_binding_verified === true &&
+    candidate.binding_review_record_signed === true && candidate.reviewer_identities_authenticated === false &&
+    candidate.policy_coverage_verified === false;
 }
 
 function isBase64(value: string): boolean {

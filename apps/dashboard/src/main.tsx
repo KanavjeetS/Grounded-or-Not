@@ -22,6 +22,30 @@ type ModelObservation = { claim_id: string; status: string; reason?: string; sig
 type ServiceReadiness = { status: string; production_ready: boolean; verification?: { reason: string } };
 type DeliveryDecision = { action: 'allow' | 'block' | 'handoff'; reason: string; provisional: true };
 type ActivePolicyReference = { tenant_id: string; resolved_at: string; snapshot_id: string; publication_hash: string };
+type ActivePolicyDiagnostic = {
+  claim_id: string; diagnostic_status: 'VERIFIED_SIGNED_EXACT_PHRASE_CANDIDATE'; answer_verdict: 'NEEDS_REVIEW';
+  binding: { binding_id: string; phrase: string; reviewer_ids: string[] }; claim_diagnostic: Record<string, unknown>;
+  phrase_binding_verified: true; binding_review_record_signed: true;
+  reviewer_identities_authenticated: false; policy_coverage_verified: false;
+};
+
+function isActivePolicyDiagnostic(value: unknown): value is ActivePolicyDiagnostic {
+  if (typeof value !== 'object' || value === null || !('claim_id' in value) ||
+    !('diagnostic_status' in value) || !('answer_verdict' in value) || !('binding' in value) ||
+    !('claim_diagnostic' in value) || !('phrase_binding_verified' in value) ||
+    !('binding_review_record_signed' in value) || !('reviewer_identities_authenticated' in value) ||
+    !('policy_coverage_verified' in value)) return false;
+  const binding = value.binding;
+  return typeof value.claim_id === 'string' && value.diagnostic_status === 'VERIFIED_SIGNED_EXACT_PHRASE_CANDIDATE' &&
+    value.answer_verdict === 'NEEDS_REVIEW' && typeof binding === 'object' && binding !== null &&
+    'binding_id' in binding && typeof binding.binding_id === 'string' &&
+    'phrase' in binding && typeof binding.phrase === 'string' &&
+    'reviewer_ids' in binding && Array.isArray(binding.reviewer_ids) && binding.reviewer_ids.every(id => typeof id === 'string') &&
+    typeof value.claim_diagnostic === 'object' && value.claim_diagnostic !== null &&
+    value.phrase_binding_verified === true && value.binding_review_record_signed === true &&
+    value.reviewer_identities_authenticated === false &&
+    value.policy_coverage_verified === false;
+}
 
 function isModelReview(value: unknown): value is { report: unknown; model_analysis: { observations: ModelObservation[] } } {
   if (typeof value !== 'object' || value === null || !('report' in value) || !('model_analysis' in value)) return false;
@@ -56,6 +80,8 @@ function App() {
     answer: string; question: string; resolved_at: string; publication_hash: string; snapshot_id: string;
     use_tier_a_decomposer?: boolean;
   } | null>(null);
+  const [policyDiagnostics, setPolicyDiagnostics] = useState<ActivePolicyDiagnostic[]>([]);
+  const [policyDiagnosticsTruncated, setPolicyDiagnosticsTruncated] = useState(false);
   const [tierADecomposer, setTierADecomposer] = useState(false);
   const [observations, setObservations] = useState<ModelObservation[]>([]);
   const [serviceReadiness, setServiceReadiness] = useState<ServiceReadiness | null>(null);
@@ -84,6 +110,8 @@ function App() {
     setDeliveryDecision(null);
     setActivePolicyReference(null);
     setActiveReplayRequest(null);
+    setPolicyDiagnostics([]);
+    setPolicyDiagnosticsTruncated(false);
     const request = { policy, question, answer, ...(tierADecomposer ? { use_tier_a_decomposer: true } : {}) };
     try {
       const apiRequest = activePolicyGuardrail
@@ -118,6 +146,9 @@ function App() {
       } else if (activePolicyGuardrail) {
         if (typeof body !== 'object' || body === null || !('report' in body) || !('delivery' in body) ||
             !('publication_hash' in body) || !('snapshot_id' in body) ||
+            !('policy_diagnostics' in body) || !Array.isArray(body.policy_diagnostics) ||
+            !body.policy_diagnostics.every(isActivePolicyDiagnostic) ||
+            !('policy_diagnostics_truncated' in body) || typeof body.policy_diagnostics_truncated !== 'boolean' ||
             !('tenant_id' in body) || !('resolved_at' in body) ||
             typeof body.tenant_id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(body.tenant_id) ||
             typeof body.resolved_at !== 'string' || Number.isNaN(Date.parse(body.resolved_at)) ||
@@ -136,6 +167,8 @@ function App() {
         setActiveReplayRequest({ answer, question, resolved_at: body.resolved_at,
           publication_hash: body.publication_hash, snapshot_id: body.snapshot_id,
           ...(tierADecomposer ? { use_tier_a_decomposer: true } : {}) });
+        setPolicyDiagnostics(body.policy_diagnostics);
+        setPolicyDiagnosticsTruncated(body.policy_diagnostics_truncated);
         setReport(parseReport(body.report));
       } else {
         setReport(parseReport(body));
@@ -187,6 +220,7 @@ function App() {
     </section>
     <aside className="card"><p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{isSample ? 'Sample report displayed.' : `Review complete. Answer verdict: ${label(report.answer_verdict)}. ${report.claims.length} claims reviewed.`}</p><div className="cardhead"><div><p className="eyebrow">VERIFICATION REPORT</p><h2>{isSample ? 'Example result' : 'Review result'}</h2></div><span className="badge">{label(report.answer_verdict)}</span></div>
       {deliveryDecision && <section className="evidence" aria-live="polite"><p className="label">PROVISIONAL DELIVERY DECISION · {deliveryDecision.action.toUpperCase()}</p><p>{label(deliveryDecision.reason)}. The production gateway still needs tenant intent rules, regeneration, and fallback delivery.</p>{activePolicyReference && <p className="sub">Tenant {activePolicyReference.tenant_id} · resolved {activePolicyReference.resolved_at} · signed publication {activePolicyReference.snapshot_id} · {activePolicyReference.publication_hash}</p>}</section>}
+      {activePolicyReference && <section className="evidence"><p className="label">SIGNED STRUCTURED POLICY CANDIDATES · DO NOT DRIVE DELIVERY</p>{policyDiagnostics.length ? policyDiagnostics.map(item => <div key={item.claim_id}><p><strong>{item.claim_id}</strong> · {item.binding.binding_id} · {item.binding.phrase}</p><p className="sub">Structured candidate: {label(String(item.claim_diagnostic.diagnostic_verdict ?? 'unknown'))}. Answer remains NEEDS REVIEW because policy coverage is unverified.</p><p className="sub">Signed reviewer IDs: {item.binding.reviewer_ids.join(', ')}. Reviewer identities are not authenticated.</p></div>) : <p className="sub">No exact approved phrase binding matched these answer claims. Policy diagnostics did not change any claim verdict.</p>}{policyDiagnosticsTruncated && <p className="sub">Only the first 25 matching signed phrase candidates are shown.</p>}</section>}
       <p className="label">ANSWER REVIEWED · CLAIM SPANS HIGHLIGHTED</p><AnswerHighlights report={report} />
       {report.segmentation && <p className="sub">Claim segmentation: {label(report.segmentation.method)}. {report.segmentation.reason}</p>}
       {report.claims.map(claim => <div key={claim.claim_id}><div className="claim"><span className="dot"/><div><strong>{label(claim.verdict)}</strong><p>{claim.text}</p></div></div>{claim.decided_by === 'exact_policy_echo_v1' && <p className="sub">Decision basis: exact match to one policy paragraph (text identity only).</p>}{claim.decided_by === 'exact_duration_subset_v1' && <p className="sub">Decision basis: exact wording outside one anchored duration, with the claimed duration contained by the sole policy paragraph.</p>}{claim.rule_trace?.duration_comparison && <details><summary>Duration rule trace</summary><pre>{JSON.stringify(claim.rule_trace.duration_comparison, null, 2)}</pre></details>}{claim.claim_kind && <p className="sub">Content type (provisional): {label(claim.claim_kind)} · {label(claim.classification_method ?? 'unknown rule')}</p>}{!!claim.context_references?.length && <><p className="label">CONTEXT REFERENCES · NOT RESOLVED</p><ul className="slots">{claim.context_references.map((reference, index) => <li key={`${reference.kind}-${reference.span[0]}-${index}`}><strong>{label(reference.kind)}</strong> · {codePointSlice(report.answer, reference.span)}</li>)}</ul></>}{!!claim.syntactic_slots?.length && <><p className="label">SYNTACTIC ROLE PROPOSALS · NOT SEMANTIC BINDINGS</p><ul className="slots">{claim.syntactic_slots.map((slot, index) => <li key={`${slot.role}-${slot.span[0]}-${index}`}><strong>{label(slot.role)}</strong> · {codePointSlice(report.answer, slot.span)}</li>)}</ul></>}{!!claim.condition_spans?.length && <><p className="label">DETECTED CONDITION PHRASES · SCOPE NOT INFERRED</p><ul className="slots">{claim.condition_spans.map((span, index) => <li key={`${span[0]}-${index}`}>{codePointSlice(report.answer, span)}</li>)}</ul></>}{claim.source_text && claim.source_text !== claim.text && <p className="sub">Source wording: “{claim.source_text}”</p>}{claim.verdict === 'NOT_CHECKWORTHY' && <p className="sub">This standalone conversational phrase matched the exact allowlist; it was not checked against policy.</p>}{claim.no_evidence_reason && <p className="sub">{claim.no_evidence_reason}</p>}{!!claim.slots?.markers?.length && <><p className="label">SURFACE MARKERS · SCOPE NOT INFERRED</p><ul className="slots">{claim.slots.markers.map((marker, index) => <li key={`${marker.kind}-${marker.span[0]}-${index}`}><strong>{label(marker.kind)}</strong> · “{marker.text}”</li>)}</ul></>}{!!claim.slots?.amounts?.length && <><p className="label">NORMALIZED MONEY · CURRENCY UNRESOLVED WHEN AMBIGUOUS</p><ul className="slots">{claim.slots.amounts.map((amount, index) => <li key={`${amount.span[0]}-${index}`}><strong>“{amount.text}”</strong> · {amount.currency ? `${amount.currency} ` : ''}{amount.value}{amount.currency ? '' : ' (currency unresolved)'}</li>)}</ul></>}{!!claim.slots?.quantities?.length && <><p className="label">NORMALIZED QUANTITIES · SURFACE COMPARATORS</p><ul className="slots">{claim.slots.quantities.map((quantity, index) => <li key={`${quantity.span[0]}-${index}`}><strong>“{quantity.text}”</strong> · {quantity.comparator ? `${quantity.comparator} ` : ""}{quantity.value}{quantity.unit ? ` ${label(quantity.unit)}` : ""}</li>)}</ul></>}{!!claim.slots?.dates?.length && <><p className="label">NORMALIZED ABSOLUTE DATES · RELATIVE DATES NOT RESOLVED</p><ul className="slots">{claim.slots.dates.map((date, index) => <li key={`${date.span[0]}-${index}`}><strong>“{date.text}”</strong> · {date.value}</li>)}</ul></>}{!!claim.slots?.durations?.length && <><p className="label">EXTRACTED DURATIONS</p><ul className="slots">{claim.slots.durations.map((duration, index) => <li key={`${duration.text}-${index}`}><strong>“{duration.text}”</strong> · {'range' in duration ? `${duration.range[0]}–${duration.range[1]}` : `${duration.comparator ? `${duration.comparator} ` : ''}${duration.value}`} {label(duration.unit)}{duration.anchor ? ` · anchor: ${duration.anchor}` : ''}</li>)}</ul></>}{claim.evidence.map(evidence => <div className="evidence" key={`${evidence.clause}-${evidence.role}`}><span>{evidence.clause} · {evidence.role}</span><blockquote>{evidence.text}</blockquote></div>)}</div>)}

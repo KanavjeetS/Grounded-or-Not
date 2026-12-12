@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from grounded.contracts import ActiveGuardrailRequest, validate_report
+from grounded.claim_binding import normalize_bound_phrase
+from grounded.claim_reasoning import diagnose_claim
 from grounded.policy_store import resolve_publication_at
 from grounded.serialization import load_json
 from grounded.policy import text_paragraphs
@@ -13,6 +15,7 @@ from grounded.replay import report_hash
 from grounded.verifier import verify
 
 _TENANT_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+_MAX_SIGNED_POLICY_DIAGNOSTICS = 25
 
 
 def load_tenant_policy_keyring(directory: Path, tenant_id: str) -> dict[str, Any]:
@@ -58,10 +61,95 @@ def verify_active_publication(
     """Resolve and verify the signed publication active now, then run the core verifier."""
     timestamp = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
     resolved = resolve_publication_at(policy_root, timestamp, keyring)
-    return verify_resolved_publication(
+    verified = verify_resolved_publication(
         resolved, answer, question, customer_context=customer_context,
         conversation=conversation, use_tier_a=use_tier_a,
     )
+    diagnostics, truncated = diagnose_signed_bound_claims(
+        resolved, verified["report"], customer_context,
+    )
+    verified["policy_diagnostics"] = diagnostics
+    verified["policy_diagnostics_truncated"] = truncated
+    return verified
+
+
+def diagnose_signed_bound_claims(
+    resolved: dict[str, Any],
+    report: dict[str, Any],
+    customer_context: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Run structured diagnostics only for claims with unique approved signed phrase bindings.
+
+    Results remain candidates: they do not alter the verification report or delivery decision
+    because complete policy coverage has not been established.
+    """
+    publication = resolved.get("publication")
+    if not isinstance(publication, dict):
+        raise ValueError("The active policy store returned an invalid publication.")
+    snapshot = publication.get("snapshot")
+    rule_set = publication.get("rules")
+    if not isinstance(snapshot, dict) or not isinstance(rule_set, dict):
+        raise ValueError("The active signed publication has no valid snapshot and rules.")
+    bindings = rule_set.get("claim_bindings", [])
+    if not isinstance(bindings, list):
+        raise ValueError("The active signed publication has an invalid claim-binding list.")
+    by_phrase: dict[str, list[dict[str, Any]]] = {}
+    for binding in bindings:
+        if not isinstance(binding, dict) or not isinstance(binding.get("phrase"), str):
+            raise ValueError("The active signed publication contains an invalid claim binding.")
+        review = binding.get("review")
+        if isinstance(review, dict) and review.get("status") == "approved":
+            by_phrase.setdefault(normalize_bound_phrase(binding["phrase"]), []).append(binding)
+
+    answer = report.get("answer")
+    claims = report.get("claims")
+    if not isinstance(answer, str) or not isinstance(claims, list):
+        raise ValueError("The verification report is missing answer claims.")
+    answer_chars = list(answer)
+    policy_as_of = resolved.get("resolved_at")
+    if not isinstance(policy_as_of, str) or len(policy_as_of) < 10:
+        raise ValueError("The active policy resolution timestamp is invalid.")
+    diagnostics: list[dict[str, Any]] = []
+    truncated = False
+    for claim in claims:
+        if not isinstance(claim, dict):
+            raise ValueError("The verification report contains an invalid claim.")
+        span = claim.get("answer_span")
+        if not isinstance(span, list) or len(span) != 2 or any(type(offset) is not int for offset in span):
+            raise ValueError("The verification report contains an invalid claim span.")
+        start, end = span
+        phrase = "".join(answer_chars[start:end])
+        matches = by_phrase.get(normalize_bound_phrase(phrase), [])
+        if len(matches) != 1:
+            continue
+        if len(diagnostics) >= _MAX_SIGNED_POLICY_DIAGNOSTICS:
+            truncated = True
+            continue
+        binding = matches[0]
+        try:
+            structured = diagnose_claim(
+                snapshot, rule_set, binding["claim"], binding["registry"], customer_context, policy_as_of[:10],
+            )
+        except (ValueError, TypeError):
+            structured = {
+                "diagnostic_verdict": "ABSTAIN",
+                "reason": "The signed structured policy candidate could not be evaluated with the supplied context.",
+            }
+        diagnostics.append({
+            "claim_id": claim.get("claim_id"),
+            "diagnostic_status": "VERIFIED_SIGNED_EXACT_PHRASE_CANDIDATE",
+            "answer_verdict": "NEEDS_REVIEW",
+            "binding": {
+                "binding_id": binding["binding_id"], "phrase": binding["phrase"],
+                "reviewer_ids": binding["review"]["by"],
+            },
+            "claim_diagnostic": structured,
+            "phrase_binding_verified": True,
+            "binding_review_record_signed": True,
+            "reviewer_identities_authenticated": False,
+            "policy_coverage_verified": False,
+        })
+    return diagnostics, truncated
 
 
 def verify_resolved_publication(
