@@ -525,6 +525,7 @@ async def _batch_webhook_loop() -> None:
             continue
         target = _BATCH_WEBHOOK_TARGETS.get(str(event["tenant_id"]))
         payload = str(event["payload_json"]).encode("utf-8")
+        error_code: str | None = None
         if target is None:
             error_code = "configuration_missing"
         else:
