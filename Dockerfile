@@ -48,6 +48,14 @@ RUN npm ci
 COPY apps/dashboard ./
 COPY schemas /workspace/schemas
 COPY packages/core/grounded/sample_report.json /workspace/packages/core/grounded/sample_report.json
+ARG VITE_OIDC_ISSUER=
+ARG VITE_OIDC_CLIENT_ID=
+ARG VITE_OIDC_SCOPES="openid profile email"
+ARG VITE_OIDC_REDIRECT_URI=
+ENV VITE_OIDC_ISSUER=${VITE_OIDC_ISSUER} \
+    VITE_OIDC_CLIENT_ID=${VITE_OIDC_CLIENT_ID} \
+    VITE_OIDC_SCOPES=${VITE_OIDC_SCOPES} \
+    VITE_OIDC_REDIRECT_URI=${VITE_OIDC_REDIRECT_URI}
 RUN npm run build
 
 FROM nginx/nginx-unprivileged:1.30.7-alpine3.24@sha256:0c53a1f2890c3526bfd201440f0fd3970e5b78f80630f58284aad0d34b5ec7bd AS dashboard

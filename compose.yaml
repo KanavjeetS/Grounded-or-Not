@@ -63,6 +63,11 @@ services:
       context: .
       dockerfile: Dockerfile
       target: dashboard
+      args:
+        VITE_OIDC_ISSUER: ${VITE_OIDC_ISSUER:-}
+        VITE_OIDC_CLIENT_ID: ${VITE_OIDC_CLIENT_ID:-}
+        VITE_OIDC_SCOPES: ${VITE_OIDC_SCOPES:-openid profile email}
+        VITE_OIDC_REDIRECT_URI: ${VITE_OIDC_REDIRECT_URI:-}
     restart: unless-stopped
     cpus: ${GROUNDED_DASHBOARD_CPUS:-0.5}
     mem_limit: ${GROUNDED_DASHBOARD_MEMORY:-512m}

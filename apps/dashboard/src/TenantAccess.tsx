@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiErrorMessage, apiFetch, setTenantBearerToken } from './api';
+import { beginOIDCSignIn, completeOIDCSignIn, isOIDCConfigured } from './oidc';
 
 type TenantIdentity = {
   schema_version: '0.1';
@@ -57,8 +58,24 @@ export default function TenantAccess() {
   }, []);
 
   useEffect(() => {
-    void loadIdentity();
+    void (async () => {
+      const callback = await completeOIDCSignIn();
+      if (callback?.accessToken) setTenantBearerToken(callback.accessToken);
+      await loadIdentity();
+      if (callback?.error) setError(callback.error);
+    })();
   }, [loadIdentity]);
+
+  async function signInWithOIDC() {
+    setBusy(true);
+    setError('');
+    try {
+      await beginOIDCSignIn();
+    } catch (cause) {
+      setBusy(false);
+      setError(cause instanceof Error ? cause.message : 'Could not start OIDC sign-in.');
+    }
+  }
 
   async function connect(event: React.FormEvent) {
     event.preventDefault();
@@ -114,7 +131,11 @@ export default function TenantAccess() {
     </p>;
   }
   return <section className="tenant-access" aria-label="Tenant API access">
-    <p className="tenant-access-note">This API requires a tenant bearer key or OIDC access token. The token stays in memory for this page and clears when you reload.</p>
+    <p className="tenant-access-note">This API requires a tenant bearer key or OIDC access token. API tokens stay in memory for this page and clear when you reload.</p>
+    {isOIDCConfigured() && <>
+      <button type="button" disabled={busy} onClick={signInWithOIDC}>Sign in with your identity provider</button>
+      <p className="tenant-access-note">Sign-in uses OIDC authorization code with PKCE. Your identity provider must allow this dashboard origin for discovery, token exchange, and redirects.</p>
+    </>}
     <form onSubmit={connect}>
       <label htmlFor="tenant-api-token">TENANT API KEY OR OIDC ACCESS TOKEN</label>
       <input id="tenant-api-token" type="password" autoComplete="off" spellCheck={false} maxLength={8192} value={token}
