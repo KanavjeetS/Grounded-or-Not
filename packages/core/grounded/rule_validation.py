@@ -2,7 +2,8 @@
 
 from typing import Any
 
-from grounded.policy import validate_draft_snapshot, validate_exception_graph, validate_rules
+from grounded.policy import (source_spans_cover_clause, validate_draft_snapshot,
+                             validate_exception_graph, validate_rules)
 from grounded.rule_analysis import analyze_rules
 
 
@@ -47,19 +48,7 @@ def validate_rule_set(
                 if item["disposition"] == "UNRESOLVED":
                     errors.append(f"{clause_id}: source coverage disposition is unresolved.")
                 if item["disposition"] == "GOVERNING":
-                    selected = set(item["rule_ids"])
-                    start, end = clauses_by_id[clause_id]["chars"]
-                    intervals = sorted(
-                        source["chars"]
-                        for rule in rule_set["rules"] if rule["rule_id"] in selected
-                        for source in rule["source"] if source["clause"] == clause_id
-                    )
-                    cursor = start
-                    for citation_start, citation_end in intervals:
-                        if citation_start > cursor:
-                            break
-                        cursor = max(cursor, citation_end)
-                    if cursor < end:
+                    if not source_spans_cover_clause(clauses_by_id[clause_id], rule_set["rules"], set(item["rule_ids"])):
                         errors.append(f"{clause_id}: governing source coverage review does not cite the full clause text.")
         errors.extend(validate_exception_graph(rule_set))
         if errors:

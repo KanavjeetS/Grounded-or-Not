@@ -4,7 +4,7 @@ from collections import defaultdict
 from heapq import heappop, heappush
 from typing import Any
 
-from grounded.policy import validate_rules
+from grounded.policy import source_spans_cover_clause, validate_rules
 from grounded.crossrefs import propose_crossrefs
 
 
@@ -140,19 +140,10 @@ def close_evidence(
         else:
             disposition = coverage_review["disposition"]
             approval = coverage_review["review"]
-            cited_spans = sorted(
-                source["chars"]
-                for rule in rules.values() if rule["rule_id"] in coverage_review["rule_ids"]
-                for source in rule["source"] if source["clause"] == clause_id
-            )
-            start, end = clause["chars"]
-            cursor = start
-            for span_start, span_end in cited_spans:
-                if span_start > cursor:
-                    break
-                cursor = max(cursor, span_end)
             disposition_complete = (
-                disposition == "GOVERNING" and cursor >= end or
+                disposition == "GOVERNING" and source_spans_cover_clause(
+                    clause, list(rules.values()), set(coverage_review["rule_ids"]),
+                ) or
                 disposition == "NON_GOVERNING" and bool(coverage_review["rationale"].strip())
             )
             item["source_coverage_review"] = {

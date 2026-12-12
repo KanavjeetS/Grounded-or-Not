@@ -362,6 +362,25 @@ def compile_text_policies(
     return snapshot
 
 
+def source_spans_cover_clause(
+    clause: dict[str, Any], rules: list[dict[str, Any]], rule_ids: set[str] | None = None,
+) -> bool:
+    """Return whether the selected rule citations continuously cover a clause."""
+    clause_id = clause["clause_id"]
+    start, end = clause["chars"]
+    intervals = sorted(
+        source["chars"]
+        for rule in rules if rule_ids is None or rule["rule_id"] in rule_ids
+        for source in rule["source"] if source["clause"] == clause_id
+    )
+    cursor = start
+    for span_start, span_end in intervals:
+        if span_start > cursor:
+            break
+        cursor = max(cursor, span_end)
+    return bool(cursor >= end)
+
+
 def validate_rules(rule_set: dict[str, Any], snapshot: dict[str, Any]) -> list[str]:
     """Return schema and source-integrity errors for a proposed rule set.
 

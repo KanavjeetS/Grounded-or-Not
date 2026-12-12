@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from grounded.policy import validate_draft_snapshot, validate_rules
+from grounded.policy import source_spans_cover_clause, validate_draft_snapshot, validate_rules
 
 _MAX_REPORTED_CLAUSES = 200
 
@@ -56,19 +56,7 @@ def review_source_citations(snapshot: dict[str, Any], rule_set: dict[str, Any]) 
         disposition = review["disposition"]
         if disposition == "GOVERNING":
             governing_reviews += 1
-            selected = set(review["rule_ids"])
-            clause_start, clause_end = clause_by_id[clause_id]["chars"]
-            selected_spans = sorted(
-                source["chars"]
-                for rule in rule_set["rules"] if rule["rule_id"] in selected
-                for source in rule["source"] if source["clause"] == clause_id
-            )
-            cursor = clause_start
-            for span_start, span_end in selected_spans:
-                if span_start > cursor:
-                    break
-                cursor = max(cursor, span_end)
-            if cursor < clause_end:
+            if not source_spans_cover_clause(clause_by_id[clause_id], rule_set["rules"], set(review["rule_ids"])):
                 unresolved_reviews += 1
         elif disposition == "NON_GOVERNING":
             non_governing_reviews += 1
