@@ -191,6 +191,10 @@ Open `http://127.0.0.1:18080`. Override the dashboard port with `GROUNDED_DASHBO
 
 This profile is for a single local operator. The API supports an optional shared bearer key but has no tenant isolation, so do not publish its port or place this stack on an untrusted network without an authenticated gateway. It is not the PRD's production SaaS/VPC deployment; the verification core still reports its documented review/abstention limitations.
 
+### Signed container releases
+
+Pushing a `v*` tag runs [the signed image release workflow](.github/workflows/release-images.yml). It publishes API and dashboard images to GHCR, attaches BuildKit SBOM and provenance attestations, signs each digest with GitHub OIDC through Cosign, and verifies the signature identity. Dashboard OIDC client settings are read from optional public repository variables named `VITE_OIDC_ISSUER`, `VITE_OIDC_CLIENT_ID`, `VITE_OIDC_SCOPES`, and `VITE_OIDC_REDIRECT_URI`; they are embedded in static assets and must not contain secrets. No image was published while adding this workflow. Complete a tagged release and registry permission review before relying on the supply-chain path operationally.
+
 ### Single-tenant Kubernetes deployment
 
 The repository also includes a [Helm chart](deploy/helm/grounded-or-not) for a single-tenant Kubernetes installation. It deploys one API replica with persistent policy history and a cluster-internal API Service. Ingress is disabled by default; enabling the chart's NGINX Ingress requires both TLS and external authentication. See the [chart operations guide](deploy/helm/grounded-or-not/README.md) for image publishing, Secret references, storage, and installation. This is not tenant isolation or the full Terraform-managed SaaS/VPC target.
