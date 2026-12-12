@@ -7,6 +7,13 @@
 {{- if or (lt (int .Values.api.quota.windowSeconds) 1) (gt (int .Values.api.quota.windowSeconds) 86400) -}}
 {{- fail "api.quota.windowSeconds must be between 1 and 86400" -}}
 {{- end -}}
+{{- $oidcConfigured := or (not (empty .Values.api.oidc.issuer)) (not (empty .Values.api.oidc.audience)) (not (empty .Values.api.oidc.jwksUrl)) -}}
+{{- if and $oidcConfigured (or (empty .Values.api.oidc.issuer) (empty .Values.api.oidc.audience) (empty .Values.api.oidc.jwksUrl)) -}}
+{{- fail "api.oidc.issuer, api.oidc.audience, and api.oidc.jwksUrl must be configured together" -}}
+{{- end -}}
+{{- if and $oidcConfigured .Values.api.existingApiKeySecret.name -}}
+{{- fail "api.oidc cannot be combined with api.existingApiKeySecret" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -86,6 +93,22 @@ spec:
                   name: {{ .Values.api.existingApiKeySecret.name | quote }}
                   key: {{ .Values.api.existingApiKeySecret.key | quote }}
                   optional: false
+            {{- end }}
+            {{- if $oidcConfigured }}
+            - name: GROUNDED_OIDC_ISSUER
+              value: {{ .Values.api.oidc.issuer | quote }}
+            - name: GROUNDED_OIDC_AUDIENCE
+              value: {{ .Values.api.oidc.audience | quote }}
+            - name: GROUNDED_OIDC_JWKS_URL
+              value: {{ .Values.api.oidc.jwksUrl | quote }}
+            - name: GROUNDED_OIDC_TENANT_CLAIM
+              value: {{ .Values.api.oidc.tenantClaim | quote }}
+            - name: GROUNDED_OIDC_SCOPES_CLAIM
+              value: {{ .Values.api.oidc.scopesClaim | quote }}
+            - name: GROUNDED_OIDC_ALGORITHMS
+              value: {{ .Values.api.oidc.algorithms | quote }}
+            - name: GROUNDED_OIDC_JWKS_CACHE_SECONDS
+              value: {{ .Values.api.oidc.jwksCacheSeconds | quote }}
             {{- end }}
           startupProbe:
             httpGet:

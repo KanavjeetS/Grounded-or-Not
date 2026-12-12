@@ -1,6 +1,6 @@
 # Grounded or Not Helm chart
 
-This chart installs a **single-tenant** API and dashboard into an existing Kubernetes cluster. It is a deployment baseline, not the PRD's complete SaaS platform: the API uses one replica and a persistent filesystem policy store, with no tenant identity, database migration, managed key custody, or backup controller.
+This chart installs a **single-tenant** API and dashboard into an existing Kubernetes cluster. The API can validate OIDC bearer tokens and scope its local policy history by tenant claim, but the chart remains a deployment baseline, not the PRD's complete SaaS platform: it uses one replica and a persistent filesystem policy store, with no database migrations, managed key custody, or backup controller.
 
 ## Build and publish images
 
@@ -48,6 +48,22 @@ api:
 ```
 
 When quotas are enabled, the chart requires the named Secret. API requests receive `503` with `Retry-After` while the quota service is unavailable. Use a TLS URL and externally managed Redis/Valkey in deployed environments.
+
+For OIDC API bearer validation, set `api.oidc.issuer`, `api.oidc.audience`, and `api.oidc.jwksUrl` together in protected values. The API validates signed bearer tokens and maps configured tenant and scope claims. Do not also configure `api.existingApiKeySecret`; the chart rejects mixed auth modes. This is token validation only, not an interactive dashboard sign-in flow.
+
+```yaml
+api:
+  oidc:
+    issuer: https://identity.example.com/
+    audience: grounded-api
+    jwksUrl: https://identity.example.com/.well-known/jwks.json
+    tenantClaim: tenant_id
+    scopesClaim: grounded_scopes
+    algorithms: RS256
+    jwksCacheSeconds: 300
+```
+
+Ensure the cluster's outbound policy allows the API pods to reach the configured JWKS endpoint over HTTPS.
 
 Install the release:
 

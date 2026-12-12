@@ -135,13 +135,23 @@ def serve(
                 is_loopback = ip_address(host).is_loopback
             except ValueError:
                 is_loopback = False
+            oidc_settings = (
+                (os.environ.get("GROUNDED_OIDC_ISSUER") or "").strip(),
+                (os.environ.get("GROUNDED_OIDC_AUDIENCE") or "").strip(),
+                (os.environ.get("GROUNDED_OIDC_JWKS_URL") or "").strip(),
+            )
+            if any(oidc_settings) and not all(oidc_settings):
+                raise RuntimeError(
+                    "OIDC binds require GROUNDED_OIDC_ISSUER, GROUNDED_OIDC_AUDIENCE, and GROUNDED_OIDC_JWKS_URL."
+                )
             if not is_loopback and not (
                 os.environ.get("GROUNDED_API_KEY") or os.environ.get("GROUNDED_API_KEY_FILE")
                 or os.environ.get("GROUNDED_API_TENANT_KEYS_FILE")
+                or all(oidc_settings)
             ):
                 raise RuntimeError(
                     "Non-loopback binds require GROUNDED_API_KEY, GROUNDED_API_KEY_FILE, or "
-                    "GROUNDED_API_TENANT_KEYS_FILE; use a random URL-safe bearer token of at least 32 characters."
+                    "GROUNDED_API_TENANT_KEYS_FILE, or a complete OIDC issuer/audience/JWKS configuration."
                 )
         _run_local_api(host, port, use_tier_a)
     except (OSError, RuntimeError, ValueError) as error:

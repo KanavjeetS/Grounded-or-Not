@@ -222,7 +222,7 @@ class APIIdentityResponse(BaseModel):
     schema_version: Literal["0.1"]
     tenant_id: str
     tenant_scoped: bool
-    auth_mode: Literal["local", "shared_key", "tenant_key"]
+    auth_mode: Literal["local", "shared_key", "tenant_key", "oidc"]
     key_id: str
     scopes: list[str]
     expires_at: str | None

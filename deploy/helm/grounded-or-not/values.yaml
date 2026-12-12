@@ -21,6 +21,14 @@ api:
   existingApiKeySecret:
     name: ""
     key: api-key
+  oidc:
+    issuer: ""
+    audience: ""
+    jwksUrl: ""
+    tenantClaim: tenant_id
+    scopesClaim: grounded_scopes
+    algorithms: RS256
+    jwksCacheSeconds: 300
   persistence:
     enabled: true
     storageClassName: ""

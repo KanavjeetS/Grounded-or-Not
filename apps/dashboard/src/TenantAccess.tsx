@@ -5,7 +5,7 @@ type TenantIdentity = {
   schema_version: '0.1';
   tenant_id: string;
   tenant_scoped: boolean;
-  auth_mode: 'local' | 'shared_key' | 'tenant_key';
+  auth_mode: 'local' | 'shared_key' | 'tenant_key' | 'oidc';
   key_id: string;
   scopes: string[];
   expires_at: string | null;
@@ -17,7 +17,7 @@ function isIdentity(value: unknown): value is TenantIdentity {
   return identity.schema_version === '0.1'
     && typeof identity.tenant_id === 'string'
     && typeof identity.tenant_scoped === 'boolean'
-    && ['local', 'shared_key', 'tenant_key'].includes(String(identity.auth_mode))
+    && ['local', 'shared_key', 'tenant_key', 'oidc'].includes(String(identity.auth_mode))
     && typeof identity.key_id === 'string'
     && Array.isArray(identity.scopes)
     && identity.scopes.every(scope => typeof scope === 'string')
@@ -63,8 +63,8 @@ export default function TenantAccess() {
   async function connect(event: React.FormEvent) {
     event.preventDefault();
     const candidate = token.trim();
-    if (!/^[A-Za-z0-9._~+-]{32,512}$/.test(candidate)) {
-      setError('Enter the 32–512 character tenant bearer token.');
+    if (!/^[A-Za-z0-9._~+-]{32,8192}$/.test(candidate)) {
+      setError('Enter the URL-safe tenant API key or OIDC bearer token (32–8192 characters).');
       return;
     }
     setBusy(true);
@@ -74,7 +74,7 @@ export default function TenantAccess() {
       const response = await apiFetch('/v1/auth/identity');
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) throw new Error(apiErrorMessage(body, `Tenant authentication failed (${response.status}).`));
-      if (!isIdentity(body) || !body.tenant_scoped || body.auth_mode !== 'tenant_key') {
+      if (!isIdentity(body) || !body.tenant_scoped || !['tenant_key', 'oidc'].includes(body.auth_mode)) {
         throw new Error('The API accepted the request but did not return a tenant-scoped identity.');
       }
       setIdentity(body);
@@ -101,7 +101,7 @@ export default function TenantAccess() {
   if (identity?.tenant_scoped) {
     return <div className="tenant-access-note" role="status">
       <span>Tenant: <strong>{identity.tenant_id}</strong></span>
-      <span>Key: <strong>{identity.key_id}</strong></span>
+      <span>{identity.auth_mode === 'oidc' ? 'OIDC principal' : 'Key'}: <strong>{identity.key_id}</strong></span>
       <span>Scopes: {identity.scopes.length ? identity.scopes.join(', ') : 'identity only'}</span>
       <span>Expires: {identity.expires_at ? new Date(identity.expires_at).toLocaleString() : 'no expiry'}</span>
       <button type="button" className="tenant-disconnect" disabled={busy} onClick={disconnect}>Disconnect</button>
@@ -114,10 +114,10 @@ export default function TenantAccess() {
     </p>;
   }
   return <section className="tenant-access" aria-label="Tenant API access">
-    <p className="tenant-access-note">This API requires a tenant bearer key. The key stays in memory for this page and clears when you reload.</p>
+    <p className="tenant-access-note">This API requires a tenant bearer key or OIDC access token. The token stays in memory for this page and clears when you reload.</p>
     <form onSubmit={connect}>
-      <label htmlFor="tenant-api-token">TENANT BEARER TOKEN</label>
-      <input id="tenant-api-token" type="password" autoComplete="off" spellCheck={false} value={token}
+      <label htmlFor="tenant-api-token">TENANT API KEY OR OIDC ACCESS TOKEN</label>
+      <input id="tenant-api-token" type="password" autoComplete="off" spellCheck={false} maxLength={8192} value={token}
         onChange={event => setToken(event.target.value)} disabled={busy} />
       <button type="submit" disabled={busy}>{busy ? 'Connecting…' : 'Connect tenant'}</button>
     </form>

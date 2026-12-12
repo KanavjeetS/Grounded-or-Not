@@ -1,4 +1,4 @@
-"""Optional shared-key or tenant-key bearer authentication for API routes."""
+"""Optional shared-key, tenant-key, or OIDC bearer authentication for API routes."""
 
 from __future__ import annotations
 
@@ -13,17 +13,18 @@ from pathlib import Path
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
+from grounded.auth_scopes import ALLOWED_API_SCOPES
+from grounded.oidc_auth import (
+    InvalidOIDCToken, OIDCAuthenticator, OIDCProviderUnavailable, configured_oidc_authenticator,
+)
 
 _API_KEY_PATTERN = re.compile(r"[A-Za-z0-9._~+-]{32,512}\Z")
 _KEY_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 _TENANT_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 _TOKEN_HASH_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
+_OIDC_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){2}\Z")
 _RFC3339_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|\+00:00)\Z")
 _PUBLIC_PATHS = frozenset({"/health/live", "/health/ready"})
-_ALLOWED_TENANT_SCOPES = frozenset({
-    "api:admin", "api:discover", "evaluation:run", "policy:activate", "policy:install", "policy:prepare",
-    "policy:publish", "policy:read", "review:adjudicate", "review:read", "verification:run",
-})
 _ROUTE_SCOPES: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/v1/verify"): ("verification:run",),
     ("POST", "/v1/model-review"): ("verification:run",),
@@ -63,16 +64,24 @@ class APIKeyAuthMiddleware:
         self.app = app
         self.tenant_keys: tuple[tuple[str, str, str, frozenset[str], datetime | None], ...] = ()
         self.tenant_key_auth = False
+        self.oidc_authenticator: OIDCAuthenticator | None = None
         configured_key = api_key
         if configured_key is None and use_environment:
             environment_key = os.environ.get("GROUNDED_API_KEY") or None
             key_file = os.environ.get("GROUNDED_API_KEY_FILE") or None
             tenant_keys_file = os.environ.get("GROUNDED_API_TENANT_KEYS_FILE") or None
-            configured_sources = sum(bool(value) for value in (environment_key, key_file, tenant_keys_file))
+            oidc_configured = any((os.environ.get(name) or "").strip() for name in (
+                "GROUNDED_OIDC_ISSUER", "GROUNDED_OIDC_AUDIENCE", "GROUNDED_OIDC_JWKS_URL",
+            ))
+            configured_sources = sum(bool(value) for value in (
+                environment_key, key_file, tenant_keys_file, oidc_configured,
+            ))
             if configured_sources > 1:
                 raise ValueError(
-                    "Set only one of GROUNDED_API_KEY, GROUNDED_API_KEY_FILE, or GROUNDED_API_TENANT_KEYS_FILE."
+                    "Configure only one of the shared API key, tenant key file, or OIDC authentication modes."
                 )
+            if oidc_configured:
+                self.oidc_authenticator = configured_oidc_authenticator()
             if tenant_keys_file:
                 tenant_keys_path = Path(tenant_keys_file).expanduser()
                 if not tenant_keys_path.is_absolute():
@@ -117,7 +126,8 @@ class APIKeyAuthMiddleware:
         key_id = "local"
         scopes = frozenset({"api:admin"})
         key_expires_at: datetime | None = None
-        authenticated = self.api_key is None and not self.tenant_key_auth
+        tenant_scoped_auth = self.tenant_key_auth or self.oidc_authenticator is not None
+        authenticated = self.api_key is None and not tenant_scoped_auth
         if self.tenant_key_auth and supplied_key and len(supplied_key) <= 512 and _API_KEY_PATTERN.fullmatch(credential):
             supplied_hash = hashlib.sha256(supplied_key).hexdigest()
             now = datetime.now(timezone.utc)
@@ -132,12 +142,32 @@ class APIKeyAuthMiddleware:
                     authenticated = True
         elif self.api_key is not None and hmac.compare_digest(supplied_key, self.api_key):
             authenticated = True
+        elif (self.oidc_authenticator is not None and len(credential) <= 8192
+              and _OIDC_TOKEN_PATTERN.fullmatch(credential)):
+            try:
+                identity = await self.oidc_authenticator.authenticate(credential)
+            except OIDCProviderUnavailable:
+                response = JSONResponse(
+                    {"detail": "OIDC signing-key service is temporarily unavailable."},
+                    status_code=503,
+                    headers={"Retry-After": "1"},
+                )
+                await response(scope, receive, send)
+                return
+            except InvalidOIDCToken:
+                authenticated = False
+            else:
+                tenant_id = identity.tenant_id
+                key_id = identity.key_id
+                scopes = identity.scopes
+                key_expires_at = identity.expires_at
+                authenticated = True
 
         if authenticated:
             if self.api_key is not None:
                 key_id = "shared"
             required_scopes = _required_scopes(scope.get("method", "GET"), scope.get("path", ""))
-            if self.tenant_key_auth and "api:admin" not in scopes and not set(required_scopes).issubset(scopes):
+            if tenant_scoped_auth and "api:admin" not in scopes and not set(required_scopes).issubset(scopes):
                 response = JSONResponse(
                     {"detail": "Tenant API key lacks the required scope.", "required_scopes": list(required_scopes)},
                     status_code=403,
@@ -145,8 +175,11 @@ class APIKeyAuthMiddleware:
                 await response(scope, receive, send)
                 return
             state = dict(scope.get("state", {}))
-            auth_mode = "tenant_key" if self.tenant_key_auth else "shared_key" if self.api_key is not None else "local"
-            state.update({"tenant_id": tenant_id, "tenant_scoped": self.tenant_key_auth,
+            auth_mode = (
+                "tenant_key" if self.tenant_key_auth else "oidc" if self.oidc_authenticator is not None
+                else "shared_key" if self.api_key is not None else "local"
+            )
+            state.update({"tenant_id": tenant_id, "tenant_scoped": tenant_scoped_auth,
                           "api_key_id": key_id, "api_scopes": sorted(scopes),
                           "api_key_expires_at": key_expires_at.isoformat().replace("+00:00", "Z")
                           if key_expires_at is not None else None,
@@ -225,7 +258,7 @@ def _load_tenant_keys(path: Path) -> tuple[tuple[str, str, str, frozenset[str], 
             except ValueError as error:
                 raise ValueError("Tenant key expires_at must be a valid RFC 3339 date-time.") from error
         if (not isinstance(raw_scopes, list) or not raw_scopes
-                or any(not isinstance(item, str) or item not in _ALLOWED_TENANT_SCOPES for item in raw_scopes)
+                or any(not isinstance(item, str) or item not in ALLOWED_API_SCOPES for item in raw_scopes)
                 or len(set(raw_scopes)) != len(raw_scopes)
                 or ("api:admin" in raw_scopes and len(raw_scopes) != 1)):
             raise ValueError("Tenant scopes must be a nonempty unique list of supported scopes; api:admin must stand alone.")

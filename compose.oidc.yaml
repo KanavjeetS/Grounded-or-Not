@@ -1,0 +1,11 @@
+# Opt in only when the API must reach the configured OIDC JWKS endpoint.
+services:
+  api:
+    networks:
+      internal: {}
+      oidc-egress:
+        gw_priority: 1
+
+networks:
+  oidc-egress:
+    driver: bridge

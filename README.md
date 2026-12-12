@@ -55,9 +55,9 @@ The TypeScript SDK is under [`packages/sdk-typescript`](packages/sdk-typescript)
 
 Every local API response includes `X-Request-ID`. A valid caller-supplied ID is echoed; otherwise the API generates a safe opaque value. The Python `GroundedAPIError.request_id` and TypeScript `GroundedAPIError.requestId` expose it when the API returns an HTTP error. Both SDK error types expose the `Retry-After` response header as `retry_after` / `retryAfter` when present; clients do not retry automatically. Routes can read the same value from request state for structured logging.
 
-### Optional API key
+### Optional API authentication
 
-Set exactly one of `GROUNDED_API_KEY` or `GROUNDED_API_KEY_FILE` to require `Authorization: Bearer <key>` on API routes. The file option reads a 32–512 character URL-safe secret once at process startup and accepts one final line ending; mount secret files read-only and restrict their filesystem permissions. Liveness and readiness probes remain public. `grounded serve` refuses non-loopback binds without either configured source. The Vite development proxy accepts the same settings and keeps the credential server-side. The bundled Compose profile supports either the environment key or a file-backed key through `compose.secret-file.yaml`. This shared-key guard provides no user identity, per-key scopes, or tenant isolation. Use an authenticated gateway or a full identity integration for multi-user deployments.
+Set exactly one of `GROUNDED_API_KEY` or `GROUNDED_API_KEY_FILE` for a single shared `Authorization: Bearer <key>`. The file option reads a 32–512 character URL-safe secret once at process startup and accepts one final line ending; mount secret files read-only and restrict their filesystem permissions. Liveness and readiness probes remain public. `grounded serve` refuses non-loopback binds without a shared key, the tenant-key file, or complete OIDC issuer/audience/JWKS settings. The Vite development proxy accepts shared-key settings and keeps that credential server-side. The bundled Compose profile supports either the environment key or a file-backed key through `compose.secret-file.yaml`. This shared-key guard provides no user identity, per-key scopes, or tenant isolation; use tenant-key or OIDC mode for scoped API access. OIDC API bearer validation is documented below.
 
 ### Optional Tier A clause proposals
 
@@ -96,6 +96,30 @@ GROUNDED_API_QUOTA_WINDOW_SECONDS=60
 
 Use TLS and an externally managed Secret for deployed environments. In Helm, set `api.quota.maxRequestsPerWindow` and `api.quota.windowSeconds`, and point `api.quota.existingRedisSecret.name` and `.key` to a Secret entry containing the Redis URL. Compose can take the same variables from its ignored `.env` file.
 
+#### OIDC API bearer mode
+
+The API can validate pre-issued OIDC bearer JWTs without trusting caller-supplied tenant headers. Configure `GROUNDED_OIDC_ISSUER`, `GROUNDED_OIDC_AUDIENCE`, and `GROUNDED_OIDC_JWKS_URL` together; all three URLs/audiences are server configuration and issuer/JWKS endpoints must use HTTPS. The API verifies the token signature against cached issuer signing keys, the configured algorithm allowlist (`RS256` by default; `RS256` and `ES256` are supported), issuer, audience, subject, and expiration. A JWKS connection failure returns 503; an invalid token returns 401.
+
+By default, the signed `tenant_id` claim supplies the tenant path scope and the `grounded_scopes` claim supplies permissions. The tenant claim must be a safe 1–64 character ID. The scope claim may be a space-separated string or a string array; only the documented API scopes grant access. Set `GROUNDED_OIDC_TENANT_CLAIM` and `GROUNDED_OIDC_SCOPES_CLAIM` if your provider uses different claim names. JWKS keys are cached for 300 seconds by default and can be set from 1 to 3600 seconds. OIDC cannot be combined with shared or locally hashed API keys. The dashboard accepts a pre-issued token in its memory-only bearer-token field; this integration does not implement browser authorization-code/PKCE sign-in, SAML, or SCIM provisioning.
+
+Configure the identity provider to issue claims such as `{"tenant_id":"acme","grounded_scopes":["verification:run","policy:read"]}`. `api:admin` must be the only granted scope in its token. The API ignores scope values outside its supported allowlist. The default Compose stack blocks API egress; with Docker Compose 2.33.1 or newer, opt in to `compose.oidc.yaml` so only the API receives an egress network and that network is selected as its default gateway. The overlay does not publish the API port.
+
+```powershell
+docker compose --env-file .env -f compose.yaml -f compose.oidc.yaml up --build -d
+```
+
+Example Compose settings (store the bearer token only at the client, never in server environment variables):
+
+```text
+GROUNDED_OIDC_ISSUER=https://identity.example.com/
+GROUNDED_OIDC_AUDIENCE=grounded-api
+GROUNDED_OIDC_JWKS_URL=https://identity.example.com/.well-known/jwks.json
+GROUNDED_OIDC_TENANT_CLAIM=tenant_id
+GROUNDED_OIDC_SCOPES_CLAIM=grounded_scopes
+GROUNDED_OIDC_ALGORITHMS=RS256
+GROUNDED_OIDC_JWKS_CACHE_SECONDS=300
+```
+
 #### Local tenant-key mode
 
 The optional `GROUNDED_API_TENANT_KEYS_FILE` mode authenticates distinct bearer keys and scopes the local policy history to `<GROUNDED_POLICY_STORE_DIR>/<tenant_id>`. Its strict JSON format is defined by [`tenant-api-keys.schema.json`](schemas/tenant-api-keys.schema.json); store only SHA-256 token digests in this file, never plaintext tokens. Generate a token and its digest with `python -c "import hashlib,secrets; token=secrets.token_urlsafe(36); print('token='+token); print('sha256='+hashlib.sha256(token.encode('ascii')).hexdigest())"`, then deliver the token to its caller through a secret channel and put only the digest in the protected key file. Every entry needs a unique key ID, a unique token digest, and a nonempty `scopes` array. An optional RFC 3339 UTC `expires_at` disables that key at the specified time, checked on each request without a restart; provision clocks with time synchronization. Multiple entries may share one tenant ID, allowing key rotation with an overlap period; remove the old entry after its token is retired. Supported scopes are `api:admin`, `api:discover`, `evaluation:run`, `policy:activate`, `policy:install`, `policy:prepare`, `policy:publish`, `policy:read`, `review:adjudicate`, `review:read`, and `verification:run`. Grant `api:admin` by itself only to local administrators. The dashboard identity endpoint needs no functional scope; an endpoint with an unclassified route is denied unless the key has `api:admin`. A 403 response lists the scopes required by the requested route. Set `GROUNDED_API_TENANT_KEYS_FILE` to the absolute path and do not set `GROUNDED_API_KEY` or `GROUNDED_API_KEY_FILE` at the same time. Updating the file requires an API restart to load the new key set.
@@ -132,7 +156,7 @@ Each tenant's local indexes must be provisioned in a directory named for its ten
 
 For the containerized local stack, copy `.env.example` to `.env`, set `GROUNDED_API_TENANT_KEYS_FILE_SOURCE` to the protected host file, then start with `docker compose --env-file .env -f compose.yaml -f compose.tenant-keys.yaml up --build -d`. The overlay mounts the key map read-only into the API, keeps the index root on the persistent data volume, disables the shared-key proxy fallback, and forwards the dashboard's tenant bearer token. Provision index directories with `docker compose exec api mkdir -p /var/lib/grounded/tenant-indexes/<tenant_id>`. Do not combine this overlay with `compose.secret-file.yaml`.
 
-When tenant-key mode uses `/v1/search` or snapshot review with a local index, also set `GROUNDED_TENANT_DATA_DIR` to an absolute directory and provision `<directory>/<tenant_id>` for each tenant. Index paths must resolve inside that tenant directory; path traversal and symbolic-link escapes are rejected. This local mode scopes only filesystem policy history and index reads. It does not yet provide OIDC/SAML identity, roles, tenant-owned policy records for stateless request bodies, dashboard tenant sign-in, distributed storage, or the full PRD SaaS isolation boundary. The Helm chart remains single-tenant.
+When tenant-key mode uses `/v1/search` or snapshot review with a local index, also set `GROUNDED_TENANT_DATA_DIR` to an absolute directory and provision `<directory>/<tenant_id>` for each tenant. Index paths must resolve inside that tenant directory; path traversal and symbolic-link escapes are rejected. This local mode scopes filesystem policy history and index reads. OIDC bearer-token validation is available as a separately configured API auth mode; browser-based OIDC authorization-code sign-in, SAML/SCIM provisioning, tenant roles, tenant ownership for stateless request bodies, distributed storage, and the full PRD SaaS isolation boundary remain open. The Helm chart remains single-tenant.
 
 The initial dashboard report uses fictional policy text and is fixed. To submit your own text to the development pipeline, start the API from the repository root in one terminal:
 
