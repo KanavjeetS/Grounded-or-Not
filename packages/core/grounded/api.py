@@ -474,6 +474,14 @@ def _batch_task_finished(task: asyncio.Task[None]) -> None:
             logger.error("Durable verification batch worker failed (%s).", type(error).__name__)
 
 
+def _reschedule_batch_after_turn(
+    task: asyncio.Task[None], batch_id: str, tenant_id: str,
+) -> None:
+    """Put a batch with remaining items behind other locally queued batches."""
+    if not task.cancelled():
+        _schedule_batch(batch_id, tenant_id)
+
+
 def _verify_batch_item(request_json: str) -> dict[str, Any]:
     request = _validated_request(GroundedVerificationRequest.model_validate_json(request_json))
     return _run_request_verification(request)
@@ -485,17 +493,12 @@ async def _run_verification_batch(batch_id: str, tenant_id: str) -> None:
             started = await asyncio.to_thread(batch_jobs.start_batch, batch_id, tenant_id)
             if not started:
                 return
-            while True:
-                cancelled = await asyncio.to_thread(batch_jobs.batch_cancel_requested, batch_id, tenant_id)
-                if cancelled:
-                    await asyncio.to_thread(batch_jobs.finish_batch, batch_id, tenant_id)
-                    return
-                item = await asyncio.to_thread(batch_jobs.claim_next_item, batch_id, tenant_id)
-                if item is None:
-                    status = await asyncio.to_thread(batch_jobs.finish_batch, batch_id, tenant_id)
-                    if status == "queued":
-                        continue
-                    return
+            cancelled = await asyncio.to_thread(batch_jobs.batch_cancel_requested, batch_id, tenant_id)
+            if cancelled:
+                await asyncio.to_thread(batch_jobs.finish_batch, batch_id, tenant_id)
+                return
+            item = await asyncio.to_thread(batch_jobs.claim_next_item, batch_id, tenant_id)
+            if item is not None:
                 ordinal, request_json = item
                 try:
                     report = await asyncio.to_thread(_verify_batch_item, request_json)
@@ -514,6 +517,13 @@ async def _run_verification_batch(batch_id: str, tenant_id: str) -> None:
                     await asyncio.to_thread(
                         batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
                         result_json=None, error_code="verification_failed",
+                    )
+            status = await asyncio.to_thread(batch_jobs.finish_batch, batch_id, tenant_id)
+            if status == "queued":
+                task = asyncio.current_task()
+                if task is not None:
+                    task.add_done_callback(
+                        lambda finished: _reschedule_batch_after_turn(finished, batch_id, tenant_id),
                     )
         except asyncio.CancelledError:
             raise
