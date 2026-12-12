@@ -1,3 +1,8 @@
+map $http_authorization $grounded_api_authorization {
+    "" "Bearer ${GROUNDED_API_KEY}";
+    default $http_authorization;
+}
+
 server {
     listen 8080;
     server_name _;
@@ -13,7 +18,7 @@ server {
     location /v1/ {
         proxy_pass http://${GROUNDED_API_UPSTREAM}/v1/;
         proxy_http_version 1.1;
-        proxy_set_header Authorization "Bearer ${GROUNDED_API_KEY}";
+        proxy_set_header Authorization $grounded_api_authorization;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -32,7 +37,7 @@ server {
 
     location = /openapi.json {
         proxy_pass http://${GROUNDED_API_UPSTREAM}/openapi.json;
-        proxy_set_header Authorization "Bearer ${GROUNDED_API_KEY}";
+        proxy_set_header Authorization $grounded_api_authorization;
         proxy_set_header Host $host;
     }
 

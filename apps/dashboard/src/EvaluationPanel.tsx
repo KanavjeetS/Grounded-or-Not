@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { apiFetch } from './api';
 
 type Metrics = { evaluated_answers: number; answer_accuracy: number | null; abstention_rate: number | null; automatic_coverage: number | null; explicit_material_labels: number; material_label_coverage: number | null; material_violation_answers: number; unsafe_passes: number; unsafe_pass_rate: number | null; unsafe_pass_upper_95: number | null };
 type ClaimMetrics = {
@@ -57,7 +58,7 @@ export default function EvaluationPanel() {
     setError('');
     setResult(null);
     try {
-      const response = await fetch('/v1/eval', {
+      const response = await apiFetch('/v1/eval', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ suite, gates: gates || null }),
       });

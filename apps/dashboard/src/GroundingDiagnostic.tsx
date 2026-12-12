@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { apiFetch } from './api';
 
 type SupportResult = { score: number; model: string; revision: string; best_chunk?: number; chunks?: { chars: [number, number]; score: number }[] };
 type EnsembleResult = { support: SupportResult; nli: { model: string; revision: string; scores: Record<string, number> } };
@@ -16,7 +17,7 @@ export default function GroundingDiagnostic({ policy, answer }: { policy: string
     event.preventDefault();
     setBusy(true); setError(''); setResult(null);
     try {
-      const response = await fetch(includeNli ? '/v1/ensemble-diagnostic' : '/v1/grounding-diagnostic', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const response = await apiFetch(includeNli ? '/v1/ensemble-diagnostic' : '/v1/grounding-diagnostic', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ evidence, claim, chunked }) });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Unable to score this pair.');

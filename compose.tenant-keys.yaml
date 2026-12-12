@@ -1,0 +1,19 @@
+name: grounded-or-not
+
+services:
+  api:
+    environment:
+      GROUNDED_API_KEY: ""
+      GROUNDED_API_TENANT_KEYS_FILE: /run/secrets/tenant-api-keys.json
+      GROUNDED_TENANT_DATA_DIR: /var/lib/grounded/tenant-indexes
+    volumes:
+      - type: bind
+        source: ${GROUNDED_API_TENANT_KEYS_FILE_SOURCE:?Set GROUNDED_API_TENANT_KEYS_FILE_SOURCE to an absolute protected JSON file}
+        target: /run/secrets/tenant-api-keys.json
+        read_only: true
+        bind:
+          create_host_path: false
+
+  dashboard:
+    environment:
+      GROUNDED_API_KEY: ""

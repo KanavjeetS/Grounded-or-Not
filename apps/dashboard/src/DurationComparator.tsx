@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { parseJsonStrict } from './contracts/json';
+import { apiFetch } from './api';
 
 type Result = { status: string; reason?: string; differences?: string[]; counterexample?: { value: number; unit: string; anchor: string } | null };
 const initial = { variable: 'days_since_delivery', value: 14, unit: 'calendar_day', comparator: '<=', anchor: 'delivery' };
@@ -15,7 +16,7 @@ export default function DurationComparator() {
     event.preventDefault();
     setBusy(true); setError(''); setResult(null);
     try {
-      const response = await fetch('/v1/duration-comparison', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const response = await apiFetch('/v1/duration-comparison', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ claim: parseJsonStrict(claim), policy: parseJsonStrict(policy) }) });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Invalid duration comparison.');

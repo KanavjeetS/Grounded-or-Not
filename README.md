@@ -88,7 +88,7 @@ Every API response, including errors and health probes, carries `Cache-Control: 
 
 The optional `GROUNDED_API_TENANT_KEYS_FILE` mode authenticates distinct bearer keys and scopes the local policy history to `<GROUNDED_POLICY_STORE_DIR>/<tenant_id>`. Its strict JSON format is defined by [`tenant-api-keys.schema.json`](schemas/tenant-api-keys.schema.json); store only SHA-256 token digests in this file, never plaintext tokens. Generate a token and its digest with `python -c "import hashlib,secrets; token=secrets.token_urlsafe(36); print('token='+token); print('sha256='+hashlib.sha256(token.encode('ascii')).hexdigest())"`, then deliver the token to its caller through a secret channel and put only the digest in the protected key file. Each tenant key must have a unique key ID and tenant ID. Set `GROUNDED_API_TENANT_KEYS_FILE` to the absolute path and do not set `GROUNDED_API_KEY` or `GROUNDED_API_KEY_FILE` at the same time. Updating the file requires an API restart to load the new key set.
 
-For a directly run API, configure the protected file and absolute data roots before starting `grounded serve`:
+For a directly run API, configure the protected file and absolute data roots before starting `grounded serve`. The dashboard prompts for a tenant bearer key after a 401, keeps it in page memory only, and sends it in the `Authorization` header for API requests. It is cleared on reload or when disconnected. Do not configure a shared API key in the API or dashboard proxy at the same time; the tenant token must pass through to the API.
 
 ```powershell
 $env:GROUNDED_API_TENANT_KEYS_FILE = 'C:\secure\tenant-api-keys.json'
@@ -98,6 +98,8 @@ uv run --locked --extra server grounded serve --host 127.0.0.1 --port 18091
 ```
 
 Each tenant's local indexes must be provisioned in a directory named for its tenant ID under `GROUNDED_TENANT_DATA_DIR`.
+
+For the containerized local stack, copy `.env.example` to `.env`, set `GROUNDED_API_TENANT_KEYS_FILE_SOURCE` to the protected host file, then start with `docker compose --env-file .env -f compose.yaml -f compose.tenant-keys.yaml up --build -d`. The overlay mounts the key map read-only into the API, keeps the index root on the persistent data volume, disables the shared-key proxy fallback, and forwards the dashboard's tenant bearer token. Provision index directories with `docker compose exec api mkdir -p /var/lib/grounded/tenant-indexes/<tenant_id>`. Do not combine this overlay with `compose.secret-file.yaml`.
 
 When tenant-key mode uses `/v1/search` or snapshot review with a local index, also set `GROUNDED_TENANT_DATA_DIR` to an absolute directory and provision `<directory>/<tenant_id>` for each tenant. Index paths must resolve inside that tenant directory; path traversal and symbolic-link escapes are rejected. This local mode scopes only filesystem policy history and index reads. It does not yet provide OIDC/SAML identity, roles, tenant-owned policy records for stateless request bodies, dashboard tenant sign-in, distributed storage, or the full PRD SaaS isolation boundary. The Helm chart remains single-tenant.
 

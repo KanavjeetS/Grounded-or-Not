@@ -1,0 +1,121 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { apiFetch, setTenantBearerToken } from './api';
+
+type TenantIdentity = {
+  schema_version: '0.1';
+  tenant_id: string;
+  tenant_scoped: boolean;
+  auth_mode: 'local' | 'shared_key' | 'tenant_key';
+  key_id: string;
+};
+
+function isIdentity(value: unknown): value is TenantIdentity {
+  if (typeof value !== 'object' || value === null) return false;
+  const identity = value as Record<string, unknown>;
+  return identity.schema_version === '0.1'
+    && typeof identity.tenant_id === 'string'
+    && typeof identity.tenant_scoped === 'boolean'
+    && ['local', 'shared_key', 'tenant_key'].includes(String(identity.auth_mode))
+    && typeof identity.key_id === 'string';
+}
+
+function responseDetail(value: unknown, fallback: string): string {
+  if (typeof value !== 'object' || value === null || !('detail' in value)) return fallback;
+  return typeof value.detail === 'string' ? value.detail : fallback;
+}
+
+export default function TenantAccess() {
+  const [identity, setIdentity] = useState<TenantIdentity | null>(null);
+  const [token, setToken] = useState('');
+  const [required, setRequired] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState('');
+
+  const loadIdentity = useCallback(async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await apiFetch('/v1/auth/identity');
+      if (response.status === 401) {
+        setIdentity(null);
+        setRequired(true);
+        return;
+      }
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(responseDetail(body, `Could not read API identity (${response.status}).`));
+      if (!isIdentity(body)) throw new Error('The API returned an invalid identity response.');
+      setIdentity(body);
+      setRequired(false);
+    } catch (cause) {
+      setIdentity(null);
+      setError(cause instanceof Error ? cause.message : 'Could not read API identity.');
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadIdentity();
+  }, [loadIdentity]);
+
+  async function connect(event: React.FormEvent) {
+    event.preventDefault();
+    const candidate = token.trim();
+    if (!/^[A-Za-z0-9._~+-]{32,512}$/.test(candidate)) {
+      setError('Enter the 32–512 character tenant bearer token.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setTenantBearerToken(candidate);
+    try {
+      const response = await apiFetch('/v1/auth/identity');
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(responseDetail(body, `Tenant authentication failed (${response.status}).`));
+      if (!isIdentity(body) || !body.tenant_scoped || body.auth_mode !== 'tenant_key') {
+        throw new Error('The API accepted the request but did not return a tenant-scoped identity.');
+      }
+      setIdentity(body);
+      setRequired(false);
+      setToken('');
+    } catch (cause) {
+      setTenantBearerToken(null);
+      setIdentity(null);
+      setRequired(true);
+      setError(cause instanceof Error ? cause.message : 'Tenant authentication failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function disconnect() {
+    setTenantBearerToken(null);
+    setIdentity(null);
+    setToken('');
+    await loadIdentity();
+  }
+
+  if (busy && !identity && !required) return <p className="tenant-access-note" role="status">Checking API access…</p>;
+  if (identity?.tenant_scoped) {
+    return <div className="tenant-access-note" role="status">
+      <span>Tenant: <strong>{identity.tenant_id}</strong></span>
+      <button type="button" className="tenant-disconnect" disabled={busy} onClick={disconnect}>Disconnect</button>
+    </div>;
+  }
+  if (!required) {
+    return <p className="tenant-access-note" role="status">
+      API access: {identity?.auth_mode === 'shared_key' ? 'shared service key' : 'local development'}
+      {error && <span className="tenant-access-error" role="alert">{error}</span>}
+    </p>;
+  }
+  return <section className="tenant-access" aria-label="Tenant API access">
+    <p className="tenant-access-note">This API requires a tenant bearer key. The key stays in memory for this page and clears when you reload.</p>
+    <form onSubmit={connect}>
+      <label htmlFor="tenant-api-token">TENANT BEARER TOKEN</label>
+      <input id="tenant-api-token" type="password" autoComplete="off" spellCheck={false} value={token}
+        onChange={event => setToken(event.target.value)} disabled={busy} />
+      <button type="submit" disabled={busy}>{busy ? 'Connecting…' : 'Connect tenant'}</button>
+    </form>
+    {error && <p className="tenant-access-error" role="alert">{error}</p>}
+  </section>;
+}

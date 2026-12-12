@@ -94,7 +94,9 @@ class APIKeyAuthMiddleware:
             if self.api_key is not None:
                 key_id = "shared"
             state = dict(scope.get("state", {}))
-            state.update({"tenant_id": tenant_id, "tenant_scoped": self.tenant_key_auth, "api_key_id": key_id})
+            auth_mode = "tenant_key" if self.tenant_key_auth else "shared_key" if self.api_key is not None else "local"
+            state.update({"tenant_id": tenant_id, "tenant_scoped": self.tenant_key_auth,
+                          "api_key_id": key_id, "auth_mode": auth_mode})
             scope["state"] = state
             await self.app(scope, receive, send)
             return

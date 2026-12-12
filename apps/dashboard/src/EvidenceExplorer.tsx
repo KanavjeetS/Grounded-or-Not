@@ -4,6 +4,7 @@ import SnapshotAnswerReview from './SnapshotAnswerReview';
 import { parseJsonStrict } from './contracts/json';
 import type { PdfTarget } from './PdfSourceViewer';
 import type { PdfSourceRegion } from './PdfSourceViewer';
+import { apiFetch } from './api';
 
 const PdfSourceViewer = lazy(() => import('./PdfSourceViewer'));
 
@@ -66,7 +67,7 @@ export default function EvidenceExplorer({ answer }: { answer: string }) {
     setBusy(true);
     const currentRequest = ++requestId.current;
     try {
-      const response = await fetch(searchMode ? '/v1/search' : '/v1/evidence', {
+      const response = await apiFetch(searchMode ? '/v1/search' : '/v1/evidence', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(searchMode
           ? { snapshot, rules, index_path: indexPath.trim(), query: query.trim(), action: action.trim() || null }

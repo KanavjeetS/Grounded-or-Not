@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { parseJsonStrict } from './contracts/json';
+import { apiFetch } from './api';
 
 type Clause = { clause: string; document: string; page?: number; source_path?: number[]; chars: [number, number]; text: string };
 type Diff = { documents: { document: string; status: string; before_metadata?: unknown; after_metadata?: unknown }[];
@@ -45,7 +46,7 @@ export default function SnapshotDiff() {
     const current = ++requestId.current;
     setBusy(true); setError(''); setResult(null);
     try {
-      const response = await fetch('/v1/snapshot-diff', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const response = await apiFetch('/v1/snapshot-diff', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ before, after, before_rules: beforeRules, after_rules: afterRules,
           impact_reviews: impactReviews }) });
       const body = await response.json();

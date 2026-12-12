@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { parseJsonStrict } from './contracts/json';
+import { apiFetch } from './api';
 
 type Agreement = { paired_claims: number; coverage_complete: boolean; observed_agreement: number | null; cohen_kappa: number | null;
   disagreements: { case_id: string; claim_id: string; claim_sha256: string; left: string; right: string;
@@ -41,7 +42,7 @@ export default function ReviewAgreement() {
     const current = ++requestId.current;
     setBusy(true); setError(''); setResult(null); setArtifact(null);
     try {
-      const response = await fetch('/v1/review-agreement', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ left, right }) });
+      const response = await apiFetch('/v1/review-agreement', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ left, right }) });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Unable to compare reviews.');
       if (current === requestId.current) {
@@ -71,7 +72,7 @@ export default function ReviewAgreement() {
     const current = ++requestId.current;
     setBusy(true); setError(''); setArtifact(null);
     try {
-      const response = await fetch('/v1/review-adjudication', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const response = await apiFetch('/v1/review-adjudication', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ left, right, adjudicator_id: adjudicatorId, decisions, answer_decisions }) });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Unable to create the adjudicated label set.');

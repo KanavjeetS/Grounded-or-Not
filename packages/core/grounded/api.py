@@ -216,6 +216,15 @@ class EvaluationRequest(BaseModel):
     gates: str | None = Field(default=None, max_length=100_000)
 
 
+class APIIdentityResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    tenant_id: str
+    tenant_scoped: bool
+    auth_mode: Literal["local", "shared_key", "tenant_key"]
+    key_id: str
+
+
 class ReviewAgreementRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     left: dict[str, Any]
@@ -352,6 +361,18 @@ def health_ready() -> JSONResponse:
     if result["status"] != "ready":
         return JSONResponse(status_code=503, content=result)
     return JSONResponse(status_code=200, content=result)
+
+
+@app.get("/v1/auth/identity", response_model=APIIdentityResponse)
+def auth_identity(request: Request) -> dict[str, Any]:
+    """Expose the authenticated scope to the dashboard without accepting caller-supplied identity headers."""
+    return {
+        "schema_version": "0.1",
+        "tenant_id": getattr(request.state, "tenant_id", "local"),
+        "tenant_scoped": getattr(request.state, "tenant_scoped", False),
+        "auth_mode": getattr(request.state, "auth_mode", "local"),
+        "key_id": getattr(request.state, "api_key_id", "local"),
+    }
 
 
 def _policy_store_root(request: Request) -> Path:

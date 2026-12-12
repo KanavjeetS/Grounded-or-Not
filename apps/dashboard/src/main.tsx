@@ -14,6 +14,8 @@ import ReviewAnnotation from './ReviewAnnotation';
 import PolicyPublication from './PolicyPublication';
 import './style.css';
 import AnswerHighlights from './AnswerHighlights';
+import TenantAccess from './TenantAccess';
+import { apiFetch } from './api';
 
 type ModelObservation = { claim_id: string; status: string; reason?: string; signals?: { support: { score: number }; nli: { scores: Record<string, number> } } };
 type ServiceReadiness = { status: string; production_ready: boolean; verification?: { reason: string } };
@@ -72,7 +74,7 @@ function App() {
     try {
       const apiRequest = parseRequest({ policy_set: policy, question, answer,
         ...(tierADecomposer ? { use_tier_a_decomposer: true } : {}) });
-      const response = await fetch(modelReview ? '/v1/model-review' : '/v1/verify', {
+      const response = await apiFetch(modelReview ? '/v1/model-review' : '/v1/verify', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(apiRequest),
       });
@@ -108,7 +110,7 @@ function App() {
     setError('');
     setReplayStatus('');
     try {
-      const response = await fetch('/v1/replay', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const response = await apiFetch('/v1/replay', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ report, request: lastRequest }) });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Replay failed.');
@@ -121,6 +123,7 @@ function App() {
   }
 
   return <main><header><div className="brand"><span className="mark">G</span> Grounded <span className="muted">or Not</span></div><div className="header-status"><span className={`service-status ${serviceReadiness?.status === 'ready' ? 'service-ready' : 'service-down'}`} aria-live="polite" aria-label="Local API readiness">{serviceReadiness?.status === 'ready' ? 'LOCAL API READY' : serviceReadiness ? 'LOCAL API UNAVAILABLE' : 'CONNECTING TO API'}</span><span className="sample">{isSample ? 'SAMPLE REPORT' : 'LOCAL REVIEW'}</span></div></header>
+    <TenantAccess />
     {serviceReadiness?.verification && <p className="service-note">{serviceReadiness.verification.reason}</p>}
     <section className="intro"><p className="eyebrow">VERIFICATION WORKSPACE</p><h1>Evidence you can follow.</h1><p>Explore how a customer support answer compares with its governing policy.</p></section>
     <div className="layout"><section className="card"><div className="cardhead"><div><p className="eyebrow">PLAYGROUND</p><h2>Check an answer</h2></div></div>

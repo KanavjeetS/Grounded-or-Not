@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { PdfTarget } from './PdfSourceViewer';
 import { parseJsonStrict } from './contracts/json';
 import { parseClaimRegistry } from './contracts/claimRegistry';
+import { apiFetch } from './api';
 
 type Scenario = { facts: Record<string, unknown>; matching_rules: string[]; blocking_exceptions: string[] };
 type Analysis = {
@@ -112,7 +113,7 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
     setReadinessBusy(true);
     const currentRequest = ++readinessRequestId.current;
     try {
-      const response = await fetch('/v1/publication-readiness', {
+      const response = await apiFetch('/v1/publication-readiness', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ snapshot, rules, as_of: asOf || null }),
       });
@@ -152,7 +153,7 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
         : { snapshot, rules, ...scope, customer_context: facts, assumptions: constraints, as_of: asOf || null,
           favorable_open_exceptions: favorableOpenExceptions, required_exception_ids: requiredIds,
           assume_exceptions_absent: absentIds, assumption_alternatives: alternatives.length ? alternatives : null };
-      const response = await fetch(diagnostic ? '/v1/claim-diagnostic' : '/v1/action-analysis', {
+      const response = await apiFetch(diagnostic ? '/v1/claim-diagnostic' : '/v1/action-analysis', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
@@ -173,7 +174,7 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
       const facts = parseJsonStrict(context);
       if (typeof facts !== 'object' || facts === null || Array.isArray(facts)) throw new Error('Customer context must be a JSON object.');
       const requiredFacts = parseClaimRegistry(parseJsonStrict(registry));
-      const response = await fetch('/v1/policy-test-candidates', {
+      const response = await apiFetch('/v1/policy-test-candidates', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ snapshot, rules, registry: requiredFacts, customer_context: facts, as_of: asOf || null }),
       });

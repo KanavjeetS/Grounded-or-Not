@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { PdfTarget } from './PdfSourceViewer';
 import { parseJsonStrict } from './contracts/json';
+import { apiFetch } from './api';
 
 type Evidence = { clause: string; document: string; page?: number; source_path?: number[]; source_regions?: import('./PdfSourceViewer').PdfSourceRegion[]; chars: [number, number]; text: string; roles: string[] };
 type ReferenceIssue = { clause: string; section?: string; term?: string; kind?: string; status: string };
@@ -38,7 +39,7 @@ export default function SnapshotAnswerReview({ snapshot, rules, answer, action, 
       const parsedContext = parseJsonStrict(context);
       if (!Array.isArray(parsedBindings)) throw new Error('Claim bindings must be a JSON array.');
       if (typeof parsedContext !== 'object' || parsedContext === null || Array.isArray(parsedContext)) throw new Error('Customer context must be a JSON object.');
-      const response = await fetch('/v1/snapshot-review', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const response = await apiFetch('/v1/snapshot-review', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ snapshot, rules, answer, action: action.trim() || null,
           index_path: indexPath.trim() || null, include_models: includeModels,
           bindings: parsedBindings, customer_context: parsedContext, as_of: asOf || null }) });
