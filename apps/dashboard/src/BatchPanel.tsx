@@ -33,6 +33,7 @@ export default function BatchPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const fileInput = useRef<HTMLInputElement | null>(null);
   const uploadKey = useRef<string | null>(null);
   const mutationKeys = useRef(new Map<string, string>());
 
@@ -86,7 +87,7 @@ export default function BatchPanel() {
       }
       const form = new FormData(); form.append('file', file);
       const batch = await responseJson(await apiFetch('/v1/batches', { method: 'POST', body: form, headers })) as unknown as Batch;
-      setSelected(batch.batch_id); setItemsOffset(0); setFile(null); uploadKey.current = null; setNotice(`Queued ${batch.total} verification requests.`);
+      setSelected(batch.batch_id); setItemsOffset(0); setFile(null); if (fileInput.current) fileInput.current.value = ''; uploadKey.current = null; setNotice(`Queued ${batch.total} verification requests.`);
       await refresh();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to submit this batch.'); }
     finally { setBusy(false); }
@@ -119,7 +120,7 @@ export default function BatchPanel() {
     <div className="cardhead"><div><p className="eyebrow">BATCH VERIFICATION</p><h2 id="batch-title">Review JSONL files</h2></div><span className="badge">{batches.length} retained</span></div>
     <p className="sub">Upload up to 500 standard verification requests as `.jsonl` or `.ndjson`. Each line uses the same request fields as the single answer checker.</p>
     <form className="batch-upload" onSubmit={upload}>
-      <label htmlFor="batch-file">JSON Lines file</label><input id="batch-file" type="file" accept=".jsonl,.ndjson,application/json" onChange={event => { uploadKey.current = null; setFile(event.target.files?.[0] ?? null); }} />
+      <label htmlFor="batch-file">JSON Lines file</label><input ref={fileInput} id="batch-file" type="file" accept=".jsonl,.ndjson,application/json" onChange={event => { uploadKey.current = null; setFile(event.target.files?.[0] ?? null); }} />
       <button disabled={busy || !file}>{busy ? 'Submitting…' : 'Submit batch'}</button>
     </form>
     {notice && <p className="gate-pass" role="status">{notice}</p>}{error && <p className="error" role="alert">{error}</p>}
