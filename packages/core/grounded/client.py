@@ -12,7 +12,7 @@ from re import fullmatch
 from typing import Any, Literal, NotRequired, TypedDict, cast
 from urllib.parse import urlsplit, urlunsplit
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, FormatChecker
 
 from .contracts import (
     GroundedVerificationReport,
@@ -26,7 +26,7 @@ from .contracts import (
 @lru_cache(maxsize=1)
 def _policy_test_request_validator() -> Draft202012Validator:
     schema = json.loads(files("grounded").joinpath("policy-tests-run-request.schema.json").read_text(encoding="utf-8"))
-    return Draft202012Validator(schema)
+    return Draft202012Validator(schema, format_checker=FormatChecker())
 
 
 def _validate_policy_test_request(payload: dict[str, Any]) -> None:

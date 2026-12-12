@@ -7,7 +7,7 @@ import json
 from importlib.resources import files
 from typing import Any
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, FormatChecker
 import rfc8785
 
 from grounded.claim_reasoning import diagnose_claim
@@ -22,7 +22,7 @@ def _policy_test_run_validator() -> Draft202012Validator:
 @lru_cache(maxsize=1)
 def _policy_test_run_request_validator() -> Draft202012Validator:
     schema = json.loads(files("grounded").joinpath("policy-tests-run-request.schema.json").read_text(encoding="utf-8"))
-    return Draft202012Validator(schema)
+    return Draft202012Validator(schema, format_checker=FormatChecker())
 
 
 def validate_policy_test_run(result: dict[str, Any]) -> dict[str, Any]:

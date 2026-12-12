@@ -10,7 +10,7 @@
     "registry": {"type": "object"},
     "candidate_suite": {"$ref": "#/$defs/candidateSuite"},
     "customer_context": {"type": "object"},
-    "as_of": {"type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}
+    "as_of": {"type": ["string", "null"], "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}
   },
   "additionalProperties": false,
   "$defs": {
