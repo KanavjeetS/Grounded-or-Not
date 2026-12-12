@@ -71,6 +71,7 @@ api:
     keyPrefix: grounded:api:quota
     tierLimits: {}
     tenantTiers: {}
+    routeCosts: {}
   idempotency:
     existingRedisSecret:
       name: ""

@@ -164,6 +164,10 @@ spec:
               value: {{ .Values.api.quota.windowSeconds | quote }}
             - name: GROUNDED_API_QUOTA_KEY_PREFIX
               value: {{ .Values.api.quota.keyPrefix | quote }}
+            {{- if .Values.api.quota.routeCosts }}
+            - name: GROUNDED_API_QUOTA_ROUTE_COSTS_JSON
+              value: {{ .Values.api.quota.routeCosts | toJson | quote }}
+            {{- end }}
             {{- if or .Values.api.quota.tierLimits .Values.api.quota.tenantTiers }}
             {{- if or (not .Values.api.quota.tierLimits) (not .Values.api.quota.tenantTiers) }}
             {{- fail "api.quota.tierLimits and api.quota.tenantTiers must both be configured" }}

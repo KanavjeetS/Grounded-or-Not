@@ -49,7 +49,7 @@ api:
 
 When quotas are enabled, the chart requires the named Secret. API requests receive `503` with `Retry-After` while the quota service is unavailable. Use a TLS URL and externally managed Redis/Valkey in deployed environments.
 
-Optional per-tenant tiers use both `api.quota.tierLimits` and `api.quota.tenantTiers`. The first maps trusted tier names to per-window request limits; the second assigns authenticated tenant IDs to those tiers. Unmapped tenants retain `api.quota.maxRequestsPerWindow`.
+Optional per-tenant tiers use both `api.quota.tierLimits` and `api.quota.tenantTiers`. The first maps trusted tier names to per-window budgets; the second assigns authenticated tenant IDs to those tiers. Unmapped tenants retain `api.quota.maxRequestsPerWindow`. Set `api.quota.routeCosts` to charge selected API paths more than one budget unit per request.
 
 To enable idempotent policy install and activation writes, configure `api.idempotency.existingRedisSecret.name` and `.key` with a Redis/Valkey URL Secret. The quota and idempotency features can reference the same Secret. Idempotency records are tenant-scoped and retained for 24 hours by default; set `api.idempotency.ttlSeconds` between 60 and 604800 seconds. API clients send an `Idempotency-Key` and reuse it only for retries of the same request.
 

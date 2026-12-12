@@ -148,7 +148,7 @@ GROUNDED_API_QUOTA_WINDOW_SECONDS=60
 
 Use TLS and an externally managed Secret for deployed environments. In Helm, set `api.quota.maxRequestsPerWindow` and `api.quota.windowSeconds`, and point `api.quota.existingRedisSecret.name` and `.key` to a Secret entry containing the Redis URL. Compose can take the same variables from its ignored `.env` file.
 
-Optional trusted tier limits can override the base limit for specific tenants. Configure both `GROUNDED_API_QUOTA_TIER_LIMITS_JSON` and `GROUNDED_API_QUOTA_TENANT_TIERS_JSON`; the first maps tier names to request limits and the second maps authenticated tenant IDs to those tiers. Unmapped tenants use the base limit. For Helm, set `api.quota.tierLimits` and `api.quota.tenantTiers`; the chart requires both maps together. Keep this configuration in deployment-controlled values and do not derive tiers from caller-supplied headers.
+Optional trusted tier limits can override the base budget for specific tenants. Configure both `GROUNDED_API_QUOTA_TIER_LIMITS_JSON` and `GROUNDED_API_QUOTA_TENANT_TIERS_JSON`; the first maps tier names to per-window budgets and the second maps authenticated tenant IDs to those tiers. Unmapped tenants use the base limit. `GROUNDED_API_QUOTA_ROUTE_COSTS_JSON` can assign a positive integer cost to an API path; requests without an explicit cost consume one unit. For Helm, set `api.quota.tierLimits`, `api.quota.tenantTiers`, and optionally `api.quota.routeCosts`; the chart requires the first two maps together. Keep this configuration in deployment-controlled values and do not derive tiers from caller-supplied headers.
 
 ### Idempotent policy writes
 

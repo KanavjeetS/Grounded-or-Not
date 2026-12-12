@@ -16,9 +16,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 _PUBLIC_PATHS = frozenset({"/health/live", "/health/ready"})
 _PREFIX_PATTERN = re.compile(r"[A-Za-z0-9:_-]{1,128}\Z")
+_ROUTE_TEMPLATE = re.compile(r"^/v1/batches/[0-9a-f]{32}(/items|/cancel)?\Z")
 _TAKE_QUOTA = """
-local count = redis.call('INCR', KEYS[1])
-if count == 1 then
+local count = redis.call('INCRBY', KEYS[1], ARGV[2])
+if count == tonumber(ARGV[2]) then
   redis.call('EXPIRE', KEYS[1], ARGV[1])
 end
 return {count, redis.call('TTL', KEYS[1])}
@@ -35,15 +36,16 @@ def _positive_integer(name: str, value: str, maximum: int) -> int:
     return parsed
 
 
-def configured_request_quota() -> tuple[str, int, int, str, dict[str, int], dict[str, str]] | None:
+def configured_request_quota() -> tuple[str, int, int, str, dict[str, int], dict[str, str], dict[str, int]] | None:
     """Return the external quota backend configuration, or disable quotas."""
     redis_url = os.environ.get("GROUNDED_API_QUOTA_REDIS_URL", "").strip()
     raw_limit = os.environ.get("GROUNDED_API_QUOTA_MAX_REQUESTS", "").strip()
     raw_tier_limits = os.environ.get("GROUNDED_API_QUOTA_TIER_LIMITS_JSON", "").strip()
     raw_tenant_tiers = os.environ.get("GROUNDED_API_QUOTA_TENANT_TIERS_JSON", "").strip()
+    raw_route_costs = os.environ.get("GROUNDED_API_QUOTA_ROUTE_COSTS_JSON", "").strip()
     if not redis_url and not raw_limit:
-        if raw_tier_limits or raw_tenant_tiers:
-            raise RuntimeError("API quota tiers require shared quotas to be enabled.")
+        if raw_tier_limits or raw_tenant_tiers or raw_route_costs:
+            raise RuntimeError("API quota tiers and route costs require shared quotas to be enabled.")
         return None
     if not redis_url or not raw_limit:
         raise RuntimeError(
@@ -70,6 +72,7 @@ def configured_request_quota() -> tuple[str, int, int, str, dict[str, int], dict
         )
     tier_limits: dict[str, int] = {}
     tenant_tiers: dict[str, str] = {}
+    route_costs: dict[str, int] = {}
     if raw_tier_limits and raw_tenant_tiers:
         try:
             limits_value = json.loads(raw_tier_limits)
@@ -88,14 +91,26 @@ def configured_request_quota() -> tuple[str, int, int, str, dict[str, int], dict
             raise RuntimeError("GROUNDED_API_QUOTA_TENANT_TIERS_JSON must map tenant IDs to configured tiers.")
         tier_limits = limits_value
         tenant_tiers = tenants_value
-    return redis_url, maximum, window, prefix, tier_limits, tenant_tiers
+    if raw_route_costs:
+        try:
+            costs_value = json.loads(raw_route_costs)
+        except json.JSONDecodeError as error:
+            raise RuntimeError("GROUNDED_API_QUOTA_ROUTE_COSTS_JSON must contain a valid JSON object.") from error
+        if (not isinstance(costs_value, dict)
+                or any(not isinstance(path, str) or not re.fullmatch(r"/v1/[a-z0-9_/{}/-]+", path)
+                       or type(cost) is not int or not 1 <= cost <= 1000
+                       for path, cost in costs_value.items())):
+            raise RuntimeError("GROUNDED_API_QUOTA_ROUTE_COSTS_JSON must map API route paths to costs from 1 to 1000.")
+        route_costs = costs_value
+    return redis_url, maximum, window, prefix, tier_limits, tenant_tiers, route_costs
 
 
 class RequestQuotaMiddleware:
     """Apply an atomic per-tenant fixed-window quota across API replicas."""
 
     def __init__(
-        self, app: ASGIApp, config: tuple[str, int, int, str, dict[str, int], dict[str, str]] | None,
+        self, app: ASGIApp,
+        config: tuple[str, int, int, str, dict[str, int], dict[str, str], dict[str, int]] | None,
     ) -> None:
         self.app = app
         self.maximum = config[1] if config else 0
@@ -103,6 +118,7 @@ class RequestQuotaMiddleware:
         self.key_prefix = config[3] if config else ""
         self.tier_limits = config[4] if config else {}
         self.tenant_tiers = config[5] if config else {}
+        self.route_costs = config[6] if config else {}
         self.redis = Redis.from_url(
             config[0], socket_connect_timeout=1, socket_timeout=1, retry_on_timeout=False
         ) if config else None
@@ -131,8 +147,12 @@ class RequestQuotaMiddleware:
         key = f"{self.key_prefix}:{tenant_hash}"
         tier = self.tenant_tiers.get(tenant_id)
         maximum = self.tier_limits.get(tier, self.maximum) if tier else self.maximum
+        path = scope.get("path", "")
+        template_match = _ROUTE_TEMPLATE.fullmatch(path)
+        route = f"/v1/batches/{{batch_id}}{template_match.group(1) or ''}" if template_match else path
+        cost = self.route_costs.get(route, 1)
         try:
-            result = await self.redis.eval(_TAKE_QUOTA, 1, key, self.window_seconds)
+            result = await self.redis.eval(_TAKE_QUOTA, 1, key, self.window_seconds, cost)
             count, ttl = int(result[0]), int(result[1])
         except (RedisError, OSError, TypeError, ValueError, IndexError):
             response = JSONResponse(
