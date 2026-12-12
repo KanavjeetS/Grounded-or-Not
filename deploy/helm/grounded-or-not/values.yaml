@@ -87,6 +87,8 @@ api:
     jwksUrl: ""
     tenantClaim: tenant_id
     scopesClaim: grounded_scopes
+    roleClaim: roles
+    roleScopeMap: {}
     algorithms: RS256
     jwksCacheSeconds: 300
   persistence:

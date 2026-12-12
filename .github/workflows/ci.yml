@@ -97,6 +97,8 @@ jobs:
           --set api.oidc.issuer=https://identity.example.com/
           --set api.oidc.audience=grounded-api
           --set api.oidc.jwksUrl=https://identity.example.com/.well-known/jwks.json
+          --set-string api.oidc.roleClaim=groups
+          --set-json 'api.oidc.roleScopeMap={"support-analyst":["verification:run","evaluation:run"]}'
           --set mcp.tenantKeyrings[0].tenantId=acme
           --set mcp.tenantKeyrings[0].existingSecretName=grounded-acme-keyring
       - name: Render TLS and external-auth Ingress
@@ -137,6 +139,10 @@ jobs:
         run: >-
           if helm template grounded deploy/helm/grounded-or-not --namespace grounded
           --set api.backups.enabled=true; then exit 1; else exit 0; fi
+      - name: Require OIDC for configured role mappings
+        run: >-
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded
+          --set-json 'api.oidc.roleScopeMap={"support-analyst":["verification:run"]}'; then exit 1; else exit 0; fi
       - name: Package Kubernetes chart
         run: helm package deploy/helm/grounded-or-not --destination "$RUNNER_TEMP"
   container:

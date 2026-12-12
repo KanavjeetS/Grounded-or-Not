@@ -53,7 +53,7 @@ Optional per-tenant tiers use both `api.quota.tierLimits` and `api.quota.tenantT
 
 To enable idempotent batch submission/cancellation/deletion and policy install, activation, and restore writes, configure `api.idempotency.existingRedisSecret.name` and `.key` with a Redis/Valkey URL Secret. The quota and idempotency features can reference the same Secret. Idempotency records are tenant-scoped and retained for 24 hours by default; set `api.idempotency.ttlSeconds` between 60 and 604800 seconds. API clients send an `Idempotency-Key` and reuse it only for retries of the same request.
 
-For OIDC API or MCP bearer validation, set `api.oidc.issuer`, `api.oidc.audience`, and `api.oidc.jwksUrl` together in protected values. The services validate signed bearer tokens and map configured tenant and scope claims. Do not also configure `api.existingApiKeySecret` when API OIDC is enabled; the chart rejects mixed auth modes. The dashboard image can include its public-client PKCE settings using `VITE_OIDC_ISSUER` and `VITE_OIDC_CLIENT_ID` build arguments; register its same-origin redirect URI with the identity provider. These settings are public and must not include a client secret.
+For OIDC API or MCP bearer validation, set `api.oidc.issuer`, `api.oidc.audience`, and `api.oidc.jwksUrl` together in protected values. The services validate signed bearer tokens and map configured tenant and scope claims. Optionally set `api.oidc.roleClaim` and `api.oidc.roleScopeMap` to map signed identity-provider group/role values onto the API's existing least-privilege scopes; the same map is applied by the API and MCP. Do not also configure `api.existingApiKeySecret` when API OIDC is enabled; the chart rejects mixed auth modes. The dashboard image can include its public-client PKCE settings using `VITE_OIDC_ISSUER` and `VITE_OIDC_CLIENT_ID` build arguments; register its same-origin redirect URI with the identity provider. These settings are public and must not include a client secret.
 
 ```yaml
 api:
@@ -63,6 +63,19 @@ api:
     jwksUrl: https://identity.example.com/.well-known/jwks.json
     tenantClaim: tenant_id
     scopesClaim: grounded_scopes
+    # Optional: map exact signed role/group claims onto existing API scopes.
+    roleClaim: groups
+    roleScopeMap:
+      support-analyst:
+        - verification:run
+        - evaluation:run
+        - review:read
+      policy-publisher:
+        - policy:read
+        - policy:prepare
+        - policy:install
+        - policy:publish
+        - policy:activate
     algorithms: RS256
     jwksCacheSeconds: 300
 ```

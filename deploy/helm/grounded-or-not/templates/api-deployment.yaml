@@ -42,6 +42,9 @@
 {{- if and $oidcConfigured (or (empty .Values.api.oidc.issuer) (empty .Values.api.oidc.audience) (empty .Values.api.oidc.jwksUrl)) -}}
 {{- fail "api.oidc.issuer, api.oidc.audience, and api.oidc.jwksUrl must be configured together" -}}
 {{- end -}}
+{{- if and .Values.api.oidc.roleScopeMap (not $oidcConfigured) -}}
+{{- fail "api.oidc.roleScopeMap requires OIDC issuer, audience, and jwksUrl" -}}
+{{- end -}}
 {{- if and $oidcConfigured .Values.api.existingApiKeySecret.name -}}
 {{- fail "api.oidc cannot be combined with api.existingApiKeySecret" -}}
 {{- end -}}
@@ -209,6 +212,12 @@ spec:
               value: {{ .Values.api.oidc.tenantClaim | quote }}
             - name: GROUNDED_OIDC_SCOPES_CLAIM
               value: {{ .Values.api.oidc.scopesClaim | quote }}
+            {{- if .Values.api.oidc.roleScopeMap }}
+            - name: GROUNDED_OIDC_ROLE_CLAIM
+              value: {{ .Values.api.oidc.roleClaim | quote }}
+            - name: GROUNDED_OIDC_ROLE_SCOPE_MAP_JSON
+              value: {{ .Values.api.oidc.roleScopeMap | toJson | quote }}
+            {{- end }}
             - name: GROUNDED_OIDC_ALGORITHMS
               value: {{ .Values.api.oidc.algorithms | quote }}
             - name: GROUNDED_OIDC_JWKS_CACHE_SECONDS
