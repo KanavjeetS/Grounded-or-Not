@@ -31,7 +31,15 @@ export default function BatchPanel() {
 
   useEffect(() => {
     let active = true;
-    const update = async () => { try { await refresh(); } catch (cause) { if (active) setError(cause instanceof Error ? cause.message : 'Unable to load batches.'); } };
+    const update = async () => {
+      try { await refresh(); }
+      catch (cause) {
+        if (active) {
+          setError('');
+          setNotice(cause instanceof Error ? cause.message : 'Batch queue is unavailable.');
+        }
+      }
+    };
     void update();
     const timer = window.setInterval(() => { void update(); }, 2500);
     return () => { active = false; window.clearInterval(timer); };
@@ -44,7 +52,9 @@ export default function BatchPanel() {
       try {
         const body = await responseJson(await apiFetch(`/v1/batches/${encodeURIComponent(selected)}/items?limit=10`));
         if (active && Array.isArray(body.items)) setItems(body.items as BatchItem[]);
-      } catch (cause) { if (active) setError(cause instanceof Error ? cause.message : 'Unable to load batch results.'); }
+      } catch (cause) {
+        if (active) setNotice(cause instanceof Error ? cause.message : 'Batch results are unavailable.');
+      }
     };
     void load();
     const timer = window.setInterval(() => { void load(); }, 3000);
