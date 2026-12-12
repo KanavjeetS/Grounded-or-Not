@@ -37,6 +37,7 @@ All other cases remain `NEEDS_REVIEW` or claim-level `ABSTAIN`. Binding provenan
 - Phrase bindings become part of policy authoring, review, publication, diff, export, and replay workflows.
 - The optional `claim_bindings` extension is represented in Policy IR schema 0.1, so legacy rule sets and publications remain verifiable and have no phrase bindings. A schema-version bump may be needed before parameterized or richer binding forms are introduced.
 - The CLI, API, Python and TypeScript clients, and Policy Studio expose candidate-only diagnostics for a single segmented claim. The first demo remains open because full governing-rule coverage and answer-level verdict aggregation are not implemented.
+- Policy diffs identify added, removed, and changed phrase bindings. Candidate drift-impact analysis does not yet connect phrase-diagnostic records to binding dependencies.
 - Held-out human-labelled evaluation is still required before release-quality claims about coverage, false-pass rate, or production readiness.
 
 ## Alternatives considered

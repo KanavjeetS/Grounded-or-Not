@@ -27,7 +27,7 @@
       }
     },
     "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}},
-    "claim_bindings": {"type": "array", "items": {"$ref": "#/$defs/claimBinding"}}
+    "claim_bindings": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/claimBinding"}}
   },
   "additionalProperties": false,
   "$defs": {

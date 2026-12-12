@@ -18,7 +18,8 @@ def _registry_schema() -> dict[str, Any]:
 
 def normalize_bound_phrase(value: str) -> str:
     """Canonicalize only Unicode form, case, and whitespace; do not fuzzy-match."""
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", value)).strip().casefold()
+    normalized = unicodedata.normalize("NFC", value).casefold()
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", normalized)).strip()
 
 
 def _registry_groups(registry: dict[str, Any]) -> list[dict[str, Any]]:
