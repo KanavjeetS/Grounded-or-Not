@@ -99,6 +99,7 @@ In a second terminal, run `cd apps/dashboard` and `npm run dev`. Vite proxies re
 Docker Compose builds a locked API image and the static dashboard, then serves both from one local origin:
 
 ```powershell
+Copy-Item .env.example .env
 docker compose up --build -d
 docker compose ps
 docker compose exec api grounded doctor
