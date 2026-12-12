@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import sample from '../../../packages/core/grounded/sample_report.json';
 import { parseReport } from './contracts/report';
@@ -20,30 +20,8 @@ const PolicyPublication = lazy(() => import('./PolicyPublication'));
 const TenantAccess = lazy(() => import('./TenantAccess'));
 const BatchPanel = lazy(() => import('./BatchPanel'));
 
-function DeferredPanel({ children, estimatedHeight = 360 }: { children: React.ReactNode; estimatedHeight?: number }) {
-  const container = useRef<HTMLDivElement>(null);
-  const [nearViewport, setNearViewport] = useState(false);
-
-  useEffect(() => {
-    const target = container.current;
-    if (!target) return;
-    if (!('IntersectionObserver' in window)) {
-      setNearViewport(true);
-      return;
-    }
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) {
-        setNearViewport(true);
-        observer.disconnect();
-      }
-    }, { rootMargin: '300px 0px' });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, []);
-
-  return <div ref={container}>{nearViewport
-    ? <Suspense fallback={<p className="sub" role="status">Loading this workspace panel…</p>}>{children}</Suspense>
-    : <div aria-hidden="true" style={{ minHeight: estimatedHeight }} />}</div>;
+function WorkspacePanel({ children }: { children: React.ReactNode }) {
+  return <Suspense fallback={<p className="sub" role="status">Loading this workspace panel…</p>}>{children}</Suspense>;
 }
 
 type ModelObservation = { claim_id: string; status: string; reason?: string; signals?: { support: { score: number }; nli: { scores: Record<string, number> } } };
@@ -264,7 +242,7 @@ function App() {
   }
 
   return <main><header><div className="brand"><span className="mark">G</span> Grounded <span className="muted">or Not</span></div><div className="header-status"><span className={`service-status ${serviceReadiness?.status === 'ready' ? 'service-ready' : 'service-down'}`} aria-live="polite" aria-label="Local API readiness">{serviceReadiness?.status === 'ready' ? 'LOCAL API READY' : serviceReadiness ? 'LOCAL API UNAVAILABLE' : 'CONNECTING TO API'}</span><span className="sample">{isSample ? 'SAMPLE REPORT' : 'LOCAL REVIEW'}</span></div></header>
-    <DeferredPanel estimatedHeight={480}><TenantAccess /></DeferredPanel>
+    <WorkspacePanel><TenantAccess /></WorkspacePanel>
     {serviceReadiness?.verification && <p className="service-note">{serviceReadiness.verification.reason}</p>}
     <section className="intro"><p className="eyebrow">VERIFICATION WORKSPACE</p><h1>Evidence you can follow.</h1><p>Explore how a customer support answer compares with its governing policy.</p></section>
     <div className="layout"><section className="card"><div className="cardhead"><div><p className="eyebrow">PLAYGROUND</p><h2>Check an answer</h2></div></div>
@@ -281,16 +259,16 @@ function App() {
       {report.claims.map(claim => claim.candidate_retrieval && <details key={`candidates-${claim.claim_id}`}><summary>Policy candidates for review ({claim.candidate_retrieval.total_clauses} paragraphs)</summary><p className="sub">These are unranked policy paragraphs. Their relevance and meaning have not been verified.</p>{claim.candidate_retrieval.status === 'limit_exceeded' ? <p className="sub">The policy exceeds the 200-paragraph exhaustive limit.</p> : claim.candidate_retrieval.candidates.map(candidate => <div className="evidence" key={candidate.clause}><span>Characters {String(candidate.chars[0])}–{String(candidate.chars[1])}</span><blockquote>{candidate.text}</blockquote></div>)}</details>)}
       <p className="foot">Snapshot · {report.provenance.snapshot}</p>{!isSample && <><button type="button" disabled={busy || (!lastRequest && !activeReplayRequest)} onClick={replay}>{activeReplayRequest ? 'Replay signed policy' : 'Replay locally'}</button>{replayStatus && <p className="sub" role="status">{replayStatus} This does not verify replay across replicas.</p>}</>}</aside></div>
     <p className="disclaimer">{isSample ? 'This example report is fixed.' : 'Only exact standalone conversational phrases are marked non-checkworthy, and an exact policy paragraph echo may be supported in a narrow context-free case; all other factual claims route to review while semantic evidence checks are under development.'}</p>
-    <DeferredPanel estimatedHeight={720}><EvidenceExplorer answer={answer} /></DeferredPanel>
-    <DeferredPanel estimatedHeight={360}><BatchPanel /></DeferredPanel>
-    <DeferredPanel estimatedHeight={340}><GroundingDiagnostic policy={policy} answer={answer} /></DeferredPanel>
-    <DeferredPanel estimatedHeight={260}><DurationComparator /></DeferredPanel>
-    <DeferredPanel estimatedHeight={520}><SnapshotDiff /></DeferredPanel>
-    <DeferredPanel estimatedHeight={520}><EvaluationPanel /></DeferredPanel>
-    <DeferredPanel estimatedHeight={520}><RetrievalEvaluationPanel /></DeferredPanel>
-    <DeferredPanel estimatedHeight={760}><ReviewAnnotation /></DeferredPanel>
-    <DeferredPanel estimatedHeight={520}><ReviewAgreement /></DeferredPanel>
-    <DeferredPanel estimatedHeight={900}><PolicyPublication /></DeferredPanel>
+    <WorkspacePanel><EvidenceExplorer answer={answer} /></WorkspacePanel>
+    <WorkspacePanel><BatchPanel /></WorkspacePanel>
+    <WorkspacePanel><GroundingDiagnostic policy={policy} answer={answer} /></WorkspacePanel>
+    <WorkspacePanel><DurationComparator /></WorkspacePanel>
+    <WorkspacePanel><SnapshotDiff /></WorkspacePanel>
+    <WorkspacePanel><EvaluationPanel /></WorkspacePanel>
+    <WorkspacePanel><RetrievalEvaluationPanel /></WorkspacePanel>
+    <WorkspacePanel><ReviewAnnotation /></WorkspacePanel>
+    <WorkspacePanel><ReviewAgreement /></WorkspacePanel>
+    <WorkspacePanel><PolicyPublication /></WorkspacePanel>
   </main>;
 }
 
