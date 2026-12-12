@@ -21,6 +21,15 @@ uv run --locked grounded check --answer ANSWER.txt --active-policy-store ./polic
 
 `grounded check --delivery-decision` emits a JSON envelope containing the report and the same provisional, fail-closed delivery action as the API. It requires JSON output and exits `0` for allow, `20` for block, and `30` for handoff. This is a local integration preview, not a tenant-configured production gateway.
 
+To run the synthetic signed-policy walkthrough, generate an isolated publication with throwaway Ed25519 signers, then verify the bundled 30-day clearance answer:
+
+```bash
+uv run --locked python scripts/create_synthetic_active_policy_demo.py --out ./.grounded-demo
+uv run --locked grounded check --answer ./.grounded-demo/answer.txt --context ./.grounded-demo/context.json --active-policy-store ./.grounded-demo/policy-store --keyring ./.grounded-demo/keyring.json
+```
+
+The generator refuses to overwrite an existing output directory and discards private signing keys after publishing. The artifacts are synthetic and do not measure verifier quality. The report is `POLICY_VIOLATION`; the command exits `30` because delivery remains provisional and hands off while provenance is degraded. For the dashboard/API flow, configure the API's tenant policy store and tenant keyring directory from the generated files and use a tenant-scoped identity for `synthetic-tenant`; do not treat the synthetic reviewer IDs as real people.
+
 `grounded check --active-policy-store STORE --keyring KEYRING` resolves the currently active signed publication, verifies its signatures, and uses its clauses as verifier input. Add `--resolved-at 2026-12-10T12:00:00Z` to resolve the signed publication active at a historical UTC instant. It emits the report, decision, activation timestamp, snapshot ID, and publication hash. When every source clause has a complete signed governing/non-governing review, every answer claim matches one exact approved phrase binding, and each structured diagnosis is decisive with policy evidence (plus a counterexample for contradictions), the core applies those mapped claim verdicts and hashes the final report for replay. Incomplete coverage stays `NEEDS_REVIEW`; delivery remains provisional and fails closed while report provenance is degraded. Tenant intent defaults and broader evaluation gates remain open.
 
 The evaluation command can exit nonzero when a labeled case fails. Read the output to inspect the gap instead of treating the suite as a passing benchmark. Use synthetic policy and customer data when testing the local dashboard.
