@@ -10,7 +10,7 @@ from grounded.claim_binding import normalize_bound_phrase
 from grounded.claim_reasoning import diagnose_claim
 from grounded.policy_store import resolve_publication_at
 from grounded.serialization import load_json
-from grounded.policy import text_paragraphs
+from grounded.policy import source_spans_cover_clause, text_paragraphs
 from grounded.replay import report_hash
 from grounded.verifier import verify
 from grounded.telemetry import pipeline_stage
@@ -116,6 +116,84 @@ def summarize_signed_binding_coverage(resolved: dict[str, Any], report: dict[str
         "unbound_claim_count": counts["unbound"],
         "exact_phrase_matching_only": True,
         "policy_coverage_verified": False,
+        "source_review": summarize_signed_source_coverage(resolved),
+    }
+
+
+def summarize_signed_source_coverage(resolved: dict[str, Any]) -> dict[str, Any]:
+    """Summarize signed clause review completeness without asserting policy semantics."""
+    publication = resolved.get("publication")
+    if not isinstance(publication, dict):
+        raise ValueError("The active policy store returned an invalid publication.")
+    snapshot, rule_set = publication.get("snapshot"), publication.get("rules")
+    approvals = publication.get("approvals")
+    if not isinstance(snapshot, dict) or not isinstance(rule_set, dict) or not isinstance(approvals, list):
+        raise ValueError("The active signed publication has an invalid coverage review structure.")
+    clauses, reviews = snapshot.get("clauses"), rule_set.get("source_coverage_reviews", [])
+    rules = rule_set.get("rules")
+    if not isinstance(clauses, list) or not isinstance(reviews, list) or not isinstance(rules, list):
+        raise ValueError("The active signed publication has an invalid source coverage review.")
+    clause_by_id: dict[str, dict[str, Any]] = {}
+    for clause in clauses:
+        if not isinstance(clause, dict) or not isinstance(clause.get("clause_id"), str):
+            raise ValueError("The active signed publication has a malformed clause.")
+        clause_by_id[clause["clause_id"]] = clause
+    signers = {
+        item["reviewer_id"] for item in approvals
+        if isinstance(item, dict) and isinstance(item.get("reviewer_id"), str)
+    }
+    if len(signers) != len(approvals) or len(signers) < 2:
+        raise ValueError("The active signed publication has an invalid signer set.")
+    reviews_by_clause: dict[str, dict[str, Any]] = {}
+    for review in reviews:
+        if (not isinstance(review, dict) or not isinstance(review.get("clause_id"), str)
+                or not isinstance(review.get("review"), dict)):
+            raise ValueError("The active signed publication has a malformed source coverage review.")
+        reviews_by_clause[review["clause_id"]] = review
+    unresolved = set(clause_by_id) - set(reviews_by_clause)
+    governing = 0
+    non_governing = 0
+    approved = 0
+    for clause_id, review in reviews_by_clause.items():
+        if clause_id not in clause_by_id:
+            unresolved.add(clause_id)
+            continue
+        record = review["review"]
+        reviewer_ids = record.get("by")
+        is_approved = (
+            record.get("status") == "approved" and isinstance(reviewer_ids, list)
+            and len(reviewer_ids) == len(signers) and set(reviewer_ids) == signers
+        )
+        if is_approved:
+            approved += 1
+        else:
+            unresolved.add(clause_id)
+        disposition = review.get("disposition")
+        if disposition == "GOVERNING":
+            governing += 1
+            rule_ids = review.get("rule_ids")
+            if (not isinstance(rule_ids, list) or not all(isinstance(item, str) for item in rule_ids)
+                    or not source_spans_cover_clause(clause_by_id[clause_id], rules, set(rule_ids))):
+                unresolved.add(clause_id)
+        elif disposition == "NON_GOVERNING":
+            non_governing += 1
+            if not isinstance(review.get("rationale"), str) or not review["rationale"].strip():
+                unresolved.add(clause_id)
+        else:
+            unresolved.add(clause_id)
+    unresolved_ids = sorted(unresolved)
+    return {
+        "schema_version": "0.1",
+        "complete": not unresolved_ids and approved == len(clause_by_id),
+        "source_clause_count": len(clause_by_id),
+        "reviewed_clause_count": len(reviews_by_clause),
+        "approved_clause_count": approved,
+        "governing_clause_count": governing,
+        "non_governing_clause_count": non_governing,
+        "unresolved_clause_count": len(unresolved_ids),
+        "unresolved_clause_ids": unresolved_ids[:100],
+        "unresolved_clause_ids_truncated": len(unresolved_ids) > 100,
+        "semantic_policy_coverage_verified": False,
     }
 
 

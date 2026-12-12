@@ -146,6 +146,14 @@ export interface GroundedActivePolicyCoverage {
   schema_version: '0.1'; answer_claim_count: number; uniquely_bound_claim_count: number;
   ambiguous_binding_claim_count: number; unbound_claim_count: number;
   exact_phrase_matching_only: true; policy_coverage_verified: false;
+  source_review: GroundedSignedSourceCoverage;
+}
+
+export interface GroundedSignedSourceCoverage {
+  schema_version: '0.1'; complete: boolean; source_clause_count: number; reviewed_clause_count: number;
+  approved_clause_count: number; governing_clause_count: number; non_governing_clause_count: number;
+  unresolved_clause_count: number; unresolved_clause_ids: string[]; unresolved_clause_ids_truncated: boolean;
+  semantic_policy_coverage_verified: false;
 }
 
 export interface GroundedReplayResult {
@@ -970,7 +978,29 @@ function isActivePolicyCoverage(value: unknown): value is GroundedActivePolicyCo
   return summary.schema_version === '0.1' && counts.every(count => Number.isSafeInteger(count) && Number(count) >= 0) &&
     Number(summary.uniquely_bound_claim_count) + Number(summary.ambiguous_binding_claim_count) +
       Number(summary.unbound_claim_count) === Number(summary.answer_claim_count) &&
-    summary.exact_phrase_matching_only === true && summary.policy_coverage_verified === false;
+    summary.exact_phrase_matching_only === true && summary.policy_coverage_verified === false &&
+    isSignedSourceCoverage(summary.source_review);
+}
+
+function isSignedSourceCoverage(value: unknown): value is GroundedSignedSourceCoverage {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const coverage = value as Record<string, unknown>;
+  const counts = [coverage.source_clause_count, coverage.reviewed_clause_count, coverage.approved_clause_count,
+    coverage.governing_clause_count, coverage.non_governing_clause_count, coverage.unresolved_clause_count];
+  return coverage.schema_version === '0.1' && typeof coverage.complete === 'boolean' &&
+    counts.every(count => Number.isSafeInteger(count) && Number(count) >= 0) &&
+    Number(coverage.reviewed_clause_count) >= Number(coverage.approved_clause_count) &&
+    Number(coverage.reviewed_clause_count) <= Number(coverage.source_clause_count) &&
+    Number(coverage.approved_clause_count) <= Number(coverage.source_clause_count) &&
+    Number(coverage.governing_clause_count) + Number(coverage.non_governing_clause_count) <=
+      Number(coverage.reviewed_clause_count) && Array.isArray(coverage.unresolved_clause_ids) &&
+    coverage.unresolved_clause_ids.length <= 100 && coverage.unresolved_clause_ids.every(id => typeof id === 'string') &&
+    Number(coverage.unresolved_clause_count) >= coverage.unresolved_clause_ids.length &&
+    coverage.unresolved_clause_ids_truncated ===
+      (Number(coverage.unresolved_clause_count) > coverage.unresolved_clause_ids.length) &&
+    coverage.complete === (Number(coverage.unresolved_clause_count) === 0 &&
+      Number(coverage.approved_clause_count) === Number(coverage.source_clause_count)) &&
+    coverage.semantic_policy_coverage_verified === false;
 }
 
 function isBase64(value: string): boolean {

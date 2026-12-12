@@ -437,6 +437,36 @@ class ActivePolicyDiagnostic(ContractModel):
     policy_coverage_verified: Literal[False]
 
 
+class SignedSourceCoverageSummary(ContractModel):
+    """Completeness of signed source-clause dispositions, not semantic coverage."""
+
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    complete: bool
+    source_clause_count: int = Field(ge=0, strict=True)
+    reviewed_clause_count: int = Field(ge=0, strict=True)
+    approved_clause_count: int = Field(ge=0, strict=True)
+    governing_clause_count: int = Field(ge=0, strict=True)
+    non_governing_clause_count: int = Field(ge=0, strict=True)
+    unresolved_clause_count: int = Field(ge=0, strict=True)
+    unresolved_clause_ids: list[str] = Field(max_length=100)
+    unresolved_clause_ids_truncated: bool
+    semantic_policy_coverage_verified: Literal[False]
+
+    @model_validator(mode="after")
+    def source_review_counts_are_consistent(self) -> "SignedSourceCoverageSummary":
+        if (self.reviewed_clause_count < self.approved_clause_count
+                or self.reviewed_clause_count > self.source_clause_count
+                or self.approved_clause_count > self.source_clause_count
+                or self.governing_clause_count + self.non_governing_clause_count > self.reviewed_clause_count
+                or self.unresolved_clause_count < len(self.unresolved_clause_ids)
+                or self.unresolved_clause_ids_truncated != (self.unresolved_clause_count > len(self.unresolved_clause_ids))
+                or self.complete != (self.unresolved_clause_count == 0
+                                     and self.approved_clause_count == self.source_clause_count)):
+            raise ValueError("Signed source coverage counts are inconsistent.")
+        return self
+
+
 class ActivePolicyCoverageSummary(ContractModel):
     """Exact phrase-binding counts; this is not natural-language policy coverage."""
 
@@ -448,6 +478,7 @@ class ActivePolicyCoverageSummary(ContractModel):
     unbound_claim_count: int = Field(ge=0, strict=True)
     exact_phrase_matching_only: Literal[True]
     policy_coverage_verified: Literal[False]
+    source_review: SignedSourceCoverageSummary
 
     @model_validator(mode="after")
     def match_counts_cover_answer_claims(self) -> "ActivePolicyCoverageSummary":
