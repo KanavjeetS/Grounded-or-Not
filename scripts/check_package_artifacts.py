@@ -139,6 +139,20 @@ def main() -> int:
             print(result.stderr, end="", file=sys.stderr)
             return 1
 
+        tool_result = subprocess.run(
+            [uv, "tool", "run", "--python", sys.executable, "--from", str(wheels[0]), "grounded", "interface"],
+            cwd=destination,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        installed_contract = tool_result.stdout.replace("\r\n", "\n").rstrip("\n").encode("utf-8")
+        if tool_result.returncode != 0 or installed_contract != expected_contract:
+            print("The built wheel cannot run grounded interface in an isolated uv tool environment.", file=sys.stderr)
+            print(f"Exit code: {tool_result.returncode}; output bytes: {len(tool_result.stdout.encode('utf-8'))}; contract bytes: {len(contract_bytes)}.", file=sys.stderr)
+            print(tool_result.stderr, end="", file=sys.stderr)
+            return 1
+
         review_probe = "\n".join((
             "import json",
             "from pathlib import Path",
