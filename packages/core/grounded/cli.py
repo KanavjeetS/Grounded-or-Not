@@ -269,6 +269,7 @@ def check(
     fail_on: str = typer.Option(None, "--fail-on", help="CI gate: violation, partial, or review."),
     delivery_decision: bool = typer.Option(False, "--delivery-decision", help="Emit a provisional fail-closed delivery decision with the JSON report."),
     use_tier_a: bool = typer.Option(False, "--tier-a-decomposer", help="Use the optional local spaCy dependency parser."),
+    resolved_at: str = typer.Option(None, "--resolved-at", help="Resolve the signed publication active at this UTC ISO timestamp (requires --active-policy-store)."),
 ) -> None:
     """Check an answer and return a review report."""
     if format not in {"json", "table", "junit", "sarif"}:
@@ -289,6 +290,9 @@ def check(
     if active_policy_store is None and keyring is not None:
         typer.echo("--keyring requires --active-policy-store.", err=True)
         raise typer.Exit(2)
+    if resolved_at is not None and active_policy_store is None:
+        typer.echo("--resolved-at requires --active-policy-store.", err=True)
+        raise typer.Exit(2)
     if active_policy_store is not None and format != "json":
         typer.echo("--active-policy-store requires --format json.", err=True)
         raise typer.Exit(2)
@@ -307,6 +311,7 @@ def check(
             active_policy_result = verify_active_publication(
                 active_policy_store, keyring_data, answer_text, question_text,
                 customer_context=context_data, conversation=conversation_data, use_tier_a=use_tier_a,
+                resolved_at=resolved_at,
             )
             report = active_policy_result["report"]
             delivery_decision = True

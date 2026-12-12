@@ -268,7 +268,7 @@ export class GroundedClient {
   }
 
   async guardrailActive(
-    request: Pick<GroundedVerificationRequest, 'answer' | 'question' | 'customer_context' | 'conversation' | 'use_tier_a_decomposer'>,
+    request: Pick<GroundedVerificationRequest, 'answer' | 'question' | 'customer_context' | 'conversation' | 'use_tier_a_decomposer'> & { resolved_at?: string },
     options: RequestOptions = {},
   ): Promise<Record<string, unknown> & {
     report: GroundedVerificationReport; policy_diagnostics: GroundedActivePolicyDiagnostic[];

@@ -153,6 +153,7 @@ def _request_payload(request: GroundedVerificationRequest | Mapping[str, Any]) -
 def _active_guardrail_payload(
     answer: str, question: str, customer_context: Mapping[str, Any] | None,
     conversation: list[Mapping[str, str]] | None, use_tier_a_decomposer: bool | None,
+    resolved_at: str | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {"answer": answer, "question": question}
     if customer_context is not None:
@@ -161,6 +162,8 @@ def _active_guardrail_payload(
         payload["conversation"] = [dict(turn) for turn in conversation]
     if use_tier_a_decomposer is not None:
         payload["use_tier_a_decomposer"] = use_tier_a_decomposer
+    if resolved_at is not None:
+        payload["resolved_at"] = resolved_at
     return ActiveGuardrailRequest.model_validate(payload).model_dump(mode="json", exclude_none=True)
 
 
@@ -556,9 +559,10 @@ class GroundedClient:
     def guardrail_active(
         self, answer: str, *, question: str = "", customer_context: Mapping[str, Any] | None = None,
         conversation: list[Mapping[str, str]] | None = None, use_tier_a_decomposer: bool | None = None,
+        resolved_at: str | None = None,
     ) -> dict[str, Any]:
         """Verify using the tenant's trusted active signed policy publication."""
-        payload = _active_guardrail_payload(answer, question, customer_context, conversation, use_tier_a_decomposer)
+        payload = _active_guardrail_payload(answer, question, customer_context, conversation, use_tier_a_decomposer, resolved_at)
         try:
             response = self._http.post("v1/guardrail/active", json=payload)
         except self._http_error_type() as error:
@@ -1084,9 +1088,10 @@ class AsyncGroundedClient:
     async def guardrail_active(
         self, answer: str, *, question: str = "", customer_context: Mapping[str, Any] | None = None,
         conversation: list[Mapping[str, str]] | None = None, use_tier_a_decomposer: bool | None = None,
+        resolved_at: str | None = None,
     ) -> dict[str, Any]:
         """Verify using the tenant's trusted active signed policy publication."""
-        payload = _active_guardrail_payload(answer, question, customer_context, conversation, use_tier_a_decomposer)
+        payload = _active_guardrail_payload(answer, question, customer_context, conversation, use_tier_a_decomposer, resolved_at)
         try:
             response = await self._http.post("v1/guardrail/active", json=payload)
         except self._http_error_type() as error:

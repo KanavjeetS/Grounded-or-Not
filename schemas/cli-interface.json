@@ -634,6 +634,20 @@
           "multiple": false,
           "help": "Use the optional local spaCy dependency parser.",
           "default": false
+        },
+        {
+          "name": "resolved_at",
+          "kind": "option",
+          "flags": [
+            "--resolved-at"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Resolve the signed publication active at this UTC ISO timestamp (requires --active-policy-store).",
+          "default": null
         }
       ],
       "exit_codes": {

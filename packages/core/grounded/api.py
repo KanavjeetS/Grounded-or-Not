@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Coroutine
 import asyncio
+from datetime import timezone
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.routing import APIRoute
 from filelock import Timeout as PolicyStoreLockTimeout
@@ -782,6 +783,8 @@ def guardrail_active_policy(request: ActiveGuardrailRequest, http_request: Reque
             conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
             use_tier_a=(request.use_tier_a_decomposer if request.use_tier_a_decomposer is not None
                         else os.environ.get("GROUNDED_TIER_A_DECOMPOSER") == "1"),
+            resolved_at=(request.resolved_at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+                         if request.resolved_at is not None else None),
         )
         report = active.pop("report")
         return {**active, "tenant_id": tenant_id, "report": report,

@@ -412,6 +412,7 @@ class ActiveGuardrailRequest(BaseModel):
     conversation: list[ConversationTurn] | None = None
     customer_context: dict[str, object] | None = None
     use_tier_a_decomposer: bool | None = Field(default=None, strict=True)
+    resolved_at: AwareDatetime | None = None
 
 
 class ActivePhraseBindingReference(ContractModel):

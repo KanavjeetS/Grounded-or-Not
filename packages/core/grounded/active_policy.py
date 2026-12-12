@@ -58,9 +58,10 @@ def verify_active_publication(
     customer_context: dict[str, Any] | None = None,
     conversation: list[dict[str, str]] | None = None,
     use_tier_a: bool = False,
+    resolved_at: str | None = None,
 ) -> dict[str, Any]:
-    """Resolve and verify the signed publication active now, then run the core verifier."""
-    timestamp = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    """Resolve and verify the signed publication active at a UTC instant (now by default)."""
+    timestamp = resolved_at or datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
     with pipeline_stage("grounded.policy.resolve_active", {"grounded.policy.signed": True}):
         resolved = resolve_publication_at(policy_root, timestamp, keyring)
     verified = verify_resolved_publication(
