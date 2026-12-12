@@ -20,7 +20,11 @@ from grounded.policy_store import (
     activate_publication, export_policy_store, install_publication, inspect_policy_store,
     resolve_publication_at, restore_policy_store, verify_policy_store_backup,
 )
+from grounded.active_policy import replay_resolved_publication, verify_active_publication
+from grounded.contracts import ActiveGuardrailResponse
+from grounded.guardrail import decide_delivery
 from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
+from grounded.replay import report_hash
 
 
 @pytest.fixture
@@ -172,6 +176,13 @@ def test_signed_exact_phrase_binding_stays_candidate_only(signed_policy_case, tm
     answer = (base / "answer-30-days.txt").read_text(encoding="utf-8")
     context = json.loads((base / "clearance-context.json").read_text(encoding="utf-8"))
 
+    active_result = verify_active_publication(
+        store, keyring, answer, customer_context=context, resolved_at="2099-12-31T23:59:59Z",
+    )
+    assert active_result["policy_coverage"]["policy_coverage_verified"] is False
+    assert active_result["report"]["answer_verdict"] == "NEEDS_REVIEW"
+    assert active_result["policy_diagnostics"][0]["diagnostic_status"] == "VERIFIED_SIGNED_EXACT_PHRASE_CANDIDATE"
+
     result = diagnose_published_phrase_at(
         store, "2099-12-31T23:59:59Z", keyring, answer, context,
     )
@@ -211,6 +222,92 @@ def test_signed_exact_phrase_binding_stays_candidate_only(signed_policy_case, tm
     )
     assert multi_claim["diagnostic_status"] == "UNBOUND_EXACT_PHRASE"
     assert multi_claim["answer_verdict"] == "NEEDS_REVIEW"
+
+
+def test_complete_signed_policy_coverage_applies_replayable_answer_verdict(signed_policy_case, tmp_path):
+    snapshot, rules, keyring, _, private_keys = signed_policy_case
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    binding = json.loads((base / "answer-30-bindings.json").read_text(encoding="utf-8"))[0]
+    reviewers = ["reviewer-a", "reviewer-b"]
+    rules["claim_bindings"] = [{
+        "binding_id": "refunds/return-window-30-days-v1",
+        "phrase": (base / "answer-30-days.txt").read_text(encoding="utf-8"),
+        "claim": binding["claim"], "registry": binding["registry"],
+        "review": {"status": "approved", "by": reviewers},
+    }]
+    rules["source_coverage_reviews"] = []
+    for clause in snapshot["clauses"]:
+        cited_rule_ids = [rule["rule_id"] for rule in rules["rules"]
+                          if any(source["clause"] == clause["clause_id"] for source in rule["source"])]
+        rules["source_coverage_reviews"].append({
+            "clause_id": clause["clause_id"], "disposition": "GOVERNING",
+            "rule_ids": cited_rule_ids, "rationale": "",
+            "review": {"status": "approved", "by": reviewers},
+        })
+    prepared = prepare_approval(snapshot, rules, require_source_coverage_review=True)
+    message = b64decode(prepared["message_base64"], validate=True)
+    approvals = {
+        "schema_version": "0.1", "bundle_hash": prepared["bundle_hash"],
+        "merkle_root": prepared["merkle_root"],
+        "approvals": [
+            {"reviewer_id": reviewer_id, "signature": b64encode(key.sign(message)).decode("ascii")}
+            for reviewer_id, key in private_keys.items()
+        ],
+    }
+    publication = create_publication(
+        snapshot, rules, approvals, keyring, require_source_coverage_review=True,
+    )
+    store = tmp_path / "complete-policy-store"
+    install_publication(store, publication, keyring)
+    answer = (base / "answer-30-days.txt").read_text(encoding="utf-8")
+    context = json.loads((base / "clearance-context.json").read_text(encoding="utf-8"))
+    timestamp = "2099-12-31T23:59:59Z"
+
+    result = verify_active_publication(
+        store, keyring, answer, customer_context=context, resolved_at=timestamp,
+    )
+
+    assert result["policy_coverage"]["policy_coverage_verified"] is True
+    assert result["policy_coverage"]["source_review"]["complete"] is True
+    assert result["policy_diagnostics"][0]["diagnostic_status"] == "VERIFIED_SIGNED_EXACT_PHRASE_POLICY"
+    assert result["policy_diagnostics"][0]["policy_coverage_verified"] is True
+    assert result["report"]["answer_verdict"] == "POLICY_VIOLATION"
+    claim = result["report"]["claims"][0]
+    assert claim["verdict"] == "CONTRADICTED"
+    assert any(item["clause"] == snapshot["clauses"][1]["clause_id"] for item in claim["evidence"])
+    assert isinstance(claim["rule_trace"]["counterexample"]["facts"], dict)
+    assert result["report"]["provenance"]["report_hash"] == report_hash(result["report"])
+    wire_response = ActiveGuardrailResponse.model_validate({
+        "schema_version": "0.1", "tenant_id": "synthetic-tenant",
+        "resolved_at": result["resolved_at"], "publication_hash": result["publication_hash"],
+        "snapshot_id": result["snapshot_id"], "report": result["report"],
+        "delivery": decide_delivery(result["report"]),
+        "policy_diagnostics": result["policy_diagnostics"],
+        "policy_diagnostics_truncated": result["policy_diagnostics_truncated"],
+        "policy_coverage": result["policy_coverage"],
+    }).model_dump(mode="json", exclude_unset=True)
+    assert "sample" not in wire_response["report"]
+
+    resolved = resolve_publication_at(store, timestamp, keyring)
+    replayed = replay_resolved_publication(
+        wire_response["report"], resolved, answer, customer_context=context,
+    )
+    assert replayed["matched"] is True
+
+    answer_path = tmp_path / "answer.txt"
+    keyring_path = tmp_path / "keyring.json"
+    context_path = tmp_path / "context.json"
+    answer_path.write_text(answer, encoding="utf-8")
+    keyring_path.write_text(json.dumps(keyring), encoding="utf-8")
+    context_path.write_text(json.dumps(context), encoding="utf-8")
+    cli_result = CliRunner().invoke(cli_app, [
+        "check", "--answer", str(answer_path), "--active-policy-store", str(store),
+        "--keyring", str(keyring_path), "--context", str(context_path), "--resolved-at", timestamp,
+    ])
+    assert cli_result.exit_code == 30, cli_result.output
+    cli_report = json.loads(cli_result.stdout)["report"]
+    assert cli_report["answer_verdict"] == result["report"]["answer_verdict"]
+    assert cli_report["provenance"]["report_hash"] == result["report"]["provenance"]["report_hash"]
 
 
 def test_phrase_binding_requires_every_publication_signer(signed_policy_case):

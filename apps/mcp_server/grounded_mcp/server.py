@@ -19,8 +19,7 @@ from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field
 
 from grounded.contracts import validate_report
 from grounded.active_policy import (
-    diagnose_signed_bound_claims, load_tenant_policy_keyring, summarize_signed_binding_coverage,
-    verify_resolved_publication,
+    load_tenant_policy_keyring, verify_resolved_publication,
 )
 from grounded.claim_reasoning import diagnose_claim
 from grounded.guardrail import decide_delivery
@@ -253,18 +252,15 @@ def create_server() -> MCPServer:
             use_tier_a=request.use_tier_a_decomposer,
         )
         validated_report = verified["report"]
-        policy_diagnostics, diagnostics_truncated = diagnose_signed_bound_claims(
-            resolved["resolved"], validated_report, request.customer_context,
-        )
         return {
             "publication_hash": verified["publication_hash"],
             "snapshot_id": verified["snapshot_id"],
             "tenant_id": tenant_id,
             "report": validated_report,
             "delivery": decide_delivery(validated_report),
-            "policy_diagnostics": policy_diagnostics,
-            "policy_diagnostics_truncated": diagnostics_truncated,
-            "policy_coverage": summarize_signed_binding_coverage(resolved["resolved"], validated_report),
+            "policy_diagnostics": verified["policy_diagnostics"],
+            "policy_diagnostics_truncated": verified["policy_diagnostics_truncated"],
+            "policy_coverage": verified["policy_coverage"],
         }
 
     if batch_tasks_enabled:

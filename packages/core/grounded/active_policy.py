@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from grounded.contracts import ActiveGuardrailRequest, validate_report
+from grounded.aggregation import aggregate_answer
 from grounded.claim_binding import normalize_bound_phrase
 from grounded.claim_reasoning import diagnose_claim
 from grounded.policy_store import resolve_publication_at
@@ -69,21 +70,13 @@ def verify_active_publication(
         resolved, answer, question, customer_context=customer_context,
         conversation=conversation, use_tier_a=use_tier_a,
     )
-    with pipeline_stage("grounded.policy.signed_diagnostics") as span:
-        diagnostics, truncated = diagnose_signed_bound_claims(
-            resolved, verified["report"], customer_context,
-        )
-        if span is not None:
-            span.set_attribute("grounded.policy.diagnostic_count", len(diagnostics))
-            span.set_attribute("grounded.policy.diagnostics_truncated", truncated)
-    verified["policy_diagnostics"] = diagnostics
-    verified["policy_diagnostics_truncated"] = truncated
-    verified["policy_coverage"] = summarize_signed_binding_coverage(resolved, verified["report"])
     return verified
 
 
-def summarize_signed_binding_coverage(resolved: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
-    """Count exact approved phrase matches without claiming semantic policy coverage."""
+def summarize_signed_binding_coverage(
+    resolved: dict[str, Any], report: dict[str, Any], diagnostics: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Check exact phrase matches and the complete signed-policy verdict gate."""
     publication = resolved.get("publication")
     if not isinstance(publication, dict) or not isinstance(publication.get("rules"), dict):
         raise ValueError("The active signed publication has no valid rules.")
@@ -109,6 +102,25 @@ def summarize_signed_binding_coverage(resolved: dict[str, Any], report: dict[str
             raise ValueError("The verification report contains an invalid claim span.")
         matches = by_phrase.get(normalize_bound_phrase("".join(answer_chars[span[0]:span[1]])), 0)
         counts["uniquely_bound" if matches == 1 else "ambiguous" if matches > 1 else "unbound"] += 1
+    source_review = summarize_signed_source_coverage(resolved)
+    claim_ids = [claim.get("claim_id") for claim in claims if isinstance(claim, dict)]
+    diagnostics_by_claim = {
+        item.get("claim_id"): item for item in diagnostics if isinstance(item, dict)
+    }
+    supported_diagnostic_labels = {"SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED"}
+    diagnostics_complete = (
+        len(diagnostics_by_claim) == len(claims)
+        and set(diagnostics_by_claim) == set(claim_ids)
+        and all(item.get("claim_diagnostic", {}).get("diagnostic_verdict") in supported_diagnostic_labels
+                for item in diagnostics_by_claim.values())
+    )
+    verified = (
+        bool(claims) and source_review["complete"]
+        and counts["uniquely_bound"] == len(claims)
+        and counts["ambiguous"] == 0 and counts["unbound"] == 0
+        and diagnostics_complete
+        and all(_diagnostic_has_evidence(item["claim_diagnostic"]) for item in diagnostics_by_claim.values())
+    )
     return {
         "schema_version": "0.1",
         "answer_claim_count": len(claims),
@@ -116,9 +128,90 @@ def summarize_signed_binding_coverage(resolved: dict[str, Any], report: dict[str
         "ambiguous_binding_claim_count": counts["ambiguous"],
         "unbound_claim_count": counts["unbound"],
         "exact_phrase_matching_only": True,
-        "policy_coverage_verified": False,
-        "source_review": summarize_signed_source_coverage(resolved),
+        "policy_coverage_verified": verified,
+        "source_review": source_review,
     }
+
+
+def _diagnostic_analyses(diagnostic: dict[str, Any]) -> list[dict[str, Any]]:
+    return [value for key in ("initial_analysis", "conditioned_analysis")
+            if isinstance((value := diagnostic.get(key)), dict)]
+
+
+def _diagnostic_evidence(diagnostic: dict[str, Any]) -> list[dict[str, Any]]:
+    sources: dict[tuple[str, int, int], dict[str, Any]] = {}
+    for analysis in _diagnostic_analyses(diagnostic):
+        for source in analysis.get("sources", []):
+            if not isinstance(source, dict):
+                continue
+            clause, text, chars = source.get("clause"), source.get("text"), source.get("chars")
+            if (not isinstance(clause, str) or not isinstance(text, str) or not isinstance(chars, list)
+                    or len(chars) != 2 or any(type(offset) is not int for offset in chars)):
+                continue
+            key = (clause, chars[0], chars[1])
+            sources[key] = {"clause": clause, "role": "primary", "text": text, "chars": chars}
+    return [sources[key] for key in sorted(sources)]
+
+
+def _diagnostic_has_evidence(diagnostic: dict[str, Any]) -> bool:
+    if not _diagnostic_evidence(diagnostic):
+        return False
+    if diagnostic.get("diagnostic_verdict") != "CONTRADICTED":
+        return True
+    for analysis in reversed(_diagnostic_analyses(diagnostic)):
+        counterexample = analysis.get("denied_example")
+        if isinstance(counterexample, dict) and isinstance(counterexample.get("facts"), dict):
+            return True
+    return False
+
+
+def _apply_signed_policy_diagnostics(
+    resolved: dict[str, Any], report: dict[str, Any], diagnostics: list[dict[str, Any]], coverage: dict[str, Any],
+) -> dict[str, Any]:
+    """Apply deterministic claim results only after signed completeness and evidence gates pass."""
+    if not coverage["policy_coverage_verified"]:
+        return report
+    by_claim = {item["claim_id"]: item for item in diagnostics}
+    publication = resolved["publication"]
+    rule_set = publication["rules"]
+    rules = {rule["rule_id"]: rule for rule in rule_set["rules"]}
+    decision_claims: list[dict[str, Any]] = []
+    for claim in report["claims"]:
+        diagnostic_record = by_claim[claim["claim_id"]]
+        diagnostic = diagnostic_record["claim_diagnostic"]
+        claim["verdict"] = diagnostic["diagnostic_verdict"]
+        claim["decided_by"] = "signed_policy_claim_binding_v1"
+        claim.pop("confidence", None)
+        claim["evidence"] = _diagnostic_evidence(diagnostic)
+        claim.pop("no_evidence_reason", None)
+        analyses = _diagnostic_analyses(diagnostic)
+        rule_ids = sorted({rule_id for analysis in analyses
+                           for rule_id in analysis.get("governing_rules", [])
+                           if isinstance(rule_id, str)})
+        trace: dict[str, Any] = {
+            "method": "signed_policy_claim_binding_v1",
+            "binding_id": diagnostic_record["binding"]["binding_id"],
+            "rules": rule_ids,
+            "policy_coverage_verified": True,
+        }
+        for analysis in reversed(analyses):
+            counterexample = analysis.get("denied_example")
+            if isinstance(counterexample, dict) and isinstance(counterexample.get("facts"), dict):
+                trace["counterexample"] = counterexample
+                break
+        claim["rule_trace"] = trace
+        materialities = {rules[rule_id]["materiality"] for rule_id in rule_ids if rule_id in rules}
+        claim["materiality"] = next(iter(materialities)) if len(materialities) == 1 else None
+        decision_claims.append({"verdict": claim["verdict"], "materiality": claim["materiality"]})
+        diagnostic_record["diagnostic_status"] = "VERIFIED_SIGNED_EXACT_PHRASE_POLICY"
+        diagnostic_record["policy_coverage_verified"] = True
+        diagnostic["coverage_verified"] = True
+        diagnostic["registry_review_verified"] = True
+    report["answer_verdict"] = aggregate_answer(decision_claims, report["missing_required_facts"])
+    for item in diagnostics:
+        item["answer_verdict"] = report["answer_verdict"]
+    report["risk_score"] = None
+    return report
 
 
 def summarize_signed_source_coverage(resolved: dict[str, Any]) -> dict[str, Any]:
@@ -164,11 +257,7 @@ def diagnose_signed_bound_claims(
     report: dict[str, Any],
     customer_context: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Run structured diagnostics only for claims with unique approved signed phrase bindings.
-
-    Results remain candidates: they do not alter the verification report or delivery decision
-    because complete policy coverage has not been established.
-    """
+    """Diagnose unique approved bindings before the whole-answer coverage gate."""
     publication = resolved.get("publication")
     if not isinstance(publication, dict):
         raise ValueError("The active policy store returned an invalid publication.")
@@ -278,9 +367,23 @@ def verify_resolved_publication(
             answer, "\n\n".join(documents), question,
             customer_context=customer_context, conversation=conversation, use_tier_a=use_tier_a,
             policy_clause_ids=policy_clause_ids,
-        )).model_dump(mode="json")
+        )).model_dump(mode="json", exclude_unset=True)
         if span is not None:
             span.set_attribute("grounded.verifier.claim_count", len(report["claims"]))
+            span.set_attribute("grounded.verifier.answer_verdict", report["answer_verdict"])
+    with pipeline_stage("grounded.policy.signed_diagnostics") as span:
+        diagnostics, diagnostics_truncated = diagnose_signed_bound_claims(
+            resolved, report, customer_context,
+        )
+        coverage = summarize_signed_binding_coverage(resolved, report, diagnostics)
+        report = _apply_signed_policy_diagnostics(resolved, report, diagnostics, coverage)
+        if coverage["policy_coverage_verified"]:
+            report = validate_report(report).model_dump(mode="json", exclude_unset=True)
+            report["provenance"]["report_hash"] = report_hash(report)
+        if span is not None:
+            span.set_attribute("grounded.policy.diagnostic_count", len(diagnostics))
+            span.set_attribute("grounded.policy.diagnostics_truncated", diagnostics_truncated)
+            span.set_attribute("grounded.policy.coverage_verified", coverage["policy_coverage_verified"])
             span.set_attribute("grounded.verifier.answer_verdict", report["answer_verdict"])
     publication_hash = publication.get("publication_hash")
     snapshot_id = snapshot.get("snapshot_id")
@@ -292,6 +395,9 @@ def verify_resolved_publication(
         "publication_hash": publication_hash,
         "snapshot_id": snapshot_id,
         "report": report,
+        "policy_diagnostics": diagnostics,
+        "policy_diagnostics_truncated": diagnostics_truncated,
+        "policy_coverage": coverage,
     }
 
 
@@ -306,7 +412,7 @@ def replay_resolved_publication(
     use_tier_a: bool | None = None,
 ) -> dict[str, Any]:
     """Re-run a report using the historically resolved, signature-checked publication."""
-    report = validate_report(report).model_dump(mode="json")
+    report = validate_report(report).model_dump(mode="json", exclude_unset=True)
     inputs = ActiveGuardrailRequest.model_validate({
         "answer": answer, "question": question, "customer_context": customer_context,
         "conversation": conversation, "use_tier_a_decomposer": use_tier_a,

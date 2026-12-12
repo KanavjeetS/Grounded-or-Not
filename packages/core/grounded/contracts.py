@@ -423,18 +423,27 @@ class ActivePhraseBindingReference(ContractModel):
 
 
 class ActivePolicyDiagnostic(ContractModel):
-    """Structured rule candidate attached to an exactly signed phrase match."""
+    """Candidate or applied structured result attached to a signed phrase match."""
 
     model_config = ConfigDict(extra="forbid")
     claim_id: str = Field(min_length=1)
-    diagnostic_status: Literal["VERIFIED_SIGNED_EXACT_PHRASE_CANDIDATE"]
-    answer_verdict: Literal["NEEDS_REVIEW"]
+    diagnostic_status: Literal[
+        "VERIFIED_SIGNED_EXACT_PHRASE_CANDIDATE", "VERIFIED_SIGNED_EXACT_PHRASE_POLICY",
+    ]
+    answer_verdict: AnswerVerdict
     binding: ActivePhraseBindingReference
     claim_diagnostic: dict[str, Any]
     phrase_binding_verified: Literal[True]
     binding_review_record_signed: Literal[True]
     reviewer_identities_authenticated: Literal[False]
-    policy_coverage_verified: Literal[False]
+    policy_coverage_verified: bool
+
+    @model_validator(mode="after")
+    def diagnostic_state_matches_coverage(self) -> "ActivePolicyDiagnostic":
+        applied = self.diagnostic_status == "VERIFIED_SIGNED_EXACT_PHRASE_POLICY"
+        if applied != self.policy_coverage_verified or (not applied and self.answer_verdict != "NEEDS_REVIEW"):
+            raise ValueError("Active policy diagnostic state does not match its coverage gate.")
+        return self
 
 
 class SignedSourceCoverageSummary(ContractModel):
@@ -468,7 +477,7 @@ class SignedSourceCoverageSummary(ContractModel):
 
 
 class ActivePolicyCoverageSummary(ContractModel):
-    """Exact phrase-binding counts; this is not natural-language policy coverage."""
+    """Exact phrase counts and the all-claims signed-policy coverage gate."""
 
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal["0.1"]
@@ -477,7 +486,7 @@ class ActivePolicyCoverageSummary(ContractModel):
     ambiguous_binding_claim_count: int = Field(ge=0, strict=True)
     unbound_claim_count: int = Field(ge=0, strict=True)
     exact_phrase_matching_only: Literal[True]
-    policy_coverage_verified: Literal[False]
+    policy_coverage_verified: bool
     source_review: SignedSourceCoverageSummary
 
     @model_validator(mode="after")
@@ -485,6 +494,11 @@ class ActivePolicyCoverageSummary(ContractModel):
         if (self.uniquely_bound_claim_count + self.ambiguous_binding_claim_count +
                 self.unbound_claim_count != self.answer_claim_count):
             raise ValueError("Phrase-match counts must sum to the answer claim count.")
+        if (self.policy_coverage_verified and (
+                not self.source_review.complete or self.answer_claim_count == 0
+                or self.uniquely_bound_claim_count != self.answer_claim_count
+                or self.ambiguous_binding_claim_count != 0 or self.unbound_claim_count != 0)):
+            raise ValueError("Verified policy coverage requires complete source review and one exact binding per claim.")
         return self
 
 
@@ -502,6 +516,21 @@ class ActiveGuardrailResponse(ContractModel):
     policy_diagnostics: list[ActivePolicyDiagnostic] = Field(default_factory=list, max_length=25)
     policy_diagnostics_truncated: bool = False
     policy_coverage: ActivePolicyCoverageSummary
+
+    @model_validator(mode="after")
+    def applied_policy_diagnostics_match_report(self) -> "ActiveGuardrailResponse":
+        applied = self.policy_coverage.policy_coverage_verified
+        if applied:
+            if (self.policy_diagnostics_truncated
+                    or len(self.policy_diagnostics) != self.policy_coverage.answer_claim_count
+                    or any(item.diagnostic_status != "VERIFIED_SIGNED_EXACT_PHRASE_POLICY"
+                           or item.answer_verdict != self.report.answer_verdict
+                           for item in self.policy_diagnostics)):
+                raise ValueError("Applied policy diagnostics must cover every claim and match the report verdict.")
+        elif any(item.diagnostic_status == "VERIFIED_SIGNED_EXACT_PHRASE_POLICY"
+                 for item in self.policy_diagnostics):
+            raise ValueError("A policy verdict cannot be applied without complete answer coverage.")
+        return self
 
 
 class GroundedVerificationRequest(BaseModel):

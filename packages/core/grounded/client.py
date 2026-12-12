@@ -1641,7 +1641,7 @@ def _parse_guardrail_response(response: Any) -> dict[str, Any]:
         if (parsed.delivery.answer_verdict != parsed.report.answer_verdict
                 or parsed.delivery.report_id != parsed.report.report_id):
             raise ValueError("delivery decision does not match the report contract")
-        return parsed.model_dump(mode="json")
+        return parsed.model_dump(mode="json", exclude_unset=True)
     except (ValueError, TypeError) as error:
         raise GroundedProtocolError(f"Grounded API returned an invalid guardrail response: {error}") from error
 
@@ -1661,7 +1661,7 @@ def _parse_active_guardrail_response(
             expected_time = datetime.fromisoformat(expected_resolved_at.replace("Z", "+00:00"))
             if expected_time.tzinfo is None or parsed.resolved_at != expected_time:
                 raise ValueError("resolved_at does not match the requested policy activation instant")
-        return parsed.model_dump(mode="json")
+        return parsed.model_dump(mode="json", exclude_unset=True)
     except (ValueError, TypeError) as error:
         raise GroundedProtocolError(f"Grounded API returned an invalid active-policy guardrail response: {error}") from error
 

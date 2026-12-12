@@ -1,6 +1,6 @@
 # ADR 0002: Signed exact-phrase bindings
 
-- **Status:** Accepted; implementation in progress
+- **Status:** Accepted; first signed active-policy verdict path implemented
 - **Date:** 2026-12-12
 
 ## Context
@@ -36,7 +36,7 @@ All other cases remain `NEEDS_REVIEW` or claim-level `ABSTAIN`. Binding provenan
 - The feature is intentionally narrow and will not establish broad natural-language verification quality.
 - Phrase bindings become part of policy authoring, review, publication, diff, export, and replay workflows.
 - The optional `claim_bindings` extension is represented in Policy IR schema 0.1, so legacy rule sets and publications remain verifiable and have no phrase bindings. A schema-version bump may be needed before parameterized or richer binding forms are introduced.
-- The CLI, API, Python and TypeScript clients, and Policy Studio expose candidate-only diagnostics for a single segmented claim. The first demo remains open because full governing-rule coverage and answer-level verdict aggregation are not implemented.
+- The active-policy core now applies deterministic claim verdicts only when every source clause has a complete approved review whose reviewer IDs exactly match the publication signers; every answer claim has one exact approved signed phrase binding; every structured diagnosis is decisive and cites source evidence; and contradictions carry a solver witness. It aggregates the resulting claims into the report and recomputes the replay hash. Incomplete coverage, ambiguous/unbound phrases, abstentions, missing evidence, or a missing contradiction witness keep the report unchanged. The CLI, tenant API, dashboard, and MCP active-policy tool use this shared path. The 30-day clearance integration check covers a generated signed publication and replay. A ready-to-run demo with prepared synthetic keys/publication and CLI/API/dashboard parity remains open.
 - Policy diffs identify added, removed, and changed phrase bindings. Candidate drift-impact analysis does not yet connect phrase-diagnostic records to binding dependencies.
 - Held-out human-labelled evaluation is still required before release-quality claims about coverage, false-pass rate, or production readiness.
 

@@ -132,20 +132,20 @@ export interface GroundedActiveReplayInputs {
 
 export interface GroundedActivePolicyDiagnostic {
   claim_id: string;
-  diagnostic_status: 'VERIFIED_SIGNED_EXACT_PHRASE_CANDIDATE';
-  answer_verdict: 'NEEDS_REVIEW';
+  diagnostic_status: 'VERIFIED_SIGNED_EXACT_PHRASE_CANDIDATE' | 'VERIFIED_SIGNED_EXACT_PHRASE_POLICY';
+  answer_verdict: 'GROUNDED' | 'PARTIALLY_GROUNDED' | 'POLICY_VIOLATION' | 'NEEDS_REVIEW';
   binding: { binding_id: string; phrase: string; reviewer_ids: string[] };
   claim_diagnostic: Record<string, unknown>;
   phrase_binding_verified: true;
   binding_review_record_signed: true;
   reviewer_identities_authenticated: false;
-  policy_coverage_verified: false;
+  policy_coverage_verified: boolean;
 }
 
 export interface GroundedActivePolicyCoverage {
   schema_version: '0.1'; answer_claim_count: number; uniquely_bound_claim_count: number;
   ambiguous_binding_claim_count: number; unbound_claim_count: number;
-  exact_phrase_matching_only: true; policy_coverage_verified: false;
+  exact_phrase_matching_only: true; policy_coverage_verified: boolean;
   source_review: GroundedSignedSourceCoverage;
 }
 
@@ -322,6 +322,15 @@ export class GroundedClient {
       || typeof decision.reason !== 'string' || decision.provisional !== true
       || decision.answer_verdict !== typedReport.answer_verdict || decision.report_id !== typedReport.report_id) {
       throw new GroundedProtocolError('Active guardrail decision does not match the report contract');
+    }
+    const typedCoverage = coverage as GroundedActivePolicyCoverage;
+    const typedDiagnostics = body.policy_diagnostics as GroundedActivePolicyDiagnostic[];
+    if (typedCoverage.policy_coverage_verified
+      ? body.policy_diagnostics_truncated === true || typedDiagnostics.length !== typedCoverage.answer_claim_count ||
+        typedDiagnostics.some(item => item.diagnostic_status !== 'VERIFIED_SIGNED_EXACT_PHRASE_POLICY' ||
+          item.answer_verdict !== typedReport.answer_verdict)
+      : typedDiagnostics.some(item => item.diagnostic_status === 'VERIFIED_SIGNED_EXACT_PHRASE_POLICY')) {
+      throw new GroundedProtocolError('Active policy coverage and applied diagnostics are inconsistent');
     }
     return { ...body, report: typedReport, policy_diagnostics: body.policy_diagnostics,
       policy_diagnostics_truncated: body.policy_diagnostics_truncated, policy_coverage: coverage };
@@ -958,8 +967,8 @@ function isActivePolicyDiagnostic(value: unknown): value is GroundedActivePolicy
   const candidate = value as Record<string, unknown>;
   const binding = candidate.binding;
   return typeof candidate.claim_id === 'string' &&
-    candidate.diagnostic_status === 'VERIFIED_SIGNED_EXACT_PHRASE_CANDIDATE' &&
-    candidate.answer_verdict === 'NEEDS_REVIEW' && binding !== null && typeof binding === 'object' &&
+    ['VERIFIED_SIGNED_EXACT_PHRASE_CANDIDATE', 'VERIFIED_SIGNED_EXACT_PHRASE_POLICY'].includes(String(candidate.diagnostic_status)) &&
+    ['GROUNDED', 'PARTIALLY_GROUNDED', 'POLICY_VIOLATION', 'NEEDS_REVIEW'].includes(String(candidate.answer_verdict)) && binding !== null && typeof binding === 'object' &&
     !Array.isArray(binding) && typeof (binding as Record<string, unknown>).binding_id === 'string' &&
     typeof (binding as Record<string, unknown>).phrase === 'string' &&
     Array.isArray((binding as Record<string, unknown>).reviewer_ids) &&
@@ -967,7 +976,9 @@ function isActivePolicyDiagnostic(value: unknown): value is GroundedActivePolicy
     candidate.claim_diagnostic !== null && typeof candidate.claim_diagnostic === 'object' &&
     !Array.isArray(candidate.claim_diagnostic) && candidate.phrase_binding_verified === true &&
     candidate.binding_review_record_signed === true && candidate.reviewer_identities_authenticated === false &&
-    candidate.policy_coverage_verified === false;
+    typeof candidate.policy_coverage_verified === 'boolean' &&
+    (candidate.diagnostic_status === 'VERIFIED_SIGNED_EXACT_PHRASE_POLICY') === candidate.policy_coverage_verified &&
+    (candidate.policy_coverage_verified || candidate.answer_verdict === 'NEEDS_REVIEW');
 }
 
 function isActivePolicyCoverage(value: unknown): value is GroundedActivePolicyCoverage {
@@ -978,8 +989,11 @@ function isActivePolicyCoverage(value: unknown): value is GroundedActivePolicyCo
   return summary.schema_version === '0.1' && counts.every(count => Number.isSafeInteger(count) && Number(count) >= 0) &&
     Number(summary.uniquely_bound_claim_count) + Number(summary.ambiguous_binding_claim_count) +
       Number(summary.unbound_claim_count) === Number(summary.answer_claim_count) &&
-    summary.exact_phrase_matching_only === true && summary.policy_coverage_verified === false &&
-    isSignedSourceCoverage(summary.source_review);
+    summary.exact_phrase_matching_only === true && typeof summary.policy_coverage_verified === 'boolean' &&
+    isSignedSourceCoverage(summary.source_review) && (!summary.policy_coverage_verified ||
+      (Number(summary.answer_claim_count) > 0 && summary.source_review.complete === true &&
+        Number(summary.uniquely_bound_claim_count) === Number(summary.answer_claim_count) &&
+        summary.ambiguous_binding_claim_count === 0 && summary.unbound_claim_count === 0));
 }
 
 function isSignedSourceCoverage(value: unknown): value is GroundedSignedSourceCoverage {

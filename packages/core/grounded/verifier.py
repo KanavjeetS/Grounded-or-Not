@@ -27,7 +27,7 @@ from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import extract_context_references, guard_segmentation
 from grounded.slot_validation import compare_durations
 
-PIPELINE_VERSION = "0.29.0-signed-policy-clause-citations"
+PIPELINE_VERSION = "0.30.0-signed-policy-verdicts"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 

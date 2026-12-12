@@ -781,7 +781,7 @@ def guardrail_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail=str(error)) from error
 
 
-@app.post("/v1/guardrail/active", response_model=ActiveGuardrailResponse)
+@app.post("/v1/guardrail/active", response_model=ActiveGuardrailResponse, response_model_exclude_unset=True)
 def guardrail_active_policy(request: ActiveGuardrailRequest, http_request: Request) -> dict[str, Any]:
     """Verify with the authenticated tenant's currently active signed policy."""
     if not getattr(http_request.state, "tenant_scoped", False):
