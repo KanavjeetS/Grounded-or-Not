@@ -19,6 +19,11 @@ def postgres_batch_store(monkeypatch):
         pytest.skip("PostgreSQL batch service is not configured.")
     batch_postgres.reset_schema_cache_for_tests()
     batch_jobs.set_webhook_tenants(set())
+    connection = batch_jobs._connect()
+    try:
+        connection.execute("DELETE FROM verification_batches")
+    finally:
+        connection.close()
     return batch_jobs
 
 
