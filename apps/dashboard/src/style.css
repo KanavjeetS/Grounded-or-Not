@@ -20,3 +20,6 @@ label.checkbox-toggle{display:flex;align-items:center;gap:10px;min-height:44px;m
 :focus-visible{outline:3px solid #5d9a78;outline-offset:3px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
 .policy-publication textarea[id$="-editor"]{min-height:18rem;font:13px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;tab-size:2}.policy-publication textarea[aria-invalid="true"]{border-color:#a44131;box-shadow:0 0 0 1px #a44131}
+
+.policy-publication .explorer-grid{grid-template-columns:minmax(0,1fr)}.policy-draft-editors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}.policy-draft-editors h3{margin:10px 0 4px;color:#183d31;font-size:16px}.policy-draft-editors input[type=file]{min-height:44px}
+@media(max-width:900px){.policy-draft-editors{grid-template-columns:1fr}}

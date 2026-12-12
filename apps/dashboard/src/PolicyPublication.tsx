@@ -254,16 +254,24 @@ export default function PolicyPublication() {
     <p className="sub">Use externally managed reviewer keys. This workspace prepares the canonical message, checks reviewer signatures, and downloads a verified artifact. It does not deploy policy or store reviewer keys.</p>
     <div className="explorer-grid"><div>
       <form onSubmit={prepare}>
-        <label htmlFor="publication-snapshot">DRAFT SNAPSHOT JSON</label>
-        <input id="publication-snapshot" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], 'snapshot', setSnapshot, true)} />
-        <label htmlFor="publication-snapshot-editor">EDIT DRAFT SNAPSHOT</label>
-        <textarea id="publication-snapshot-editor" value={snapshotDraft} onChange={event => updateDraft('snapshot', event.target.value)} rows={12} spellCheck={false} aria-invalid={Boolean(draftErrors.snapshot)} aria-describedby={draftErrors.snapshot ? 'publication-snapshot-error' : undefined} placeholder="Load a snapshot JSON file or paste a draft snapshot here." />
-        {draftErrors.snapshot && <p id="publication-snapshot-error" className="error" role="alert">Snapshot JSON: {draftErrors.snapshot}</p>}
-        <label htmlFor="publication-rules">RULES JSON</label>
-        <input id="publication-rules" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], 'rules', setRules, true)} />
-        <label htmlFor="publication-rules-editor">EDIT DRAFT RULES</label>
-        <textarea id="publication-rules-editor" value={rulesDraft} onChange={event => updateDraft('rules', event.target.value)} rows={12} spellCheck={false} aria-invalid={Boolean(draftErrors.rules)} aria-describedby={draftErrors.rules ? 'publication-rules-error' : undefined} placeholder="Load a rules JSON file or paste draft rules here." />
-        {draftErrors.rules && <p id="publication-rules-error" className="error" role="alert">Rules JSON: {draftErrors.rules}</p>}
+        <div className="policy-draft-editors">
+          <div>
+            <h3>Draft snapshot</h3>
+            <label htmlFor="publication-snapshot">LOAD SNAPSHOT JSON</label>
+            <input id="publication-snapshot" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], 'snapshot', setSnapshot, true)} />
+            <label htmlFor="publication-snapshot-editor">EDIT SNAPSHOT JSON</label>
+            <textarea id="publication-snapshot-editor" value={snapshotDraft} onChange={event => updateDraft('snapshot', event.target.value)} rows={12} spellCheck={false} aria-invalid={Boolean(draftErrors.snapshot)} aria-describedby={draftErrors.snapshot ? 'publication-snapshot-error' : undefined} placeholder="Load a snapshot JSON file or paste a draft snapshot here." />
+            {draftErrors.snapshot && <p id="publication-snapshot-error" className="error" role="alert">Snapshot JSON: {draftErrors.snapshot}</p>}
+          </div>
+          <div>
+            <h3>Rules</h3>
+            <label htmlFor="publication-rules">LOAD RULES JSON</label>
+            <input id="publication-rules" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], 'rules', setRules, true)} />
+            <label htmlFor="publication-rules-editor">EDIT RULES JSON</label>
+            <textarea id="publication-rules-editor" value={rulesDraft} onChange={event => updateDraft('rules', event.target.value)} rows={12} spellCheck={false} aria-invalid={Boolean(draftErrors.rules)} aria-describedby={draftErrors.rules ? 'publication-rules-error' : undefined} placeholder="Load a rules JSON file or paste draft rules here." />
+            {draftErrors.rules && <p id="publication-rules-error" className="error" role="alert">Rules JSON: {draftErrors.rules}</p>}
+          </div>
+        </div>
         <label htmlFor="publication-as-of">POLICY EFFECTIVE DATE (OPTIONAL)</label>
         <input id="publication-as-of" type="date" value={asOf} onChange={event => {
           setAsOf(event.target.value); setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
