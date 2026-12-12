@@ -8,6 +8,9 @@ services:
       dockerfile: Dockerfile
       target: api
     restart: unless-stopped
+    cpus: ${GROUNDED_API_CPUS:-2.0}
+    mem_limit: ${GROUNDED_API_MEMORY:-4g}
+    pids_limit: ${GROUNDED_API_PIDS:-256}
     init: true
     read_only: true
     cap_drop:
@@ -49,6 +52,9 @@ services:
       dockerfile: Dockerfile
       target: dashboard
     restart: unless-stopped
+    cpus: ${GROUNDED_DASHBOARD_CPUS:-0.5}
+    mem_limit: ${GROUNDED_DASHBOARD_MEMORY:-512m}
+    pids_limit: ${GROUNDED_DASHBOARD_PIDS:-128}
     init: true
     read_only: true
     cap_drop:
