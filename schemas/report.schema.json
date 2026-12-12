@@ -96,7 +96,7 @@
           "candidates": {"type": "array", "maxItems": 200, "items": {"type": "object", "required": ["clause", "text", "chars"], "properties": {
             "clause": {"type": "string", "minLength": 1}, "text": {"type": "string", "minLength": 1}, "chars": {"$ref": "#/$defs/span"}}, "additionalProperties": false}}
         }, "additionalProperties": false},
-        "rule_trace": {"type": "object", "properties": {"rules": {"type": "array", "items": {"type": "string"}}, "counterexample": {"type": "object"}, "unsat_core": {"type": "array", "items": {"type": "string"}}}}
+        "rule_trace": {"type": "object", "properties": {"rules": {"type": "array", "items": {"type": "string"}}, "counterexample": {"type": "object"}, "unsat_core": {"type": "array", "items": {"type": "string"}}, "duration_comparison": {"type": "object", "required": ["schema_version", "domain", "binding_verified", "claim", "policy", "counterexample", "status"], "properties": {"schema_version": {"const": "0.1"}, "domain": {"const": "nonnegative_whole_days"}, "binding_verified": {"const": false}, "claim": {"type": "object"}, "policy": {"type": "object"}, "counterexample": {"type": ["object", "null"]}, "status": {"const": "CONTAINED"}}}}}
       },
       "dependentRequired": {"claim_kind": ["classification_method"], "classification_method": ["claim_kind"]},
       "allOf": [{"if": {"properties": {"verdict": {"enum": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "UNSUPPORTED", "OFF_TOPIC", "ABSTAIN"]}}}, "then": {"anyOf": [{"properties": {"evidence": {"minItems": 1}}}, {"required": ["no_evidence_reason"]}]}}]

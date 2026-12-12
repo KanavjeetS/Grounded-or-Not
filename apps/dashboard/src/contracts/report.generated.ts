@@ -56,6 +56,22 @@ export type Claim = {
       [k: string]: unknown;
     };
     unsat_core?: string[];
+    duration_comparison?: {
+      schema_version: "0.1";
+      domain: "nonnegative_whole_days";
+      binding_verified: false;
+      claim: {
+        [k: string]: unknown;
+      };
+      policy: {
+        [k: string]: unknown;
+      };
+      counterexample: {
+        [k: string]: unknown;
+      } | null;
+      status: "CONTAINED";
+      [k: string]: unknown;
+    };
     [k: string]: unknown;
   };
   [k: string]: unknown;
