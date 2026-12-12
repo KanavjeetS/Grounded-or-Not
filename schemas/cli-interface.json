@@ -99,6 +99,20 @@
           "multiple": false,
           "help": null,
           "default": "http://127.0.0.1:18091/"
+        },
+        {
+          "name": "idempotency_key",
+          "kind": "option",
+          "flags": [
+            "--idempotency-key"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Reuse this key when retrying the same batch upload.",
+          "default": null
         }
       ],
       "exit_codes": {

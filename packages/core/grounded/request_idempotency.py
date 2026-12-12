@@ -19,11 +19,13 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 _IDEMPOTENT_ROUTES = frozenset({
+    ("POST", "/v1/batches"),
     ("POST", "/v1/policy-store/install"), ("POST", "/v1/policy-store/activate"),
     ("POST", "/v1/policy-store/restore"),
 })
 _KEY_PATTERN = re.compile(r"[A-Za-z0-9._~-]{1,128}\Z")
 _KEY_PREFIX_PATTERN = re.compile(r"[A-Za-z0-9:_-]{1,128}\Z")
+_MULTIPART_BOUNDARY = re.compile(rb"(?:^|;)\s*boundary=(?:\"([^\"]+)\"|([^;\s]+))", re.IGNORECASE)
 _MAX_CACHED_RESPONSE_BYTES = 1024 * 1024
 _PENDING_LEASE_SECONDS = 300
 _PENDING_RENEW_INTERVAL_SECONDS = 60
@@ -69,7 +71,7 @@ def configured_idempotency() -> tuple[str, int, str] | None:
 
 
 class RequestIdempotencyMiddleware:
-    """Replay completed policy writes and reject conflicting concurrent retries."""
+    """Replay completed durable writes and reject conflicting concurrent retries."""
 
     def __init__(self, app: ASGIApp, config: tuple[str, int, str] | None) -> None:
         self.app = app
@@ -130,8 +132,16 @@ class RequestIdempotencyMiddleware:
             return
         tenant_hash = hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()
         endpoint_hash = hashlib.sha256(f"{scope['method']}:{scope['path']}".encode("ascii")).hexdigest()[:16]
+        normalized_body = body_bytes
+        if scope["path"] == "/v1/batches":
+            content_types = [value for name, value in scope.get("headers", []) if name.lower() == b"content-type"]
+            if len(content_types) == 1:
+                match = _MULTIPART_BOUNDARY.search(content_types[0])
+                boundary = (match.group(1) or match.group(2)) if match else None
+                if boundary and 1 <= len(boundary) <= 70:
+                    normalized_body = body_bytes.replace(boundary, b"grounded-idempotency-boundary")
         request_hash = hashlib.sha256(
-            b"\0".join((scope["method"].encode(), scope["path"].encode(), scope.get("query_string", b""), body_bytes))
+            b"\0".join((scope["method"].encode(), scope["path"].encode(), scope.get("query_string", b""), normalized_body))
         ).hexdigest()
         key_hash = hashlib.sha256(supplied_key.encode("ascii")).hexdigest()
         redis_key = f"{self.key_prefix}:{tenant_hash}:{endpoint_hash}:{key_hash}"

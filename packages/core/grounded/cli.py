@@ -90,11 +90,12 @@ def _batch_output(operation: Any) -> None:
 def submit_batch(
     path: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True),
     base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
+    idempotency_key: str | None = typer.Option(None, "--idempotency-key", help="Reuse this key when retrying the same batch upload."),
 ) -> None:
     """Submit a .jsonl or .ndjson file to the durable API queue."""
     def submit() -> dict[str, Any]:
         with _batch_client(base_url) as client:
-            return client.submit_batch(path)
+            return client.submit_batch(path, idempotency_key=idempotency_key)
     _batch_output(submit)
 
 

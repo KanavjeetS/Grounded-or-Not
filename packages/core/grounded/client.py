@@ -591,7 +591,7 @@ class GroundedClient:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_active_guardrail_response(response, expected_resolved_at=resolved_at)
 
-    def submit_batch(self, path: str | Path) -> dict[str, Any]:
+    def submit_batch(self, path: str | Path, *, idempotency_key: str | None = None) -> dict[str, Any]:
         """Submit a bounded JSON Lines file and return its initial durable status."""
         source = Path(path)
         if source.suffix.lower() not in {".jsonl", ".ndjson"}:
@@ -603,6 +603,7 @@ class GroundedClient:
             with source.open("rb") as stream:
                 response = self._http.post(
                     "v1/batches", files={"file": (source.name, stream, "application/x-ndjson")},
+                    headers=_idempotency_headers(idempotency_key),
                 )
         except ValueError:
             raise
