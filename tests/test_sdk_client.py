@@ -65,6 +65,28 @@ def test_sync_sdk_creates_and_verifies_claim_binding_inclusion_proof() -> None:
     assert json.loads(received[0].content)["kind"] == "claim_binding"
 
 
+def test_sync_sdk_adjusts_policy_clause_span_and_validates_payload() -> None:
+    snapshot = {"snapshot_id": "sha256:" + "1" * 64, "clauses": [{"clause_id": "c1"}]}
+    rules = {"rules": []}
+    response_body = {"snapshot": snapshot, "rules": rules}
+    received: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        received.append(request)
+        return httpx.Response(200, json=response_body)
+
+    with GroundedClient("https://example.test", transport=httpx.MockTransport(handle)) as client:
+        result = client.adjust_policy_clause_span(snapshot, rules, "c1", 2, 8)
+        with pytest.raises(ValueError, match="integer offsets"):
+            client.adjust_policy_clause_span(snapshot, rules, "c1", True, 8)
+
+    assert result == response_body
+    assert received[0].url.path == "/v1/policy-clause-span"
+    assert json.loads(received[0].content) == {
+        "snapshot": snapshot, "rules": rules, "clause_id": "c1", "start": 2, "end": 8,
+    }
+
+
 def test_sync_sdk_exports_and_stages_a_policy_store_backup() -> None:
     keyring = {"reviewers": {}}
     backup = {"schema_version": "0.1", "backup_hash": "sha256:" + "1" * 64, "events": [], "publications": []}
@@ -177,6 +199,25 @@ def test_async_sdk_creates_and_verifies_claim_binding_inclusion_proof() -> None:
         assert result["proof"] == proof
 
     asyncio.run(run())
+
+
+def test_async_sdk_adjusts_policy_clause_span() -> None:
+    snapshot = {"snapshot_id": "sha256:" + "1" * 64, "clauses": [{"clause_id": "c1"}]}
+    rules = {"rules": []}
+    received: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        received.append(request)
+        return httpx.Response(200, json={"snapshot": snapshot, "rules": rules})
+
+    async def run() -> None:
+        async with AsyncGroundedClient("https://example.test", transport=httpx.MockTransport(handle)) as client:
+            assert await client.adjust_policy_clause_span(snapshot, rules, "c1", 1, 5) == {
+                "snapshot": snapshot, "rules": rules,
+            }
+
+    asyncio.run(run())
+    assert received[0].url.path == "/v1/policy-clause-span"
 
 
 def test_async_sdk_exports_and_stages_a_policy_store_backup() -> None:

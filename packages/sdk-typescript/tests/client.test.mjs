@@ -99,6 +99,24 @@ test('creates and verifies claim-binding inclusion proofs against the signed pub
   assert.deepEqual(paths, ['/v1/policy-publication/proof', '/v1/policy-publication/proof/verify']);
 });
 
+test('adjusts a policy clause span and validates offsets and response shape', async () => {
+  const snapshot = { snapshot_id: `sha256:${'1'.repeat(64)}`, clauses: [{ clause_id: 'c1' }] };
+  const rules = { rules: [] };
+  const client = new GroundedClient({
+    baseUrl: 'https://example.test',
+    fetch: async (input, init) => {
+      assert.equal(new URL(input).pathname, '/v1/policy-clause-span');
+      assert.deepEqual(JSON.parse(String(init?.body)), { snapshot, rules, clause_id: 'c1', start: 1, end: 5 });
+      return Response.json({ snapshot, rules });
+    },
+  });
+  assert.deepEqual(await client.adjustPolicyClauseSpan(snapshot, rules, 'c1', 1, 5), { snapshot, rules });
+  await assert.rejects(client.adjustPolicyClauseSpan(snapshot, rules, 'c1', 5, 5), GroundedContractError);
+
+  const malformed = new GroundedClient({ baseUrl: 'https://example.test', fetch: async () => Response.json({ snapshot, rules: {} }) });
+  await assert.rejects(malformed.adjustPolicyClauseSpan(snapshot, rules, 'c1', 1, 5), GroundedProtocolError);
+});
+
 test('backs up and stages a policy store through the API', async () => {
   const backup = { schema_version: '0.1', backup_hash: `sha256:${'1'.repeat(64)}`, events: [], publications: [] };
   const restored = { schema_version: '0.1', restored: true, configured_store_dir: '/recovery', restart_required: true };

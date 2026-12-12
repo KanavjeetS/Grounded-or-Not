@@ -105,6 +105,11 @@ export interface GroundedPreparedApproval {
   message_base64: string;
 }
 
+export interface GroundedPolicyClauseSpanResult {
+  snapshot: Record<string, unknown> & { snapshot_id: string; clauses: unknown[] };
+  rules: Record<string, unknown> & { rules: unknown[] };
+}
+
 export interface GroundedPolicyPublication extends Record<string, unknown> {
   publication_hash: string;
   bundle_hash: string;
@@ -279,6 +284,33 @@ export class GroundedClient {
       throw new GroundedProtocolError('Approval response does not match the canonical signing contract');
     }
     return body as unknown as GroundedPreparedApproval;
+  }
+
+  async adjustPolicyClauseSpan(
+    snapshot: Record<string, unknown>,
+    rules: Record<string, unknown>,
+    clauseId: string,
+    start: number,
+    end: number,
+    options: RequestOptions = {},
+  ): Promise<GroundedPolicyClauseSpanResult> {
+    if (!clauseId.trim()) throw new GroundedContractError('clauseId must be a non-empty string');
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start) {
+      throw new GroundedContractError('start and end must be integer offsets with 0 <= start < end');
+    }
+    const body = asRecord(await this.send('/v1/policy-clause-span', {
+      snapshot, rules, clause_id: clauseId, start, end,
+    }, options), 'Clause span response');
+    const updatedSnapshot = body.snapshot;
+    const updatedRules = body.rules;
+    if (updatedSnapshot === null || typeof updatedSnapshot !== 'object' || Array.isArray(updatedSnapshot)
+      || typeof (updatedSnapshot as Record<string, unknown>).snapshot_id !== 'string'
+      || !Array.isArray((updatedSnapshot as Record<string, unknown>).clauses)
+      || updatedRules === null || typeof updatedRules !== 'object' || Array.isArray(updatedRules)
+      || !Array.isArray((updatedRules as Record<string, unknown>).rules)) {
+      throw new GroundedProtocolError('Clause span response must contain a valid snapshot and rules bundle');
+    }
+    return body as unknown as GroundedPolicyClauseSpanResult;
   }
 
   async verifyPublication(

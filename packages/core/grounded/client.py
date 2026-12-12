@@ -269,6 +269,28 @@ def _policy_bundle_payload(
     return payload
 
 
+def _clause_span_payload(
+    snapshot: Mapping[str, Any], rules: Mapping[str, Any], clause_id: str, start: int, end: int,
+) -> dict[str, Any]:
+    if not isinstance(snapshot, Mapping) or not isinstance(rules, Mapping):
+        raise ValueError("Policy snapshot and rules must be JSON objects.")
+    if not isinstance(clause_id, str) or not clause_id.strip():
+        raise ValueError("clause_id must be a non-empty string.")
+    if type(start) is not int or type(end) is not int or start < 0 or end <= start:
+        raise ValueError("start and end must be integer offsets with 0 <= start < end.")
+    return {"snapshot": dict(snapshot), "rules": dict(rules), "clause_id": clause_id, "start": start, "end": end}
+
+
+def _parse_clause_span_response(response: Any) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/policy-clause-span")
+    snapshot, rules = result.get("snapshot"), result.get("rules")
+    if (not isinstance(snapshot, dict) or not isinstance(snapshot.get("snapshot_id"), str)
+            or not isinstance(snapshot.get("clauses"), list)
+            or not isinstance(rules, dict) or not isinstance(rules.get("rules"), list)):
+        raise GroundedProtocolError("Clause span response must contain a valid snapshot and rules bundle")
+    return {"snapshot": snapshot, "rules": rules}
+
+
 def _parse_object_response(response: Any, endpoint: str) -> dict[str, Any]:
     _raise_for_status(response)
     try:
@@ -453,6 +475,17 @@ class GroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_prepared_approval(response)
+
+    def adjust_policy_clause_span(
+        self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], clause_id: str, start: int, end: int,
+    ) -> dict[str, Any]:
+        """Adjust a clause source span while preserving snapshot and citation integrity."""
+        payload = _clause_span_payload(snapshot, rules, clause_id, start, end)
+        try:
+            response = self._http.post("v1/policy-clause-span", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_clause_span_response(response)
 
     def verify_publication(
         self, publication: Mapping[str, Any], keyring: Mapping[str, Any],
@@ -829,6 +862,17 @@ class AsyncGroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_prepared_approval(response)
+
+    async def adjust_policy_clause_span(
+        self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], clause_id: str, start: int, end: int,
+    ) -> dict[str, Any]:
+        """Adjust a clause source span while preserving snapshot and citation integrity."""
+        payload = _clause_span_payload(snapshot, rules, clause_id, start, end)
+        try:
+            response = await self._http.post("v1/policy-clause-span", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_clause_span_response(response)
 
     async def verify_publication(
         self, publication: Mapping[str, Any], keyring: Mapping[str, Any],
