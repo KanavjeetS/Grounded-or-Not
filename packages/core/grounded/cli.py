@@ -513,7 +513,10 @@ def prove_policy_publication(
         summary = verify_publication(publication, _read_json(keyring))
         if summary["merkle_root"] is None:
             raise ValueError("Legacy version 1.0 publications do not contain an authenticated Merkle root.")
-        proof = create_inclusion_proof(publication["snapshot"], publication["rules"], kind, item_id)
+        proof = create_inclusion_proof(
+            publication["snapshot"], publication["rules"], kind, item_id,
+            include_claim_bindings=publication["schema_version"] == "1.2",
+        )
         result = {"schema_version": "0.1", "publication_hash": summary["publication_hash"],
                   "bundle_hash": summary["bundle_hash"], "merkle_root": summary["merkle_root"], "proof": proof}
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError) as error:

@@ -15,7 +15,7 @@ from grounded.api import app
 from grounded.cli import app as cli_app
 from grounded.policy import compile_text_policies
 from grounded.policy_signing import approval_message, canonical_bundle_bytes, create_publication, prepare_approval, verify_publication
-from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
+from grounded.merkle import create_inclusion_proof, merkle_root, verify_inclusion_proof
 from grounded.policy_store import activate_publication, install_publication, inspect_policy_store, resolve_publication_at
 from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
 
@@ -61,6 +61,54 @@ def test_signed_publication_verifies_against_trusted_reviewer_keys(signed_policy
     assert verified["bundle_hash"] == artifact["bundle_hash"]
     assert verified["merkle_root"] == artifact["merkle_root"]
     assert verified["reviewers"] == ["reviewer-a", "reviewer-b"]
+    assert artifact["schema_version"] == "1.2"
+
+
+def test_legacy_v11_binding_publication_keeps_its_original_merkle_root(signed_policy_case):
+    snapshot, rules, keyring, _, private_keys = signed_policy_case
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    legacy_binding = json.loads((base / "answer-30-bindings.json").read_text(encoding="utf-8"))[0]
+    rules["claim_bindings"] = [{
+        "binding_id": "refunds/legacy-phrase-v1", "phrase": "Refunds are offered within 30 days.",
+        "claim": legacy_binding["claim"], "registry": legacy_binding["registry"],
+        "review": {"status": "approved", "by": ["reviewer-a", "reviewer-b"]},
+    }]
+    bundle_hash = "sha256:" + sha256(canonical_bundle_bytes(snapshot, rules)).hexdigest()
+    old_root = merkle_root(snapshot, rules, include_claim_bindings=False)
+    message = approval_message(bundle_hash, old_root)
+    artifact = {
+        "schema_version": "1.1", "status": "published", "bundle_hash": bundle_hash, "merkle_root": old_root,
+        "snapshot": snapshot, "rules": rules, "as_of": None,
+        "approvals": [
+            {"reviewer_id": reviewer_id, "signature": b64encode(key.sign(message)).decode("ascii")}
+            for reviewer_id, key in private_keys.items()
+        ],
+    }
+    artifact["publication_hash"] = "sha256:" + sha256(rfc8785.dumps(artifact)).hexdigest()
+
+    verified = verify_publication(artifact, keyring)
+
+    assert verified["valid"] is True
+    assert verified["merkle_root"] == old_root
+    api = TestClient(app)
+    legacy_clause_proof = api.post("/v1/policy-publication/proof", json={
+        "publication": artifact, "keyring": keyring, "kind": "clause",
+        "item_id": snapshot["clauses"][0]["clause_id"],
+    })
+    assert legacy_clause_proof.status_code == 200
+    assert legacy_clause_proof.json()["merkle_root"] == old_root
+    assert verify_inclusion_proof(legacy_clause_proof.json()["proof"], old_root) is True
+    unsupported_binding_proof = api.post("/v1/policy-publication/proof", json={
+        "publication": artifact, "keyring": keyring, "kind": "claim_binding",
+        "item_id": "refunds/legacy-phrase-v1",
+    })
+    assert unsupported_binding_proof.status_code == 422
+    clause_proof = create_inclusion_proof(
+        snapshot, rules, "clause", snapshot["clauses"][0]["clause_id"], include_claim_bindings=False,
+    )
+    assert verify_inclusion_proof(clause_proof, old_root) is True
+    with pytest.raises(ValueError, match="No claim_binding"):
+        create_inclusion_proof(snapshot, rules, "claim_binding", "refunds/legacy-phrase-v1", include_claim_bindings=False)
 
 
 def test_signed_exact_phrase_binding_stays_candidate_only(signed_policy_case, tmp_path, monkeypatch):

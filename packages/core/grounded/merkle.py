@@ -10,17 +10,21 @@ import rfc8785
 _HASH_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
-def _entries(snapshot: dict[str, Any], rule_set: dict[str, Any]) -> list[dict[str, Any]]:
+def _entries(
+    snapshot: dict[str, Any], rule_set: dict[str, Any], *, include_claim_bindings: bool = True,
+) -> list[dict[str, Any]]:
     entries = [
         {"kind": "clause", "id": clause["clause_id"], "value": clause}
         for clause in snapshot["clauses"]
     ] + [
         {"kind": "rule", "id": rule["rule_id"], "value": rule}
         for rule in rule_set["rules"]
-    ] + [
-        {"kind": "claim_binding", "id": binding["binding_id"], "value": binding}
-        for binding in rule_set.get("claim_bindings", [])
     ]
+    if include_claim_bindings:
+        entries.extend(
+            {"kind": "claim_binding", "id": binding["binding_id"], "value": binding}
+            for binding in rule_set.get("claim_bindings", [])
+        )
     entries.sort(key=lambda item: (item["kind"], item["id"]))
     keys = [(item["kind"], item["id"]) for item in entries]
     if len(keys) != len(set(keys)):
@@ -49,17 +53,20 @@ def _levels(entries: list[dict[str, Any]]) -> list[list[bytes]]:
     return levels
 
 
-def merkle_root(snapshot: dict[str, Any], rule_set: dict[str, Any]) -> str:
+def merkle_root(
+    snapshot: dict[str, Any], rule_set: dict[str, Any], *, include_claim_bindings: bool = True,
+) -> str:
     """Hash sorted clause, rule, and claim-binding leaves using RFC 8785 and domain-separated nodes."""
-    entries = _entries(snapshot, rule_set)
+    entries = _entries(snapshot, rule_set, include_claim_bindings=include_claim_bindings)
     return "sha256:" + _levels(entries)[-1][0].hex()
 
 
 def create_inclusion_proof(
-    snapshot: dict[str, Any], rule_set: dict[str, Any], kind: str, item_id: str,
+    snapshot: dict[str, Any], rule_set: dict[str, Any], kind: str, item_id: str, *,
+    include_claim_bindings: bool = True,
 ) -> dict[str, Any]:
     """Create a proof for one complete clause, rule, or claim-binding object."""
-    entries = _entries(snapshot, rule_set)
+    entries = _entries(snapshot, rule_set, include_claim_bindings=include_claim_bindings)
     try:
         index = next(i for i, entry in enumerate(entries) if entry["kind"] == kind and entry["id"] == item_id)
     except StopIteration as error:

@@ -63,11 +63,15 @@ _LEGACY_APPROVALS_SCHEMA: dict[str, Any] = {
 _HASH_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
-@lru_cache(maxsize=2)
-def _publication_schema(version: str = "1.1") -> dict[str, Any]:
-    if not isinstance(version, str) or version not in {"1.0", "1.1"}:
+@lru_cache(maxsize=3)
+def _publication_schema(version: str = "1.2") -> dict[str, Any]:
+    if not isinstance(version, str) or version not in {"1.0", "1.1", "1.2"}:
         raise ValueError(f"Unsupported publication schema version {version!r}.")
-    filename = "policy-publication.schema.json" if version == "1.1" else "policy-publication-v1.0.schema.json"
+    filename = {
+        "1.0": "policy-publication-v1.0.schema.json",
+        "1.1": "policy-publication-v1.1.schema.json",
+        "1.2": "policy-publication.schema.json",
+    }[version]
     value = json.loads(files("grounded").joinpath(filename).read_text(encoding="utf-8"))
     return cast(dict[str, Any], value)
 
@@ -173,7 +177,7 @@ def create_publication(
     root = merkle_root(snapshot, rule_set)
     verified = _verify_approvals(bundle_hash, root, approvals, keyring, rule_set)
     artifact: dict[str, Any] = {
-        "schema_version": "1.1", "status": "published", "bundle_hash": bundle_hash, "merkle_root": root,
+        "schema_version": "1.2", "status": "published", "bundle_hash": bundle_hash, "merkle_root": root,
         "snapshot": snapshot, "rules": rule_set, "as_of": as_of, "approvals": verified,
     }
     try:
@@ -189,11 +193,11 @@ def verify_publication(artifact: object, keyring: object) -> dict[str, Any]:
     if not isinstance(artifact, dict):
         raise ValueError("Invalid publication artifact at root: expected an object.")
     version = artifact.get("schema_version")
-    if not isinstance(version, str) or version not in {"1.0", "1.1"}:
-        raise ValueError("Expected a supported version 1.0 or 1.1 published policy artifact.")
+    if not isinstance(version, str) or version not in {"1.0", "1.1", "1.2"}:
+        raise ValueError("Expected a supported version 1.0, 1.1, or 1.2 published policy artifact.")
     artifact = _validate_object(_publication_schema(version), artifact, "publication artifact")
     expected_fields = {"schema_version", "status", "bundle_hash", "snapshot", "rules", "as_of", "approvals", "publication_hash"}
-    if version == "1.1":
+    if version in {"1.1", "1.2"}:
         expected_fields.add("merkle_root")
     if set(artifact) != expected_fields:
         raise ValueError("Published artifact has an invalid root object or fields.")
@@ -218,9 +222,9 @@ def verify_publication(artifact: object, keyring: object) -> dict[str, Any]:
     bundle_hash = "sha256:" + sha256(canonical_bundle_bytes(snapshot, rule_set, as_of)).hexdigest()
     if bundle_hash != artifact["bundle_hash"]:
         raise ValueError("Published policy bundle hash does not match its content.")
-    root = merkle_root(snapshot, rule_set) if version == "1.1" else None
-    if version == "1.1" and root != artifact["merkle_root"]:
-        raise ValueError("Published policy Merkle root does not match its clauses and rules.")
+    root = merkle_root(snapshot, rule_set, include_claim_bindings=version == "1.2") if version != "1.0" else None
+    if version != "1.0" and root != artifact["merkle_root"]:
+        raise ValueError("Published policy Merkle root does not match its authenticated leaves.")
     verified = _verify_approvals(
         bundle_hash,
         root,

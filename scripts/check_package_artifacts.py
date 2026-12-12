@@ -23,6 +23,7 @@ REQUIRED_FILES = {
     "grounded/policy-ir.schema.json",
     "grounded/policy-publication.schema.json",
     "grounded/policy-publication-v1.0.schema.json",
+    "grounded/policy-publication-v1.1.schema.json",
     "grounded/review-adjudication.schema.json",
     "grounded/review-dataset.schema.json",
     "grounded/client.py",
@@ -70,6 +71,7 @@ def main() -> int:
             policy_ir_schema_bytes = wheel.read("grounded/policy-ir.schema.json")
             policy_publication_schema_bytes = wheel.read("grounded/policy-publication.schema.json")
             legacy_policy_publication_schema_bytes = wheel.read("grounded/policy-publication-v1.0.schema.json")
+            legacy_v11_policy_publication_schema_bytes = wheel.read("grounded/policy-publication-v1.1.schema.json")
             review_adjudication_schema_bytes = wheel.read("grounded/review-adjudication.schema.json")
             review_dataset_schema_bytes = wheel.read("grounded/review-dataset.schema.json")
             metadata_paths = [name for name in names if name.endswith(".dist-info/METADATA")]
@@ -168,6 +170,7 @@ def main() -> int:
     policy_ir_schema = json.loads(policy_ir_schema_bytes)
     policy_publication_schema = json.loads(policy_publication_schema_bytes)
     legacy_policy_publication_schema = json.loads(legacy_policy_publication_schema_bytes)
+    legacy_v11_policy_publication_schema = json.loads(legacy_v11_policy_publication_schema_bytes)
     review_adjudication_schema = json.loads(review_adjudication_schema_bytes)
     review_dataset_schema = json.loads(review_dataset_schema_bytes)
     Draft202012Validator.check_schema(schema)
@@ -178,6 +181,7 @@ def main() -> int:
     Draft202012Validator.check_schema(policy_ir_schema)
     Draft202012Validator.check_schema(policy_publication_schema)
     Draft202012Validator.check_schema(legacy_policy_publication_schema)
+    Draft202012Validator.check_schema(legacy_v11_policy_publication_schema)
     Draft202012Validator.check_schema(review_adjudication_schema)
     Draft202012Validator.check_schema(review_dataset_schema)
     Draft202012Validator(schema).validate(contract)
@@ -190,6 +194,7 @@ def main() -> int:
     repository_policy_ir_schema = (ROOT / "schemas" / "policy-ir.schema.json").read_bytes()
     repository_policy_publication_schema = (ROOT / "schemas" / "policy-publication.schema.json").read_bytes()
     repository_legacy_policy_publication_schema = (ROOT / "schemas" / "policy-publication-v1.0.schema.json").read_bytes()
+    repository_legacy_v11_policy_publication_schema = (ROOT / "schemas" / "policy-publication-v1.1.schema.json").read_bytes()
     repository_review_adjudication_schema = (ROOT / "schemas" / "review-adjudication.schema.json").read_bytes()
     repository_review_dataset_schema = (ROOT / "schemas" / "review-dataset.schema.json").read_bytes()
     if contract_bytes != repository_contract or schema_bytes != repository_schema:
@@ -221,6 +226,11 @@ def main() -> int:
     packaged_legacy_policy_publication_schema = (ROOT / "packages" / "core" / "grounded" / "policy-publication-v1.0.schema.json").read_bytes()
     if legacy_policy_publication_schema_bytes != repository_legacy_policy_publication_schema or legacy_policy_publication_schema_bytes != packaged_legacy_policy_publication_schema:
         print("The packaged legacy policy publication schema differs from the shared or core package contract.", file=sys.stderr)
+        return 1
+    packaged_legacy_v11_policy_publication_schema = (ROOT / "packages" / "core" / "grounded" / "policy-publication-v1.1.schema.json").read_bytes()
+    if (legacy_v11_policy_publication_schema_bytes != repository_legacy_v11_policy_publication_schema
+            or legacy_v11_policy_publication_schema_bytes != packaged_legacy_v11_policy_publication_schema):
+        print("The packaged legacy v1.1 policy publication schema differs from the shared or core package contract.", file=sys.stderr)
         return 1
     packaged_review_adjudication_schema = (ROOT / "packages" / "core" / "grounded" / "review-adjudication.schema.json").read_bytes()
     if (review_adjudication_schema_bytes != repository_review_adjudication_schema

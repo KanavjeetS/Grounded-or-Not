@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://grounded-or-not.dev/schemas/policy-publication-1.1.json",
-  "title": "Signed policy publication envelope with Merkle root",
+  "$id": "https://grounded-or-not.dev/schemas/policy-publication-1.2.json",
+  "title": "Signed policy publication envelope with claim-binding Merkle leaves",
   "type": "object",
   "required": ["schema_version", "status", "bundle_hash", "merkle_root", "snapshot", "rules", "as_of", "approvals", "publication_hash"],
   "properties": {
-    "schema_version": {"const": "1.1"},
+    "schema_version": {"const": "1.2"},
     "status": {"const": "published"},
     "bundle_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
     "merkle_root": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},

@@ -590,6 +590,7 @@ def create_policy_publication_proof(request: PublicationProofRequest) -> dict[st
             raise ValueError("Legacy version 1.0 publications do not contain an authenticated Merkle root.")
         proof = create_inclusion_proof(
             request.publication["snapshot"], request.publication["rules"], request.kind, request.item_id,
+            include_claim_bindings=request.publication.get("schema_version") == "1.2",
         )
         return {
             "schema_version": "0.1", "bundle_hash": summary["bundle_hash"],
