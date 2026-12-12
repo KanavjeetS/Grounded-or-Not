@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import hmac
 import hashlib
 import json
@@ -17,6 +18,7 @@ _API_KEY_PATTERN = re.compile(r"[A-Za-z0-9._~+-]{32,512}\Z")
 _KEY_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 _TENANT_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 _TOKEN_HASH_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
+_RFC3339_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|\+00:00)\Z")
 _PUBLIC_PATHS = frozenset({"/health/live", "/health/ready"})
 _ALLOWED_TENANT_SCOPES = frozenset({
     "api:admin", "api:discover", "evaluation:run", "policy:activate", "policy:install", "policy:prepare",
@@ -59,7 +61,7 @@ class APIKeyAuthMiddleware:
 
     def __init__(self, app: ASGIApp, api_key: str | None = None, *, use_environment: bool = True) -> None:
         self.app = app
-        self.tenant_keys: tuple[tuple[str, str, str, frozenset[str]], ...] = ()
+        self.tenant_keys: tuple[tuple[str, str, str, frozenset[str], datetime | None], ...] = ()
         self.tenant_key_auth = False
         configured_key = api_key
         if configured_key is None and use_environment:
@@ -117,8 +119,11 @@ class APIKeyAuthMiddleware:
         authenticated = self.api_key is None and not self.tenant_key_auth
         if self.tenant_key_auth and supplied_key and len(supplied_key) <= 512 and _API_KEY_PATTERN.fullmatch(credential):
             supplied_hash = hashlib.sha256(supplied_key).hexdigest()
-            for configured_hash, configured_tenant_id, configured_key_id, configured_scopes in self.tenant_keys:
+            now = datetime.now(timezone.utc)
+            for configured_hash, configured_tenant_id, configured_key_id, configured_scopes, expires_at in self.tenant_keys:
                 if hmac.compare_digest(supplied_hash, configured_hash):
+                    if expires_at is not None and now >= expires_at:
+                        continue
                     tenant_id = configured_tenant_id
                     key_id = configured_key_id
                     scopes = configured_scopes
@@ -170,7 +175,7 @@ def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]
     return result
 
 
-def _load_tenant_keys(path: Path) -> tuple[tuple[str, str, str, frozenset[str]], ...]:
+def _load_tenant_keys(path: Path) -> tuple[tuple[str, str, str, frozenset[str], datetime | None], ...]:
     try:
         with path.open("rb") as key_file:
             raw = key_file.read(65_537)
@@ -186,22 +191,34 @@ def _load_tenant_keys(path: Path) -> tuple[tuple[str, str, str, frozenset[str]],
             or document.get("schema_version") != "1" or not isinstance(document.get("keys"), list)
             or not document["keys"] or len(document["keys"]) > 1000):
         raise ValueError("Tenant key configuration must contain schema_version '1' and 1–1000 keys.")
-    keys: list[tuple[str, str, str, frozenset[str]]] = []
+    keys: list[tuple[str, str, str, frozenset[str], datetime | None]] = []
     seen_ids: set[str] = set()
     seen_hashes: set[str] = set()
     for entry in document["keys"]:
-        if not isinstance(entry, dict) or set(entry) != {"key_id", "tenant_id", "token_sha256", "scopes"}:
-            raise ValueError("Each tenant key must contain exactly key_id, tenant_id, token_sha256, and scopes.")
+        if not isinstance(entry, dict) or set(entry) not in (
+            {"key_id", "tenant_id", "token_sha256", "scopes"},
+            {"key_id", "tenant_id", "token_sha256", "scopes", "expires_at"},
+        ):
+            raise ValueError("Each tenant key must contain key_id, tenant_id, token_sha256, scopes, and optional expires_at.")
         key_id = entry["key_id"]
         tenant_id = entry["tenant_id"]
         token_hash = entry["token_sha256"]
         raw_scopes = entry["scopes"]
+        raw_expiration = entry.get("expires_at")
         if not isinstance(key_id, str) or not _KEY_ID_PATTERN.fullmatch(key_id):
             raise ValueError("Tenant key IDs must contain 1–64 letters, digits, underscores, or hyphens.")
         if not isinstance(tenant_id, str) or not _TENANT_ID_PATTERN.fullmatch(tenant_id):
             raise ValueError("Tenant IDs must be safe 1–64 character path segments.")
         if not isinstance(token_hash, str) or not _TOKEN_HASH_PATTERN.fullmatch(token_hash):
             raise ValueError("Tenant token_sha256 values must be lowercase SHA-256 hex digests.")
+        expires_at: datetime | None = None
+        if "expires_at" in entry:
+            if not isinstance(raw_expiration, str) or not _RFC3339_PATTERN.fullmatch(raw_expiration):
+                raise ValueError("Tenant key expires_at must be an RFC 3339 date-time with an explicit UTC offset.")
+            try:
+                expires_at = datetime.fromisoformat(raw_expiration.replace("Z", "+00:00")).astimezone(timezone.utc)
+            except ValueError as error:
+                raise ValueError("Tenant key expires_at must be a valid RFC 3339 date-time.") from error
         if (not isinstance(raw_scopes, list) or not raw_scopes
                 or any(not isinstance(item, str) or item not in _ALLOWED_TENANT_SCOPES for item in raw_scopes)
                 or len(set(raw_scopes)) != len(raw_scopes)
@@ -211,5 +228,5 @@ def _load_tenant_keys(path: Path) -> tuple[tuple[str, str, str, frozenset[str]],
             raise ValueError("Tenant key IDs and token hashes must be unique.")
         seen_ids.add(key_id)
         seen_hashes.add(token_hash)
-        keys.append((token_hash, tenant_id, key_id, frozenset(raw_scopes)))
+        keys.append((token_hash, tenant_id, key_id, frozenset(raw_scopes), expires_at))
     return tuple(keys)
