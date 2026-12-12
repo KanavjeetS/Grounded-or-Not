@@ -7,6 +7,7 @@ import json
 from typing import Any, cast
 
 from jsonschema import Draft202012Validator
+import rfc8785
 
 from grounded.review_agreement import verify_adjudication_artifact
 from grounded.serialization import load_json
@@ -150,7 +151,7 @@ def validate_evaluation_splits(
 
 
 def build_claim_evaluation_suite(
-    dataset_bytes: bytes, artifact: object, *, name: str,
+    dataset_bytes: bytes, artifact: object, *, name: str, split_datasets: list[bytes] | None = None,
 ) -> dict[str, Any]:
     """Create claim-only evaluation cases from a frozen dataset and final labels.
 
@@ -242,4 +243,18 @@ def build_claim_evaluation_suite(
     }
     if answer_final_map:
         provenance["reviewed_answers"] = len(answer_final_map)
+    if split_datasets is not None:
+        audit = validate_evaluation_splits(
+            [("primary", dataset_bytes), *[(f"peer-{index + 1}", peer) for index, peer in enumerate(split_datasets)]]
+        )
+        if not audit["passed"]:
+            raise ValueError("Evaluation split audit failed; require all three splits, complete source groups, and no cross-split reuse.")
+        if split != "held_out" or not any(
+            item["dataset_id"] == dataset_id and item["split"] == "held_out" for item in audit["datasets"]
+        ):
+            raise ValueError("A bound evaluation split audit requires the primary dataset to be held_out.")
+        provenance["split_audit"] = {
+            "sha256": "sha256:" + sha256(rfc8785.dumps(audit)).hexdigest(),
+            "report": audit,
+        }
     return {"name": name.strip(), "policy": policy, "cases": cases, "label_provenance": provenance}

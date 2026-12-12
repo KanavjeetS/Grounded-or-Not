@@ -51,6 +51,10 @@ SUITE_SCHEMA = {
                                  "reviewed_claims": {"type": "integer", "minimum": 1},
                                  "answer_labels_included": {"type": "boolean"},
                                  "reviewed_answers": {"type": "integer", "minimum": 1},
+                                 "split_audit": {"type": "object", "required": ["sha256", "report"], "properties": {
+                                     "sha256": {"type": "string", "pattern": r"^sha256:[0-9a-f]{64}$"},
+                                     "report": {"type": "object"},
+                                 }, "additionalProperties": False},
                              }, "additionalProperties": False},
         "cases": {"type": "array", "minItems": 1, "items": {
             "type": "object", "required": ["id", "answer"], "additionalProperties": False,
@@ -380,6 +384,35 @@ def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[s
                 raise ValueError("Gate require_label_split must be 'held_out'.")
             provenance = result.get("label_provenance")
             measured = provenance.get("split") if isinstance(provenance, dict) else None
+            source_dataset_id = provenance.get("dataset_id") if isinstance(provenance, dict) else None
+            split_audit = provenance.get("split_audit") if isinstance(provenance, dict) else None
+            report = split_audit.get("report") if isinstance(split_audit, dict) else None
+            audit_valid = False
+            if isinstance(split_audit, dict) and isinstance(report, dict):
+                try:
+                    expected_audit_digest = "sha256:" + sha256(rfc8785.dumps(report)).hexdigest()
+                    split_cases = report.get("split_cases")
+                    datasets = report.get("datasets")
+                    audit_valid = (
+                        split_audit.get("sha256") == expected_audit_digest
+                        and report.get("valid") is True
+                        and report.get("passed") is True
+                        and report.get("leakage_free") is True
+                        and report.get("source_groups_complete") is True
+                        and report.get("source_group_requirement_enabled") is True
+                        and report.get("all_splits_present") is True
+                        and report.get("all_splits_requirement_enabled") is True
+                        and report.get("cross_split_source_groups") == 0
+                        and report.get("ungrouped_cases") == 0
+                        and isinstance(split_cases, dict)
+                        and all(type(split_cases.get(part)) is int and split_cases[part] > 0
+                                for part in ("fitting", "calibration", "held_out"))
+                        and isinstance(datasets, list)
+                        and any(item.get("dataset_id") == source_dataset_id
+                                and item.get("split") == "held_out" for item in datasets if isinstance(item, dict))
+                    )
+                except (TypeError, ValueError):
+                    audit_valid = False
             claim_result = result.get("claim_metrics")
             reviewed_claims = provenance.get("reviewed_claims") if isinstance(provenance, dict) else None
             complete_claim_labels = (
@@ -389,7 +422,7 @@ def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[s
                 and reviewed_claims > 0
                 and reviewed_claims == claim_result.get("expected_claims")
             )
-            passed = measured == "held_out" and complete_claim_labels
+            passed = measured == "held_out" and complete_claim_labels and audit_valid
             check = {"gate": name, "threshold": threshold, "measured": measured, "passed": passed}
             if any(case["status"] == "skipped" for case in result["cases"]):
                 check.update({"passed": False, "reason": "The suite contains skipped cases."})
@@ -397,6 +430,8 @@ def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[s
                 check["reason"] = "This gate requires adjudicated held-out claim-label provenance."
             elif not complete_claim_labels:
                 check["reason"] = "This gate requires complete exact-span claim labels whose reviewed count matches the suite."
+            elif not audit_valid:
+                check["reason"] = "This gate requires an integrity-checked split audit with all three source-group-complete splits and no cross-split reuse."
             checks.append(check)
             continue
         if name == "require_answer_labels":

@@ -1,5 +1,5 @@
 {
-  "spec_version": "1.9.0",
+  "spec_version": "1.10.0",
   "program": "grounded",
   "global_parameters": [
     {
@@ -5292,6 +5292,28 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "split_datasets",
+          "kind": "option",
+          "flags": [
+            "--split-dataset"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": true,
+          "help": "Repeat for fitting/calibration peers to bind a strict three-split leakage audit.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          }
         }
       ],
       "exit_codes": {

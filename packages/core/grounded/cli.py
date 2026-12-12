@@ -1491,10 +1491,17 @@ def compile_review_evaluation(
     artifact: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
     name: str = typer.Option(..., "--name", help="Name for the resulting evaluation suite."),
     out: Path = typer.Option(..., "--out", help="New .yaml, .yml, or .json suite path."),
+    split_datasets: list[Path] = typer.Option(
+        [], "--split-dataset", exists=True, dir_okay=False, readable=True,
+        help="Repeat for fitting/calibration peers to bind a strict three-split leakage audit.",
+    ),
 ) -> None:
     """Bind frozen claim and direct answer labels into an evaluation suite."""
     try:
-        suite = build_claim_evaluation_suite(dataset.read_bytes(), _read_json(artifact), name=name)
+        suite = build_claim_evaluation_suite(
+            dataset.read_bytes(), _read_json(artifact), name=name,
+            split_datasets=[path.read_bytes() for path in split_datasets] if split_datasets else None,
+        )
         if out.suffix.lower() == ".json":
             content = (json.dumps(suite, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         elif out.suffix.lower() in {".yaml", ".yml"}:
@@ -1510,7 +1517,8 @@ def compile_review_evaluation(
                            "reviewed_answers": suite["label_provenance"].get("reviewed_answers", 0),
                            "dataset_id": suite["label_provenance"]["dataset_id"],
                            "split": suite["label_provenance"]["split"],
-                           "answer_labels_included": suite["label_provenance"]["answer_labels_included"]}))
+                           "answer_labels_included": suite["label_provenance"]["answer_labels_included"],
+                           "split_audit_sha256": suite["label_provenance"].get("split_audit", {}).get("sha256")}))
 
 
 @app.command("validate-review-dataset")

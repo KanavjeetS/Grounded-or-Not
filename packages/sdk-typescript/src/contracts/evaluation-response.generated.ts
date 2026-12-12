@@ -105,6 +105,62 @@ export interface LabelProvenance {
   reviewed_claims: number;
   answer_labels_included: boolean;
   reviewed_answers?: number;
+  split_audit?: {
+    sha256: string;
+    report: SplitAuditReport;
+  };
+}
+export interface SplitAuditReport {
+  valid: true;
+  leakage_free: boolean;
+  source_groups_complete: boolean;
+  source_group_requirement_enabled: boolean;
+  all_splits_present: boolean;
+  missing_splits: ("fitting" | "calibration" | "held_out")[];
+  all_splits_requirement_enabled: boolean;
+  split_cases: {
+    fitting: number;
+    calibration: number;
+    held_out: number;
+  };
+  /**
+   * @minItems 3
+   */
+  datasets: [
+    {
+      dataset_id: string;
+      split: "fitting" | "calibration" | "held_out";
+      cases: number;
+      claims: number;
+      domains: string[];
+    },
+    {
+      dataset_id: string;
+      split: "fitting" | "calibration" | "held_out";
+      cases: number;
+      claims: number;
+      domains: string[];
+    },
+    {
+      dataset_id: string;
+      split: "fitting" | "calibration" | "held_out";
+      cases: number;
+      claims: number;
+      domains: string[];
+    },
+    ...{
+      dataset_id: string;
+      split: "fitting" | "calibration" | "held_out";
+      cases: number;
+      claims: number;
+      domains: string[];
+    }[]
+  ];
+  total_cases: number;
+  source_groups: number;
+  ungrouped_cases: number;
+  cross_split_source_groups: number;
+  passed: boolean;
 }
 export interface Gate {
   gate: string;

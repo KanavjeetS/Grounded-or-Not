@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 import yaml
 
 from grounded.cli import app
-from grounded.evaluation import evaluate_suite
+from grounded.evaluation import evaluate_gates, evaluate_suite
 from grounded.review_agreement import adjudicate_reviews
 from grounded.review_dataset import build_claim_evaluation_suite, inspect_review_dataset, validate_evaluation_splits
 
@@ -18,9 +18,9 @@ from grounded.review_dataset import build_claim_evaluation_suite, inspect_review
 def fixture_data():
     dataset = {"schema_version": "1.0", "policy": "Refund policy", "split": "held_out", "claims": [
         {"case_id": "case-1", "claim_id": "claim-1", "claim_text": "No refund.",
-         "answer": "No refund. We can help.", "answer_span": [0, 10], "question": "Can I get a refund?", "domain": "refunds"},
+         "answer": "No refund. We can help.", "answer_span": [0, 10], "question": "Can I get a refund?", "domain": "refunds", "source_group_id": "episode-held"},
         {"case_id": "case-1", "claim_id": "claim-2", "claim_text": "We can help.",
-         "answer": "No refund. We can help.", "answer_span": [11, 23], "question": "Can I get a refund?", "domain": "refunds"},
+         "answer": "No refund. We can help.", "answer_span": [11, 23], "question": "Can I get a refund?", "domain": "refunds", "source_group_id": "episode-held"},
     ]}
     dataset_bytes = (json.dumps(dataset, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
     digest = "sha256:" + sha256(dataset_bytes).hexdigest()
@@ -40,6 +40,8 @@ def split_fixture(split, case_id, source_group_id=None):
         item["case_id"] = case_id
         if source_group_id is not None:
             item["source_group_id"] = source_group_id
+        else:
+            item.pop("source_group_id", None)
     return (json.dumps(dataset, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
 
 
@@ -184,6 +186,63 @@ def test_compile_review_eval_cli_writes_suite_and_refuses_to_overwrite(tmp_path)
     assert evaluation["metrics"]["evaluated_answers"] == 0
     assert evaluation["claim_metrics"]["annotated_cases"] == 1
     assert CliRunner().invoke(app, args).exit_code == 2
+
+
+def test_compile_review_eval_binds_strict_split_audit_and_rejects_leakage(tmp_path):
+    _, dataset_bytes, artifact = fixture_data()
+    dataset_path, artifact_path, out_path = [tmp_path / name for name in
+        ("held.json", "adjudication.json", "audited.yaml")]
+    dataset_path.write_bytes(dataset_bytes)
+    artifact_path.write_text(json.dumps(artifact), encoding="utf-8")
+    peers = [split_fixture("fitting", "fit-1", "episode-fit"),
+             split_fixture("calibration", "cal-1", "episode-cal")]
+    peer_paths = []
+    for name, data in zip(("fitting.json", "calibration.json"), peers, strict=True):
+        path = tmp_path / name
+        path.write_bytes(data)
+        peer_paths.append(path)
+    args = ["compile-review-eval", str(dataset_path), str(artifact_path), "--name", "audited",
+            "--out", str(out_path), "--split-dataset", str(peer_paths[0]),
+            "--split-dataset", str(peer_paths[1])]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    suite = yaml.safe_load(out_path.read_text(encoding="utf-8"))
+    audit = suite["label_provenance"]["split_audit"]
+    assert audit["report"]["passed"] is True
+    assert audit["report"]["split_cases"] == {"fitting": 1, "calibration": 1, "held_out": 1}
+    assert json.loads(result.stdout)["split_audit_sha256"] == audit["sha256"]
+
+    leaked = split_fixture("fitting", "fit-1", "episode-held")
+    peer_paths[0].write_bytes(leaked)
+    blocked = CliRunner().invoke(app, [*args[:-4], "--split-dataset", str(peer_paths[0]),
+                                      "--split-dataset", str(peer_paths[1])])
+    assert blocked.exit_code == 2
+    assert "split audit failed" in blocked.output
+
+
+def test_held_out_release_gate_requires_verified_bound_audit(monkeypatch):
+    _, dataset_bytes, artifact = fixture_data()
+    suite = build_claim_evaluation_suite(dataset_bytes, artifact, name="audited", split_datasets=[
+        split_fixture("fitting", "fit-1", "episode-fit"),
+        split_fixture("calibration", "cal-1", "episode-cal"),
+    ])
+    monkeypatch.setattr("grounded.evaluation.verify", lambda answer, policy, **options: {
+        "answer_verdict": "NEEDS_REVIEW", "claims": [
+            {"answer_span": [0, 10], "verdict": "CONTRADICTED"},
+            {"answer_span": [11, 23], "verdict": "NOT_CHECKWORTHY"},
+        ], "missing_required_facts": [],
+    })
+    result = evaluate_suite(suite)
+    assert evaluate_gates(result, {"require_label_split": "held_out"})[0]["passed"] is True
+    tampered = evaluate_suite(suite)
+    tampered["label_provenance"]["split_audit"]["report"]["cross_split_source_groups"] = 1
+    tampered_gate = evaluate_gates(tampered, {"require_label_split": "held_out"})[0]
+    assert tampered_gate["passed"] is False
+    del suite["label_provenance"]["split_audit"]
+    missing = evaluate_suite(suite)
+    gate = evaluate_gates(missing, {"require_label_split": "held_out"})[0]
+    assert gate["passed"] is False
+    assert "split audit" in gate["reason"]
 
 
 def test_inspect_review_dataset_reports_contract_and_evaluation_readiness():

@@ -90,13 +90,31 @@
       "recall_ci_95": {"$ref": "#/$defs/interval"},
       "f1": {"$ref": "#/$defs/ratio"}
     }, "additionalProperties": false},
+    "splitAuditReport": {"type": "object", "required": ["valid", "leakage_free", "source_groups_complete", "source_group_requirement_enabled", "all_splits_present", "missing_splits", "all_splits_requirement_enabled", "split_cases", "datasets", "total_cases", "source_groups", "ungrouped_cases", "cross_split_source_groups", "passed"], "properties": {
+      "valid": {"const": true}, "leakage_free": {"type": "boolean"},
+      "source_groups_complete": {"type": "boolean"}, "source_group_requirement_enabled": {"type": "boolean"},
+      "all_splits_present": {"type": "boolean"}, "missing_splits": {"type": "array", "items": {"enum": ["fitting", "calibration", "held_out"]}, "uniqueItems": true},
+      "all_splits_requirement_enabled": {"type": "boolean"},
+      "split_cases": {"type": "object", "required": ["fitting", "calibration", "held_out"], "properties": {
+        "fitting": {"type": "integer", "minimum": 0}, "calibration": {"type": "integer", "minimum": 0}, "held_out": {"type": "integer", "minimum": 0}
+      }, "additionalProperties": false},
+      "datasets": {"type": "array", "minItems": 3, "items": {"type": "object", "required": ["dataset_id", "split", "cases", "claims", "domains"], "properties": {
+        "dataset_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, "split": {"enum": ["fitting", "calibration", "held_out"]},
+        "cases": {"type": "integer", "minimum": 1}, "claims": {"type": "integer", "minimum": 1}, "domains": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
+      }, "additionalProperties": false}},
+      "total_cases": {"type": "integer", "minimum": 1}, "source_groups": {"type": "integer", "minimum": 0},
+      "ungrouped_cases": {"type": "integer", "minimum": 0}, "cross_split_source_groups": {"type": "integer", "minimum": 0}, "passed": {"type": "boolean"}
+    }, "additionalProperties": false},
     "labelProvenance": {"type": "object", "required": ["dataset_id", "split", "adjudication_artifact_sha256", "reviewed_claims", "answer_labels_included"], "properties": {
       "dataset_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
       "split": {"enum": ["fitting", "calibration", "held_out"]},
       "adjudication_artifact_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
       "reviewed_claims": {"type": "integer", "minimum": 1},
       "answer_labels_included": {"type": "boolean"},
-      "reviewed_answers": {"type": "integer", "minimum": 1}
+      "reviewed_answers": {"type": "integer", "minimum": 1},
+      "split_audit": {"type": "object", "required": ["sha256", "report"], "properties": {
+        "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, "report": {"$ref": "#/$defs/splitAuditReport"}
+      }, "additionalProperties": false}
     }, "additionalProperties": false},
     "gate": {"type": "object", "required": ["gate", "threshold", "measured", "passed"], "properties": {
       "gate": {"type": "string", "minLength": 1},
