@@ -504,10 +504,10 @@ def verify_policy_publication(
 def prove_policy_publication(
     artifact: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
-    kind: Literal["clause", "rule"] = typer.Option(..., "--kind"),
+    kind: Literal["clause", "rule", "claim_binding"] = typer.Option(..., "--kind"),
     item_id: str = typer.Option(..., "--item-id"),
 ) -> None:
-    """Create a Merkle inclusion proof for a clause or rule in a verified publication."""
+    """Create a Merkle inclusion proof for a clause, rule, or claim binding."""
     try:
         publication = _read_json(artifact)
         summary = verify_publication(publication, _read_json(keyring))

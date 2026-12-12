@@ -46,7 +46,7 @@ export default function PolicyPublication() {
   const [prepared, setPrepared] = useState<PreparedApproval | null>(null);
   const [publication, setPublication] = useState<Publication | null>(null);
   const [proof, setProof] = useState<JsonObject | null>(null);
-  const [proofKind, setProofKind] = useState<'clause' | 'rule'>('clause');
+  const [proofKind, setProofKind] = useState<'clause' | 'rule' | 'claim_binding'>('clause');
   const [proofItemId, setProofItemId] = useState('');
   const [storeState, setStoreState] = useState<StoreState | null>(null);
   const [resolutionAt, setResolutionAt] = useState('');
@@ -330,10 +330,10 @@ export default function PolicyPublication() {
     link.href = url; link.download = filename; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  function getLeafIds(kind: 'clause' | 'rule') {
-    const values = kind === 'clause' ? snapshot?.clauses : rules?.rules;
+  function getLeafIds(kind: 'clause' | 'rule' | 'claim_binding') {
+    const values = kind === 'clause' ? snapshot?.clauses : kind === 'rule' ? rules?.rules : rules?.claim_bindings;
     if (!Array.isArray(values)) return [];
-    const property = kind === 'clause' ? 'clause_id' : 'rule_id';
+    const property = kind === 'clause' ? 'clause_id' : kind === 'rule' ? 'rule_id' : 'binding_id';
     return values.flatMap(value => {
       if (typeof value !== 'object' || value === null || !(property in value) || typeof value[property] !== 'string') return [];
       return [value[property]];
@@ -438,8 +438,8 @@ export default function PolicyPublication() {
         </div>
         <form onSubmit={prove}>
           <label htmlFor="proof-kind">INCLUSION PROOF ITEM TYPE</label>
-          <select id="proof-kind" value={proofKind} onChange={event => { setProofKind(event.target.value as 'clause' | 'rule'); setProofItemId(''); setProof(null); }}>
-            <option value="clause">Clause</option><option value="rule">Rule</option>
+          <select id="proof-kind" value={proofKind} onChange={event => { setProofKind(event.target.value as 'clause' | 'rule' | 'claim_binding'); setProofItemId(''); setProof(null); }}>
+            <option value="clause">Clause</option><option value="rule">Rule</option><option value="claim_binding">Claim phrase binding</option>
           </select>
           <label htmlFor="proof-item">POLICY ITEM</label>
           <select id="proof-item" value={proofItemId} onChange={event => { setProofItemId(event.target.value); setProof(null); }} required>

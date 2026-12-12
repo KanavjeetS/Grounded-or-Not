@@ -1418,7 +1418,7 @@
     },
     {
       "name": "prove-publication",
-      "help": "Create a Merkle inclusion proof for a clause or rule in a verified publication.",
+      "help": "Create a Merkle inclusion proof for a clause, rule, or claim binding.",
       "parameters": [
         {
           "name": "artifact",

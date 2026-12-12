@@ -17,13 +17,16 @@ def _entries(snapshot: dict[str, Any], rule_set: dict[str, Any]) -> list[dict[st
     ] + [
         {"kind": "rule", "id": rule["rule_id"], "value": rule}
         for rule in rule_set["rules"]
+    ] + [
+        {"kind": "claim_binding", "id": binding["binding_id"], "value": binding}
+        for binding in rule_set.get("claim_bindings", [])
     ]
     entries.sort(key=lambda item: (item["kind"], item["id"]))
     keys = [(item["kind"], item["id"]) for item in entries]
     if len(keys) != len(set(keys)):
         raise ValueError("Merkle policy leaf identifiers must be unique within each kind.")
     if not entries:
-        raise ValueError("Merkle policy trees require at least one clause or rule.")
+        raise ValueError("Merkle policy trees require at least one clause, rule, or claim binding.")
     return entries
 
 
@@ -47,7 +50,7 @@ def _levels(entries: list[dict[str, Any]]) -> list[list[bytes]]:
 
 
 def merkle_root(snapshot: dict[str, Any], rule_set: dict[str, Any]) -> str:
-    """Hash sorted clause and rule leaves using RFC 8785 and domain-separated nodes."""
+    """Hash sorted clause, rule, and claim-binding leaves using RFC 8785 and domain-separated nodes."""
     entries = _entries(snapshot, rule_set)
     return "sha256:" + _levels(entries)[-1][0].hex()
 
@@ -55,7 +58,7 @@ def merkle_root(snapshot: dict[str, Any], rule_set: dict[str, Any]) -> str:
 def create_inclusion_proof(
     snapshot: dict[str, Any], rule_set: dict[str, Any], kind: str, item_id: str,
 ) -> dict[str, Any]:
-    """Create a proof for one complete clause or rule object."""
+    """Create a proof for one complete clause, rule, or claim-binding object."""
     entries = _entries(snapshot, rule_set)
     try:
         index = next(i for i, entry in enumerate(entries) if entry["kind"] == kind and entry["id"] == item_id)
@@ -82,7 +85,7 @@ def verify_inclusion_proof(proof: object, expected_root: str) -> bool:
         "schema_version", "kind", "item_id", "leaf", "leaf_index", "leaf_count", "siblings", "merkle_root",
     }:
         raise ValueError("Merkle inclusion proof has an invalid root object or fields.")
-    if proof["schema_version"] != "0.1" or proof["kind"] not in {"clause", "rule"}:
+    if proof["schema_version"] != "0.1" or proof["kind"] not in {"clause", "rule", "claim_binding"}:
         raise ValueError("Merkle inclusion proof has an unsupported schema version or leaf kind.")
     if not isinstance(expected_root, str) or not _HASH_PATTERN.fullmatch(expected_root):
         raise ValueError("Expected Merkle root must be a lowercase SHA-256 identifier.")
@@ -95,6 +98,9 @@ def verify_inclusion_proof(proof: object, expected_root: str) -> bool:
         or not isinstance(leaf["id"], str)
     ):
         raise ValueError("Merkle proof leaf does not match its declared kind and identifier.")
+    identifier_field = {"clause": "clause_id", "rule": "rule_id", "claim_binding": "binding_id"}[proof["kind"]]
+    if not isinstance(leaf["value"], dict) or leaf["value"].get(identifier_field) != proof["item_id"]:
+        raise ValueError("Merkle proof leaf value does not match its declared identifier.")
     index, count, siblings = proof["leaf_index"], proof["leaf_count"], proof["siblings"]
     if type(index) is not int or type(count) is not int or count < 1 or index < 0 or index >= count:
         raise ValueError("Merkle proof leaf index or count is invalid.")

@@ -292,6 +292,27 @@ def test_merkle_proof_binds_complete_clause_and_rule_records(signed_policy_case)
         assert verify_inclusion_proof(changed, proof["merkle_root"]) is False
 
 
+def test_merkle_proof_binds_complete_claim_binding_record(signed_policy_case):
+    snapshot, rule_set, _, _, _ = signed_policy_case
+    binding = {
+        "binding_id": "refund-phrase-v1", "phrase": "Refunds are available within 30 days.",
+        "claim": {"subject": "customer", "action": "receive_refund"},
+        "registry": {"conditions": [], "exception_ids": []},
+        "review": {"status": "approved", "by": ["reviewer-a", "reviewer-b"]},
+    }
+    rule_set["claim_bindings"] = [binding]
+    proof = create_inclusion_proof(snapshot, rule_set, "claim_binding", binding["binding_id"])
+
+    assert verify_inclusion_proof(proof, proof["merkle_root"]) is True
+    changed = deepcopy(proof)
+    changed["leaf"]["value"]["phrase"] += " definitely"
+    assert verify_inclusion_proof(changed, proof["merkle_root"]) is False
+    mismatched_identity = deepcopy(proof)
+    mismatched_identity["leaf"]["value"]["binding_id"] = "another-binding"
+    with pytest.raises(ValueError, match="declared identifier"):
+        verify_inclusion_proof(mismatched_identity, proof["merkle_root"])
+
+
 def test_merkle_proof_rejects_wrong_root_and_path(signed_policy_case):
     snapshot, rule_set, _, _, _ = signed_policy_case
     last_rule_id = sorted(rule_set["rules"], key=lambda rule: rule["rule_id"])[-1]["rule_id"]

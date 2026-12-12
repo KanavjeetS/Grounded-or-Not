@@ -155,7 +155,7 @@ class VerifyPublicationRequest(BaseModel):
 
 
 class PublicationProofRequest(VerifyPublicationRequest):
-    kind: Literal["clause", "rule"]
+    kind: Literal["clause", "rule", "claim_binding"]
     item_id: str = Field(min_length=1, max_length=500)
 
 
@@ -583,7 +583,7 @@ def verify_policy_publication(request: VerifyPublicationRequest) -> dict[str, An
 
 @app.post("/v1/policy-publication/proof")
 def create_policy_publication_proof(request: PublicationProofRequest) -> dict[str, Any]:
-    """Prove that a clause or rule belongs to a verified published Merkle root."""
+    """Prove that a clause, rule, or claim binding belongs to a verified publication."""
     try:
         summary = verify_publication(request.publication, request.keyring)
         if summary["merkle_root"] is None:
