@@ -479,3 +479,5 @@ Optional `--gates gates.yaml` accepts metric thresholds such as `min_answer_accu
 The versioned request and report contracts are in `schemas/`. The report schema is also packaged with the CLI. Run `python -m pip install -e ".[dev,server]"` followed by `python -m pytest tests` to check the pipeline and contracts.
 
 For hybrid retrieval, build with `grounded index snapshot.json --out hybrid-index --engine hybrid --model-dir MODEL_DIR`. This combines SQLite FTS5 BM25 rankings and Qwen3 dense rankings with fixed reciprocal-rank fusion constant 60. Use the same model path for CLI search or retrieval evaluation. The local API uses `GROUNDED_EMBEDDING_MODEL_DIR`. The dashboard and API continue to display candidates for review; hybrid scores do not make policy decisions.
+
+Download the model artifact explicitly with `hf download Qwen/Qwen3-Embedding-0.6B --revision 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3 --local-dir MODEL_DIR`. Create `MODEL_DIR/grounded-model.json` with exactly `{"model_id":"Qwen/Qwen3-Embedding-0.6B","revision":"97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"}`. Runtime inference never downloads model files.

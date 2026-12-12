@@ -5,11 +5,12 @@ from __future__ import annotations
 from hashlib import sha256
 from functools import lru_cache
 from importlib import import_module
-import json
 import os
 from pathlib import Path
 import sqlite3
 from typing import Any
+
+from grounded.serialization import load_json
 
 
 ENGINE = "qwen3-embedding-local"
@@ -35,18 +36,18 @@ def _artifact_digest(model_dir_text: str) -> str:
     if not root.is_dir():
         raise ValueError("Embedding model path must be a local directory.")
     try:
-        model_config = json.loads((root / "config.json").read_text(encoding="utf-8"))
-        artifact_metadata = json.loads((root / "grounded-model.json").read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        model_config = load_json((root / "config.json").read_text(encoding="utf-8"))
+        artifact_metadata = load_json((root / "grounded-model.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as error:
         raise ValueError("Embedding model directory must contain Qwen3 config.json and grounded-model.json.") from error
     if not isinstance(model_config, dict) or model_config.get("model_type") != "qwen3":
         raise ValueError("Dense retrieval requires a local Qwen3 Embedding model artifact.")
     if artifact_metadata != {"model_id": MODEL_ID, "revision": MODEL_REVISION}:
         raise ValueError("Local model sidecar does not match the pinned Qwen3 Embedding model revision.")
     try:
-        modules = json.loads((root / "modules.json").read_text(encoding="utf-8"))
-        pooling = json.loads((root / "1_Pooling" / "config.json").read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        modules = load_json((root / "modules.json").read_text(encoding="utf-8"))
+        pooling = load_json((root / "1_Pooling" / "config.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as error:
         raise ValueError("Qwen3 artifact must include its Sentence Transformers module and pooling configs.") from error
     if (not isinstance(modules, list) or not isinstance(pooling, dict)
             or pooling.get("pooling_mode_lasttoken") is not True or pooling.get("include_prompt") is not True):
@@ -152,7 +153,7 @@ def search_dense_index(
     """Verify local artifact and index identities, then rank candidates by cosine similarity."""
     import numpy as np
 
-    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    manifest = load_json((directory / "manifest.json").read_text(encoding="utf-8"))
     model_path = model_dir.expanduser().resolve(strict=True)
     artifact_digest = _artifact_digest(str(model_path))
     database = directory / "dense.sqlite3"
