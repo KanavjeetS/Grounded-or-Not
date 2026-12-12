@@ -207,7 +207,8 @@ export default function PolicyPublication() {
       });
       if (verified.valid !== true) throw new Error('The inclusion proof did not match the signed Merkle root.');
       setProof(result);
-      setStatus(`Verified ${proofKind} inclusion for ${proofItemId}.`);
+      const proofLabel = proofKind === 'claim_binding' ? 'claim phrase binding' : proofKind;
+      setStatus(`Verified ${proofLabel} inclusion for ${proofItemId}.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to create and verify the inclusion proof.');
     } finally {

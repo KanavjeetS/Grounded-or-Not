@@ -102,7 +102,7 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   await page.getByLabel('INCLUSION PROOF ITEM TYPE').selectOption('claim_binding');
   await page.getByLabel('POLICY ITEM').selectOption('refunds/phrase-30-days');
   await page.getByRole('button', { name: 'Create inclusion proof' }).click();
-  await expect(page.locator('.policy-publication').getByRole('status')).toContainText('Verified claim_binding inclusion');
+  await expect(page.locator('.policy-publication').getByRole('status')).toContainText('Verified claim phrase binding inclusion');
   const bindingProofDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download verified inclusion proof' }).click();
   expect((await bindingProofDownload).suggestedFilename()).toBe('policy-claim_binding-refunds_phrase-30-days-proof.json');
