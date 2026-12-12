@@ -362,7 +362,9 @@ def _active_replay_payload(
         ("answer", "question", "conversation", "customer_context", "use_tier_a_decomposer")
         if name in payload
     })
-    return payload, {"publication_hash": publication_hash, "snapshot_id": snapshot_id}
+    return payload, {
+        "publication_hash": publication_hash, "snapshot_id": snapshot_id, "resolved_at": resolved_at,
+    }
 
 
 def _policy_bundle_payload(
@@ -1585,10 +1587,17 @@ def _parse_replay_result(
         and body.get("degraded") == provenance.get("degraded")
     )
     if identity is not None:
+        resolved_at = body.get("resolved_at")
+        try:
+            expected_time = datetime.fromisoformat(identity["resolved_at"].replace("Z", "+00:00"))
+            actual_time = datetime.fromisoformat(resolved_at.replace("Z", "+00:00")) if isinstance(resolved_at, str) else None
+        except ValueError:
+            actual_time = None
+            expected_time = None
         valid = valid and (
             body.get("publication_hash") == identity.get("publication_hash")
             and body.get("snapshot_id") == identity.get("snapshot_id")
-            and isinstance(body.get("resolved_at"), str)
+            and expected_time is not None and actual_time == expected_time
         )
     if not valid:
         raise GroundedProtocolError("Grounded API replay response does not match the replay contract")

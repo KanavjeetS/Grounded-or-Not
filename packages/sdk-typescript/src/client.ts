@@ -729,7 +729,8 @@ export class GroundedClient {
       || result.pipeline !== report.provenance.pipeline
       || result.degraded !== report.provenance.degraded
       || result.publication_hash !== publication_hash || result.snapshot_id !== snapshot_id
-      || typeof result.resolved_at !== 'string' || Number.isNaN(Date.parse(result.resolved_at))) {
+      || typeof result.resolved_at !== 'string' || Number.isNaN(Date.parse(result.resolved_at))
+      || Date.parse(result.resolved_at) !== Date.parse(resolved_at)) {
       throw new GroundedProtocolError('Active replay response does not match the replay contract');
     }
     return body as GroundedReplayResult;
