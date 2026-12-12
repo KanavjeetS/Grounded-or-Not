@@ -18,6 +18,9 @@ function asObject(value: unknown): JsonObject {
 export default function PolicyPublication() {
   const [snapshot, setSnapshot] = useState<JsonObject | null>(null);
   const [rules, setRules] = useState<JsonObject | null>(null);
+  const [snapshotDraft, setSnapshotDraft] = useState('');
+  const [rulesDraft, setRulesDraft] = useState('');
+  const [draftErrors, setDraftErrors] = useState<{ snapshot: string; rules: string }>({ snapshot: '', rules: '' });
   const [approvals, setApprovals] = useState<JsonObject | null>(null);
   const [keyring, setKeyring] = useState<JsonObject | null>(null);
   const [asOf, setAsOf] = useState('');
@@ -47,10 +50,36 @@ export default function PolicyPublication() {
     setter(null);
     if (!file) return;
     try {
-      const value = asObject(parseJsonStrict(await file.text()));
-      if (current === readIds.current.get(field)) setter(value);
+      const source = await file.text();
+      const value = asObject(parseJsonStrict(source));
+      if (current === readIds.current.get(field)) {
+        setter(value);
+        if (field === 'snapshot') { setSnapshotDraft(JSON.stringify(value, null, 2)); setDraftErrors(previous => ({ ...previous, snapshot: '' })); }
+        if (field === 'rules') { setRulesDraft(JSON.stringify(value, null, 2)); setDraftErrors(previous => ({ ...previous, rules: '' })); }
+      }
     } catch (cause) {
-      if (current === readIds.current.get(field)) setError(cause instanceof Error ? `${file.name}: ${cause.message}` : `Could not read ${file.name}.`);
+      if (current === readIds.current.get(field)) {
+        if (field === 'snapshot' || field === 'rules') {
+          setter(null);
+          const message = cause instanceof Error ? `${file.name}: ${cause.message}` : `Could not read ${file.name}.`;
+          setDraftErrors(previous => ({ ...previous, [field]: message }));
+        } else setError(cause instanceof Error ? `${file.name}: ${cause.message}` : `Could not read ${file.name}.`);
+      }
+    }
+  }
+
+  function updateDraft(kind: 'snapshot' | 'rules', source: string) {
+    readIds.current.set(kind, (readIds.current.get(kind) ?? 0) + 1);
+    if (kind === 'snapshot') setSnapshotDraft(source); else setRulesDraft(source);
+    setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
+    try {
+      const value = asObject(parseJsonStrict(source));
+      if (kind === 'snapshot') { setSnapshot(value); setDraftErrors(previous => ({ ...previous, snapshot: '' })); }
+      else { setRules(value); setDraftErrors(previous => ({ ...previous, rules: '' })); }
+    } catch (cause) {
+      if (kind === 'snapshot') setSnapshot(null); else setRules(null);
+      const message = cause instanceof Error ? cause.message : 'Expected a valid JSON object.';
+      setDraftErrors(previous => ({ ...previous, [kind]: message }));
     }
   }
 
@@ -227,13 +256,19 @@ export default function PolicyPublication() {
       <form onSubmit={prepare}>
         <label htmlFor="publication-snapshot">DRAFT SNAPSHOT JSON</label>
         <input id="publication-snapshot" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], 'snapshot', setSnapshot, true)} />
+        <label htmlFor="publication-snapshot-editor">EDIT DRAFT SNAPSHOT</label>
+        <textarea id="publication-snapshot-editor" value={snapshotDraft} onChange={event => updateDraft('snapshot', event.target.value)} rows={12} spellCheck={false} aria-invalid={Boolean(draftErrors.snapshot)} aria-describedby={draftErrors.snapshot ? 'publication-snapshot-error' : undefined} placeholder="Load a snapshot JSON file or paste a draft snapshot here." />
+        {draftErrors.snapshot && <p id="publication-snapshot-error" className="error" role="alert">Snapshot JSON: {draftErrors.snapshot}</p>}
         <label htmlFor="publication-rules">RULES JSON</label>
         <input id="publication-rules" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], 'rules', setRules, true)} />
+        <label htmlFor="publication-rules-editor">EDIT DRAFT RULES</label>
+        <textarea id="publication-rules-editor" value={rulesDraft} onChange={event => updateDraft('rules', event.target.value)} rows={12} spellCheck={false} aria-invalid={Boolean(draftErrors.rules)} aria-describedby={draftErrors.rules ? 'publication-rules-error' : undefined} placeholder="Load a rules JSON file or paste draft rules here." />
+        {draftErrors.rules && <p id="publication-rules-error" className="error" role="alert">Rules JSON: {draftErrors.rules}</p>}
         <label htmlFor="publication-as-of">POLICY EFFECTIVE DATE (OPTIONAL)</label>
         <input id="publication-as-of" type="date" value={asOf} onChange={event => {
           setAsOf(event.target.value); setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
         }} />
-        <button disabled={!snapshot || !rules || busy}>{busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
+        <button disabled={!snapshot || !rules || Boolean(draftErrors.snapshot || draftErrors.rules) || busy}>{busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
       </form>
       {prepared && <div className="evidence" aria-live="polite"><span>SHA-256 POLICY BUNDLE · {prepared.bundle_hash}</span>
         <p className="sub">Signed Merkle root · {prepared.merkle_root}</p>
@@ -298,7 +333,7 @@ export default function PolicyPublication() {
       </div>}
     </div><div>
       <p className="label">REVIEWER WORKFLOW</p>
-      <ol><li>Load a draft snapshot and its rules.</li><li>Prepare the canonical approval message and send the bytes to each authorized reviewer’s signing tool.</li><li>Load the approval signatures and trusted public-key registry.</li><li>Verify all signatures and download the immutable publication envelope.</li></ol>
+      <ol><li>Load or paste a draft snapshot and rules, then edit the JSON in place.</li><li>Prepare the canonical approval message and send the bytes to each authorized reviewer’s signing tool.</li><li>Load the approval signatures and trusted public-key registry.</li><li>Verify all signatures and download the immutable publication envelope.</li></ol>
       <p className="sub">All signers must be listed in every rule’s <code>review.by</code>. The keyring is trusted only because you supplied it; this prototype does not authenticate key ownership or manage rotation and revocation.</p>
     </div></div>
   </section>;
