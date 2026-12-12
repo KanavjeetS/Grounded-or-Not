@@ -1,0 +1,45 @@
+# ADR 0002: Signed exact-phrase bindings
+
+- **Status:** Proposed
+- **Date:** 2026-12-12
+
+## Context
+
+The current snapshot review accepts caller-supplied structured claim bindings. It checks that each binding names the exact current answer span, but it cannot verify that the supplied structure faithfully represents the natural-language claim. The diagnostic therefore remains provisional and the live answer verdict remains `NEEDS_REVIEW`.
+
+Automatic verdicts require a trusted connection between answer language and policy semantics. A model score, caller-provided structure, or unsigned fixture is not that connection. The existing publication envelope already authenticates the snapshot and rule set, so the first bounded implementation can extend that signed content with human-reviewed language bindings.
+
+## Decision
+
+Add an optional, versioned set of **exact phrase bindings** to the policy rule-set artifact. Each binding must include:
+
+- one complete claim phrase, matched against the complete segmented claim after NFC normalization and whitespace folding;
+- a structured claim and required-facts registry, validated by the same schemas and rule-reference checks used by structured diagnostics;
+- a two-person review record whose reviewers are among the signers of the enclosing policy publication.
+
+Because the rule set is part of the canonical publication bundle and Merkle root, publication signatures authenticate the phrase, structure, registry, and review record together. A phrase cannot be changed, added, or removed without creating a different publication requiring new signatures.
+
+Initial bindings are literal and whole-claim only. Do not add regexes, wildcards, fuzzy matching, model-selected templates, implicit context, or parameter extraction in the first version. Multiple matches, no match, invalid references, incomplete context, or an unreviewed binding result in abstention.
+
+The first live demo may return `POLICY_VIOLATION` only when all of these are true:
+
+1. the active publication and its approval signatures verify against the configured trust keyring;
+2. one reviewed exact phrase binding matches the complete answer claim;
+3. the mapped rule set passes publication readiness and the diagnostic has complete governing-rule coverage;
+4. a deterministic policy counterexample proves the mapped claim false under the supplied, validated context;
+5. evidence cites the source clauses and the response retains the publication hash, snapshot identity, binding identity, and counterexample.
+
+All other cases remain `NEEDS_REVIEW` or claim-level `ABSTAIN`. Binding provenance must be visible in the CLI and dashboard.
+
+## Consequences
+
+- The feature is intentionally narrow and will not establish broad natural-language verification quality.
+- Phrase bindings become part of policy authoring, review, publication, diff, export, and replay workflows.
+- The policy IR and generated schemas need a versioned extension. Legacy publications remain verifiable and have no phrase bindings.
+- Held-out human-labelled evaluation is still required before release-quality claims about coverage, false-pass rate, or production readiness.
+
+## Alternatives considered
+
+- **Trust caller-provided structured bindings:** rejected because an untrusted caller can choose the semantic structure independently of the words being checked.
+- **Use an NLI or LLM score as the mapping:** rejected for automatic verdicts because model similarity does not establish a policy-semantic mapping or complete rule coverage.
+- **Use fuzzy matching or an open-ended template language:** deferred until constrained slots, ambiguity handling, and held-out quality are specified and measured.
