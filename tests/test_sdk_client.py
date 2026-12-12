@@ -37,6 +37,34 @@ def test_sync_sdk_sends_validated_request_and_parses_shared_report() -> None:
     assert json.loads(received[0].content)["answer"] == "Refunds are reviewed in 14 days."
 
 
+def test_sync_sdk_creates_and_verifies_claim_binding_inclusion_proof() -> None:
+    publication = {"publication_hash": "sha256:" + "1" * 64, "merkle_root": "sha256:" + "2" * 64}
+    keyring = {"reviewers": {}}
+    proof = {"kind": "claim_binding", "item_id": "refund-v1"}
+    received: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        received.append(request)
+        if request.url.path.endswith("/proof/verify"):
+            return httpx.Response(200, json={
+                "valid": True, "publication_hash": publication["publication_hash"],
+                "merkle_root": publication["merkle_root"], "kind": proof["kind"], "item_id": proof["item_id"],
+            })
+        return httpx.Response(200, json={
+            "schema_version": "0.1", "publication_hash": publication["publication_hash"],
+            "bundle_hash": "sha256:" + "3" * 64, "merkle_root": publication["merkle_root"], "proof": proof,
+        })
+
+    with GroundedClient("https://example.test", transport=httpx.MockTransport(handle)) as client:
+        result = client.create_policy_publication_proof(publication, keyring, "claim_binding", "refund-v1")
+
+    assert result["proof"] == proof
+    assert [request.url.path for request in received] == [
+        "/v1/policy-publication/proof", "/v1/policy-publication/proof/verify",
+    ]
+    assert json.loads(received[0].content)["kind"] == "claim_binding"
+
+
 def test_sdk_rejects_invalid_requests_before_network_io() -> None:
     client = GroundedClient("https://example.test", transport=httpx.MockTransport(lambda _: pytest.fail("unexpected request")))
     try:
@@ -103,6 +131,31 @@ def test_async_sdk_verifies_and_reports_readiness() -> None:
         assert readiness["status"] == "ready"
         assert readiness["production_ready"] is False
         assert liveness == {"status": "alive", "service": "grounded-local-api"}
+
+    asyncio.run(run())
+
+
+def test_async_sdk_creates_and_verifies_claim_binding_inclusion_proof() -> None:
+    publication = {"publication_hash": "sha256:" + "1" * 64, "merkle_root": "sha256:" + "2" * 64}
+    proof = {"kind": "claim_binding", "item_id": "refund-v1"}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/proof/verify"):
+            return httpx.Response(200, json={
+                "valid": True, "publication_hash": publication["publication_hash"],
+                "merkle_root": publication["merkle_root"], "kind": proof["kind"], "item_id": proof["item_id"],
+            })
+        return httpx.Response(200, json={
+            "schema_version": "0.1", "publication_hash": publication["publication_hash"],
+            "bundle_hash": "sha256:" + "3" * 64, "merkle_root": publication["merkle_root"], "proof": proof,
+        })
+
+    async def run() -> None:
+        async with AsyncGroundedClient("https://example.test", transport=httpx.MockTransport(handle)) as client:
+            result = await client.create_policy_publication_proof(
+                publication, {"reviewers": {}}, "claim_binding", "refund-v1",
+            )
+        assert result["proof"] == proof
 
     asyncio.run(run())
 

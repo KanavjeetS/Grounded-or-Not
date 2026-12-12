@@ -76,6 +76,29 @@ test('reads and validates process liveness', async () => {
   await assert.rejects(malformed.healthLive(), /Liveness response must contain string status and service fields/);
 });
 
+test('creates and verifies claim-binding inclusion proofs against the signed publication', async () => {
+  const publication = { publication_hash: `sha256:${'1'.repeat(64)}`, merkle_root: `sha256:${'2'.repeat(64)}` };
+  const proof = { kind: 'claim_binding', item_id: 'refund-v1' };
+  const paths = [];
+  const client = new GroundedClient({
+    baseUrl: 'https://example.test',
+    fetch: async (input, init) => {
+      const path = new URL(input).pathname;
+      paths.push(path);
+      if (path.endsWith('/proof/verify')) {
+        return Response.json({ valid: true, publication_hash: publication.publication_hash,
+          merkle_root: publication.merkle_root, kind: proof.kind, item_id: proof.item_id });
+      }
+      assert.equal(JSON.parse(String(init?.body)).kind, 'claim_binding');
+      return Response.json({ schema_version: '0.1', publication_hash: publication.publication_hash,
+        bundle_hash: `sha256:${'3'.repeat(64)}`, merkle_root: publication.merkle_root, proof });
+    },
+  });
+  const result = await client.createPolicyPublicationProof(publication, { reviewers: {} }, 'claim_binding', 'refund-v1');
+  assert.deepEqual(result.proof, proof);
+  assert.deepEqual(paths, ['/v1/policy-publication/proof', '/v1/policy-publication/proof/verify']);
+});
+
 test('classifies network failures as transport errors', async () => {
   const client = new GroundedClient({ baseUrl: 'https://example.test', fetch: async () => { throw new TypeError('offline'); } });
   await assert.rejects(client.healthReady(), GroundedTransportError);

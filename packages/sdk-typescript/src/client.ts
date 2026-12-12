@@ -117,6 +117,16 @@ export interface GroundedPublicationVerification {
   reviewers: string[];
 }
 
+export type GroundedPolicyLeafKind = 'clause' | 'rule' | 'claim_binding';
+
+export interface GroundedPolicyInclusionProof extends Record<string, unknown> {
+  schema_version: '0.1';
+  publication_hash: string;
+  bundle_hash: string;
+  merkle_root: string;
+  proof: Record<string, unknown> & { kind: GroundedPolicyLeafKind; item_id: string };
+}
+
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 const addFormats = (formatsModule as unknown as { default: (instance: Ajv2020) => Ajv2020 }).default;
 addFormats(ajv);
@@ -284,6 +294,48 @@ export class GroundedClient {
       throw new GroundedProtocolError('Publication verification response does not match its contract');
     }
     return body as unknown as GroundedPublicationVerification;
+  }
+
+  async createPolicyPublicationProof(
+    publication: GroundedPolicyPublication,
+    keyring: Record<string, unknown>,
+    kind: GroundedPolicyLeafKind,
+    itemId: string,
+    options: RequestOptions = {},
+  ): Promise<GroundedPolicyInclusionProof> {
+    if (!['clause', 'rule', 'claim_binding'].includes(kind) || !itemId.trim()) {
+      throw new GroundedContractError('A supported policy leaf kind and non-empty item ID are required');
+    }
+    const body = asRecord(await this.send('/v1/policy-publication/proof', {
+      publication, keyring, kind, item_id: itemId,
+    }, options), 'Policy inclusion proof response');
+    if (body.schema_version !== '0.1' || body.publication_hash !== publication.publication_hash
+      || body.merkle_root !== publication.merkle_root || !isSha256(body.bundle_hash)
+      || body.proof === null || typeof body.proof !== 'object' || Array.isArray(body.proof)
+      || (body.proof as Record<string, unknown>).kind !== kind
+      || (body.proof as Record<string, unknown>).item_id !== itemId) {
+      throw new GroundedProtocolError('Policy inclusion proof does not match the requested signed publication item');
+    }
+    const result = body as unknown as GroundedPolicyInclusionProof;
+    await this.verifyPolicyPublicationProof(publication, keyring, result.proof, options);
+    return result;
+  }
+
+  async verifyPolicyPublicationProof(
+    publication: GroundedPolicyPublication,
+    keyring: Record<string, unknown>,
+    proof: Record<string, unknown>,
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    const body = asRecord(await this.send('/v1/policy-publication/proof/verify', {
+      publication, keyring, proof,
+    }, options), 'Policy inclusion proof verification response');
+    if (body.valid !== true || body.publication_hash !== publication.publication_hash
+      || body.merkle_root !== publication.merkle_root || body.kind !== proof.kind
+      || body.item_id !== proof.item_id) {
+      throw new GroundedProtocolError('Policy inclusion proof did not verify against the signed publication item');
+    }
+    return body;
   }
 
   async createPolicyPublication(

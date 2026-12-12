@@ -468,6 +468,49 @@ class GroundedClient:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_publication_verification(response)
 
+    def create_policy_publication_proof(
+        self, publication: Mapping[str, Any], keyring: Mapping[str, Any],
+        kind: Literal["clause", "rule", "claim_binding"], item_id: str,
+    ) -> dict[str, Any]:
+        """Create and verify an inclusion proof against a signed publication."""
+        if kind not in {"clause", "rule", "claim_binding"} or not isinstance(item_id, str) or not item_id.strip():
+            raise ValueError("Proof kind and item_id must identify a clause, rule, or claim binding.")
+        payload = {"publication": _policy_store_object(publication, "Publication"),
+                   "keyring": _policy_store_object(keyring, "Keyring"), "kind": kind, "item_id": item_id}
+        try:
+            response = self._http.post("v1/policy-publication/proof", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        envelope = _parse_object_response(response, "/v1/policy-publication/proof")
+        proof = envelope.get("proof")
+        if (envelope.get("publication_hash") != publication.get("publication_hash")
+                or envelope.get("merkle_root") != publication.get("merkle_root")
+                or not isinstance(proof, dict) or proof.get("kind") != kind or proof.get("item_id") != item_id):
+            raise GroundedProtocolError("Inclusion proof response does not match the requested publication item")
+        verification = self.verify_policy_publication_proof(publication, keyring, proof)
+        if verification.get("valid") is not True:
+            raise GroundedProtocolError("Inclusion proof did not verify against the signed publication")
+        return envelope
+
+    def verify_policy_publication_proof(
+        self, publication: Mapping[str, Any], keyring: Mapping[str, Any], proof: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Verify an inclusion path against the authenticated publication root."""
+        payload = {"publication": _policy_store_object(publication, "Publication"),
+                   "keyring": _policy_store_object(keyring, "Keyring"),
+                   "proof": _policy_store_object(proof, "Inclusion proof")}
+        try:
+            response = self._http.post("v1/policy-publication/proof/verify", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        result = _parse_object_response(response, "/v1/policy-publication/proof/verify")
+        if (result.get("valid") is not True
+                or result.get("publication_hash") != publication.get("publication_hash")
+                or result.get("merkle_root") != publication.get("merkle_root")
+                or result.get("kind") != proof.get("kind") or result.get("item_id") != proof.get("item_id")):
+            raise GroundedProtocolError("Inclusion proof verification response does not match the publication item")
+        return result
+
     def create_policy_publication(
         self,
         snapshot: Mapping[str, Any],
@@ -779,6 +822,49 @@ class AsyncGroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_publication_verification(response)
+
+    async def create_policy_publication_proof(
+        self, publication: Mapping[str, Any], keyring: Mapping[str, Any],
+        kind: Literal["clause", "rule", "claim_binding"], item_id: str,
+    ) -> dict[str, Any]:
+        """Create and verify an inclusion proof against a signed publication."""
+        if kind not in {"clause", "rule", "claim_binding"} or not isinstance(item_id, str) or not item_id.strip():
+            raise ValueError("Proof kind and item_id must identify a clause, rule, or claim binding.")
+        payload = {"publication": _policy_store_object(publication, "Publication"),
+                   "keyring": _policy_store_object(keyring, "Keyring"), "kind": kind, "item_id": item_id}
+        try:
+            response = await self._http.post("v1/policy-publication/proof", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        envelope = _parse_object_response(response, "/v1/policy-publication/proof")
+        proof = envelope.get("proof")
+        if (envelope.get("publication_hash") != publication.get("publication_hash")
+                or envelope.get("merkle_root") != publication.get("merkle_root")
+                or not isinstance(proof, dict) or proof.get("kind") != kind or proof.get("item_id") != item_id):
+            raise GroundedProtocolError("Inclusion proof response does not match the requested publication item")
+        verification = await self.verify_policy_publication_proof(publication, keyring, proof)
+        if verification.get("valid") is not True:
+            raise GroundedProtocolError("Inclusion proof did not verify against the signed publication")
+        return envelope
+
+    async def verify_policy_publication_proof(
+        self, publication: Mapping[str, Any], keyring: Mapping[str, Any], proof: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Verify an inclusion path against the authenticated publication root."""
+        payload = {"publication": _policy_store_object(publication, "Publication"),
+                   "keyring": _policy_store_object(keyring, "Keyring"),
+                   "proof": _policy_store_object(proof, "Inclusion proof")}
+        try:
+            response = await self._http.post("v1/policy-publication/proof/verify", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        result = _parse_object_response(response, "/v1/policy-publication/proof/verify")
+        if (result.get("valid") is not True
+                or result.get("publication_hash") != publication.get("publication_hash")
+                or result.get("merkle_root") != publication.get("merkle_root")
+                or result.get("kind") != proof.get("kind") or result.get("item_id") != proof.get("item_id")):
+            raise GroundedProtocolError("Inclusion proof verification response does not match the publication item")
+        return result
 
     async def create_policy_publication(
         self,
