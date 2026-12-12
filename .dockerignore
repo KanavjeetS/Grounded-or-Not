@@ -14,5 +14,6 @@ tmp
 build
 dist
 policy-store
+policy-keyrings
 .env
 secrets

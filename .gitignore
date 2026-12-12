@@ -9,5 +9,6 @@ build/
 .env
 secrets/
 policy-store/
+policy-keyrings/
 test-results/
 playwright-report/
