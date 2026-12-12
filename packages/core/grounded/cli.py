@@ -27,6 +27,7 @@ from grounded.policy_store import (
 )
 from grounded.remote_backup import download_policy_backup, download_policy_sources, upload_policy_backup
 from grounded.zendesk_source import download_zendesk_articles
+from grounded.zendesk_oauth import get_zendesk_access_token, login_zendesk, logout_zendesk
 from grounded.rule_analysis import analyze_rules
 from grounded.evidence import close_evidence
 from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
@@ -622,7 +623,10 @@ def compile_zendesk_policy(
         metadata_manifest = _read_json(metadata) if metadata else None
         if metadata is not None and not isinstance(metadata_manifest, dict):
             raise ValueError("Policy metadata manifest root must be a JSON object.")
-        access_token = os.environ.get("GROUNDED_ZENDESK_ACCESS_TOKEN", "")
+        client_id = os.environ.get("GROUNDED_ZENDESK_CLIENT_ID", "")
+        access_token = get_zendesk_access_token(
+            subdomain, client_id, environment_token=os.environ.get("GROUNDED_ZENDESK_ACCESS_TOKEN", ""),
+        )
         with tempfile.TemporaryDirectory(prefix="grounded-zendesk-policies-") as staging:
             source_directory = Path(staging)
             source_connector = download_zendesk_articles(
@@ -637,6 +641,36 @@ def compile_zendesk_policy(
         typer.echo(str(error), err=True)
         raise typer.Exit(2) from error
     typer.echo(f"Created draft snapshot {snapshot['snapshot_id']} from Zendesk {subdomain} at {out}")
+
+
+@app.command("zendesk-login")
+def zendesk_login(
+    subdomain: str = typer.Argument(..., help="Zendesk subdomain, for example acme."),
+    redirect_uri: str = typer.Option(
+        "http://127.0.0.1:8765/grounded-zendesk-callback", "--redirect-uri",
+        help="Loopback redirect URI registered on the public Zendesk OAuth client.",
+    ),
+) -> None:
+    """Authorize the public Zendesk OAuth client and save rotating tokens securely."""
+    client_id = os.environ.get("GROUNDED_ZENDESK_CLIENT_ID", "")
+    try:
+        login_zendesk(subdomain, client_id, redirect_uri)
+    except (OSError, ValueError, RuntimeError, TimeoutError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(2) from error
+    typer.echo(f"Zendesk OAuth connected for {subdomain}; tokens are stored in the OS credential store.")
+
+
+@app.command("zendesk-logout")
+def zendesk_logout(subdomain: str = typer.Argument(..., help="Zendesk subdomain, for example acme.")) -> None:
+    """Remove stored Zendesk OAuth credentials for this subdomain."""
+    client_id = os.environ.get("GROUNDED_ZENDESK_CLIENT_ID", "")
+    try:
+        removed = logout_zendesk(subdomain, client_id)
+    except (OSError, ValueError, RuntimeError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(2) from error
+    typer.echo("Zendesk credentials removed." if removed else "No stored Zendesk credentials were found.")
 
 
 @app.command("adjust-clause-span")

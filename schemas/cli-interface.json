@@ -1631,6 +1631,68 @@
       }
     },
     {
+      "name": "zendesk-login",
+      "help": "Authorize the public Zendesk OAuth client and save rotating tokens securely.",
+      "parameters": [
+        {
+          "name": "subdomain",
+          "kind": "argument",
+          "flags": [
+            "subdomain"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Zendesk subdomain, for example acme.",
+          "default": null
+        },
+        {
+          "name": "redirect_uri",
+          "kind": "option",
+          "flags": [
+            "--redirect-uri"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Loopback redirect URI registered on the public Zendesk OAuth client.",
+          "default": "http://127.0.0.1:8765/grounded-zendesk-callback"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "zendesk-logout",
+      "help": "Remove stored Zendesk OAuth credentials for this subdomain.",
+      "parameters": [
+        {
+          "name": "subdomain",
+          "kind": "argument",
+          "flags": [
+            "subdomain"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Zendesk subdomain, for example acme.",
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
       "name": "adjust-clause-span",
       "help": "Revise a clause's source span and print the integrity-checked snapshot/rule pair.",
       "parameters": [
