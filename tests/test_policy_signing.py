@@ -17,7 +17,7 @@ from grounded.policy import compile_text_policies
 from grounded.policy_signing import approval_message, canonical_bundle_bytes, create_publication, prepare_approval, verify_publication
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
 from grounded.policy_store import activate_publication, install_publication, inspect_policy_store, resolve_publication_at
-from grounded.published_claim_diagnostic import diagnose_published_claim_at
+from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
 
 
 @pytest.fixture
@@ -61,6 +61,99 @@ def test_signed_publication_verifies_against_trusted_reviewer_keys(signed_policy
     assert verified["bundle_hash"] == artifact["bundle_hash"]
     assert verified["merkle_root"] == artifact["merkle_root"]
     assert verified["reviewers"] == ["reviewer-a", "reviewer-b"]
+
+
+def test_signed_exact_phrase_binding_stays_candidate_only(signed_policy_case, tmp_path, monkeypatch):
+    snapshot, rules, keyring, _, private_keys = signed_policy_case
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    legacy = json.loads((base / "answer-30-bindings.json").read_text(encoding="utf-8"))[0]
+    reviewers = ["reviewer-a", "reviewer-b"]
+    rules["claim_bindings"] = [{
+        "binding_id": "refunds/return-window-30-days-v1",
+        "phrase": (base / "answer-30-days.txt").read_text(encoding="utf-8"),
+        "claim": legacy["claim"], "registry": legacy["registry"],
+        "review": {"status": "approved", "by": reviewers},
+    }]
+    prepared = prepare_approval(snapshot, rules)
+    message = b64decode(prepared["message_base64"], validate=True)
+    approvals = {
+        "schema_version": "0.1", "bundle_hash": prepared["bundle_hash"],
+        "merkle_root": prepared["merkle_root"],
+        "approvals": [
+            {"reviewer_id": reviewer_id, "signature": b64encode(private_keys[reviewer_id].sign(message)).decode("ascii")}
+            for reviewer_id in reviewers
+        ],
+    }
+    publication = create_publication(snapshot, rules, approvals, keyring)
+    store = tmp_path / "policy-store"
+    install_publication(store, publication, keyring)
+    monkeypatch.setenv("GROUNDED_POLICY_STORE_DIR", str(store))
+    answer = (base / "answer-30-days.txt").read_text(encoding="utf-8")
+    context = json.loads((base / "clearance-context.json").read_text(encoding="utf-8"))
+
+    result = diagnose_published_phrase_at(
+        store, "2099-12-31T23:59:59Z", keyring, answer, context,
+    )
+
+    assert result["diagnostic_status"] == "VERIFIED_SIGNED_EXACT_PHRASE_CANDIDATE"
+    assert result["answer_verdict"] == "NEEDS_REVIEW"
+    assert result["natural_language_mapping_verified"] is True
+    assert result["registry_review_verified"] is True
+    assert result["policy_coverage_verified"] is False
+    assert result["claim_diagnostic"]["diagnostic_verdict"] == "CONTRADICTED"
+    assert result["binding"]["binding_id"] == "refunds/return-window-30-days-v1"
+
+    response = TestClient(app).post("/v1/policy-store/phrase-diagnostic", json={
+        "timestamp": "2099-12-31T23:59:59Z", "keyring": keyring, "answer": answer, "customer_context": context,
+    })
+    assert response.status_code == 200 and response.json() == result
+
+    answer_file, keyring_file, context_file = (tmp_path / name for name in ("answer.txt", "keyring.json", "context.json"))
+    answer_file.write_text(answer, encoding="utf-8")
+    keyring_file.write_text(json.dumps(keyring), encoding="utf-8")
+    context_file.write_text(json.dumps(context), encoding="utf-8")
+    cli_result = CliRunner().invoke(cli_app, [
+        "diagnose-published-phrase", "--answer", str(answer_file), "--keyring", str(keyring_file),
+        "--context", str(context_file), "--store", str(store), "--at", "2099-12-31T23:59:59Z",
+    ])
+    assert cli_result.exit_code == 0 and json.loads(cli_result.stdout) == result
+
+    unbound = diagnose_published_phrase_at(
+        store, "2099-12-31T23:59:59Z", keyring, "Refunds are always available.", {},
+    )
+    assert unbound["diagnostic_status"] == "UNBOUND_EXACT_PHRASE"
+    assert unbound["answer_verdict"] == "NEEDS_REVIEW"
+    assert unbound["natural_language_mapping_verified"] is False
+
+    multi_claim = diagnose_published_phrase_at(
+        store, "2099-12-31T23:59:59Z", keyring, "Refunds are available. Shipping is free.", {},
+    )
+    assert multi_claim["diagnostic_status"] == "UNBOUND_EXACT_PHRASE"
+    assert multi_claim["answer_verdict"] == "NEEDS_REVIEW"
+
+
+def test_phrase_binding_requires_every_publication_signer(signed_policy_case):
+    snapshot, rules, keyring, _, private_keys = signed_policy_case
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    legacy = json.loads((base / "answer-30-bindings.json").read_text(encoding="utf-8"))[0]
+    rules["claim_bindings"] = [{
+        "binding_id": "refunds/return-window-30-days-v1",
+        "phrase": (base / "answer-30-days.txt").read_text(encoding="utf-8"),
+        "claim": legacy["claim"], "registry": legacy["registry"],
+        "review": {"status": "approved", "by": ["reviewer-a", "reviewer-c"]},
+    }]
+    prepared = prepare_approval(snapshot, rules)
+    message = b64decode(prepared["message_base64"], validate=True)
+    updated_approvals = {
+        "schema_version": "0.1", "bundle_hash": prepared["bundle_hash"],
+        "merkle_root": prepared["merkle_root"],
+        "approvals": [
+            {"reviewer_id": reviewer_id, "signature": b64encode(private_keys[reviewer_id].sign(message)).decode("ascii")}
+            for reviewer_id in ("reviewer-a", "reviewer-b")
+        ],
+    }
+    with pytest.raises(ValueError, match="not approved by signing reviewer.*reviewer-b"):
+        create_publication(snapshot, rules, updated_approvals, keyring)
 
 
 def test_legacy_v1_publication_remains_verifiable(signed_policy_case, tmp_path):
