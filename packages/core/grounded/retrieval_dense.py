@@ -67,7 +67,11 @@ def _artifact_digest(model_dir_text: str) -> str:
             raise ValueError("Embedding model artifacts must not contain symbolic links.")
         if not path.is_file():
             continue
-        relative = path.relative_to(root).as_posix().encode("utf-8")
+        relative_path = path.relative_to(root)
+        if relative_path.parts[:2] == (".cache", "huggingface"):
+            continue
+        relative_name = relative_path.as_posix()
+        relative = relative_name.encode("utf-8")
         digest.update(len(relative).to_bytes(4, "big"))
         digest.update(relative)
         file_digest = sha256()
@@ -75,11 +79,11 @@ def _artifact_digest(model_dir_text: str) -> str:
             for block in iter(lambda: artifact.read(1024 * 1024), b""):
                 digest.update(block)
                 file_digest.update(block)
-        expected_file_digest = PINNED_FILE_HASHES.get(path.relative_to(root).as_posix())
+        expected_file_digest = PINNED_FILE_HASHES.get(relative_name)
         if expected_file_digest is not None and file_digest.hexdigest() != expected_file_digest:
             raise ValueError(f"Model file {path.name} does not match the pinned upstream revision.")
         if expected_file_digest is not None:
-            verified_files.add(path.relative_to(root).as_posix())
+            verified_files.add(relative_name)
         files += 1
     if not files:
         raise ValueError("Embedding model directory contains no files.")

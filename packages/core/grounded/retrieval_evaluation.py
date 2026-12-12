@@ -95,13 +95,17 @@ def evaluate_retrieval(
         for k in cutoffs
     }
     engine: str | None = None
+    retrieval_provenance: dict[str, Any] | None = None
     for item in queries:
         result = search_index(snapshot, index_directory, item["query"], limit=maximum_k,
                               embedding_model_dir=embedding_model_dir)
         if engine is None:
             engine = result["retrieval"]
+            retrieval_provenance = result.get("retrieval_provenance")
         elif result["retrieval"] != engine:
             raise RuntimeError("Retrieval engine changed during one evaluation run.")
+        elif result.get("retrieval_provenance") != retrieval_provenance:
+            raise RuntimeError("Retrieval provenance changed during one evaluation run.")
         ranked_ids = [candidate["clause"] for candidate in result["candidates"]]
         relevant = set(item["relevant_clause_ids"])
         measured: dict[str, dict[str, float | int]] = {}
@@ -124,7 +128,7 @@ def evaluate_retrieval(
         dataset_digest = "sha256:" + sha256(rfc8785.dumps(dataset)).hexdigest()
     except (rfc8785.CanonicalizationError, TypeError, ValueError) as error:
         raise ValueError("Retrieval evaluation dataset cannot be represented as canonical JSON.") from error
-    return {
+    response = {
         "schema_version": "0.1",
         "dataset_name": dataset["name"],
         "dataset_sha256": dataset_digest,
@@ -136,3 +140,6 @@ def evaluate_retrieval(
         "queries": query_rows,
         "verdicts_assigned": False,
     }
+    if retrieval_provenance is not None:
+        response["retrieval_provenance"] = retrieval_provenance
+    return response

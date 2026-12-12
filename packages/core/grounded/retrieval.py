@@ -131,6 +131,7 @@ def search_index(
     common = {"index_version": INDEX_VERSION, "snapshot_id": snapshot["snapshot_id"],
               "clause_count": len(clauses)}
     candidates: list[dict[str, Any]] = []
+    retrieval_provenance: dict[str, Any] | None = None
     engine_name = manifest.get("engine") if isinstance(manifest, dict) else None
     if engine_name == "hybrid-rrf":
         if embedding_model_dir is None:
@@ -175,6 +176,15 @@ def search_index(
                 or dense_manifest.get("vector_dtype") != manifest.get("vector_dtype")
                 or dense_manifest.get("index_sha256") != manifest.get("dense_index_sha256")):
             raise ValueError("Hybrid dense index manifest does not match the combined index.")
+        retrieval_provenance = {
+            "model_id": manifest["model_id"], "model_revision": manifest["model_revision"],
+            "model_sha256": manifest["model_sha256"], "dense_index_sha256": manifest["dense_index_sha256"],
+            "query_instruction": manifest["query_instruction"], "pooling": manifest["pooling"],
+            "lexical_engine": manifest["lexical_engine"],
+            "lexical_engine_version": manifest["lexical_engine_version"],
+            "lexical_index_sha256": manifest["lexical_index_sha256"],
+            "fusion": "reciprocal-rank-fusion", "rrf_constant": manifest["rrf_constant"],
+        }
         lexical_limit = min(len(clauses), max(limit, 1000))
         lexical_candidates, _ = search_sqlite_index(directory / "lexical", clauses, query, lexical_limit)
         dense_candidates, _ = search_dense_index(clauses, directory / "dense", query, lexical_limit, embedding_model_dir)
@@ -224,6 +234,11 @@ def search_index(
             raise ValueError("Dense index manifest does not match the snapshot or required engine version.")
         candidates, match_count = search_dense_index(clauses, directory, query, limit, embedding_model_dir)
         retrieval_name = DENSE_ENGINE
+        retrieval_provenance = {
+            "model_id": manifest["model_id"], "model_revision": manifest["model_revision"],
+            "model_sha256": manifest["model_sha256"], "dense_index_sha256": manifest["index_sha256"],
+            "query_instruction": manifest["query_instruction"], "pooling": manifest["pooling"],
+        }
     elif engine_name == "sqlite-fts5-bm25":
         index_digest = hashlib.sha256((directory / "index.sqlite3").read_bytes()).hexdigest()
         expected = {**common, "engine": "sqlite-fts5-bm25", "engine_version": SQLITE_INDEX_VERSION,
@@ -305,6 +320,8 @@ def search_index(
               "snapshot_status": snapshot["status"], "retrieval": retrieval_name,
               "match_count": match_count, "candidate_truncated": match_count > limit,
               "candidates": candidates}
+    if retrieval_provenance is not None:
+        result["retrieval_provenance"] = retrieval_provenance
     if rule_set is not None:
         seeds = [item["clause"] for item in candidates]
         if seeds or action:
