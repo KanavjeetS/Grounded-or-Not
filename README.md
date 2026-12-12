@@ -6,7 +6,7 @@ Grounded or Not is a policy verification project for customer support AI. This r
 
 1. Open the [synthetic sample report](packages/core/grounded/sample_report.json) to see the structured output.
 2. Read the [labeled refund cases](eval/suites/refunds-canonical.yaml). They cover an invented shipping benefit, a dropped condition, and an incorrect deadline.
-3. Compare the labeled expectations to the verifier's actual verdicts. The current pipeline abstains on candidate claims and routes to human review. A failing synthetic gate is a visible limitation, not a production accuracy result.
+3. Compare the labeled expectations to the verifier's actual verdicts. The current pipeline abstains on most candidate claims and routes them to human review; factual support is limited to exact policy echoes and a narrowly scoped duration-subset rule. A failing synthetic gate is a visible limitation, not a production accuracy result.
 
 **Try the local CLI** with Python 3.12 and [uv](https://docs.astral.sh/uv/getting-started/installation/):
 
