@@ -36,6 +36,15 @@ def _positive_integer(name: str, value: str, maximum: int) -> int:
     return parsed
 
 
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate key in quota configuration.")
+        result[key] = value
+    return result
+
+
 def configured_request_quota() -> tuple[str, int, int, str, dict[str, int], dict[str, str], dict[str, int]] | None:
     """Return the external quota backend configuration, or disable quotas."""
     redis_url = os.environ.get("GROUNDED_API_QUOTA_REDIS_URL", "").strip()
@@ -75,10 +84,10 @@ def configured_request_quota() -> tuple[str, int, int, str, dict[str, int], dict
     route_costs: dict[str, int] = {}
     if raw_tier_limits and raw_tenant_tiers:
         try:
-            limits_value = json.loads(raw_tier_limits)
-            tenants_value = json.loads(raw_tenant_tiers)
-        except json.JSONDecodeError as error:
-            raise RuntimeError("API quota tier configuration must contain valid JSON objects.") from error
+            limits_value = json.loads(raw_tier_limits, object_pairs_hook=_unique_json_object)
+            tenants_value = json.loads(raw_tenant_tiers, object_pairs_hook=_unique_json_object)
+        except ValueError as error:
+            raise RuntimeError("API quota tier configuration must contain valid JSON objects with unique keys.") from error
         if (not isinstance(limits_value, dict) or not limits_value
                 or any(not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", name)
                        or type(limit) is not int or not 1 <= limit <= 1_000_000
@@ -93,9 +102,9 @@ def configured_request_quota() -> tuple[str, int, int, str, dict[str, int], dict
         tenant_tiers = tenants_value
     if raw_route_costs:
         try:
-            costs_value = json.loads(raw_route_costs)
-        except json.JSONDecodeError as error:
-            raise RuntimeError("GROUNDED_API_QUOTA_ROUTE_COSTS_JSON must contain a valid JSON object.") from error
+            costs_value = json.loads(raw_route_costs, object_pairs_hook=_unique_json_object)
+        except ValueError as error:
+            raise RuntimeError("GROUNDED_API_QUOTA_ROUTE_COSTS_JSON must contain a valid JSON object with unique keys.") from error
         if (not isinstance(costs_value, dict)
                 or any(not isinstance(path, str) or not re.fullmatch(r"/v1/[a-z0-9_/{}/-]+", path)
                        or type(cost) is not int or not 1 <= cost <= 1000
