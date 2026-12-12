@@ -19,8 +19,9 @@ import yaml
 
 from grounded.verifier import verify
 from grounded.evidence import close_evidence
-from grounded.policy import adjust_draft_clause_span, compile_text_policies, validate_draft_snapshot
+from grounded.policy import adjust_draft_clause_span, compile_text_policies, validate_draft_snapshot, validate_rules
 from grounded.rule_validation import validate_rule_set
+from grounded.source_citation_review import review_source_citations
 from grounded.evaluation import evaluate_gates, evaluate_suite
 from grounded.retrieval import search_index
 from grounded.retrieval_evaluation import evaluate_retrieval
@@ -1186,6 +1187,9 @@ def snapshot_diff(request: SnapshotDiffRequest) -> dict[str, Any]:
 def publication_readiness(request: PublicationReadinessRequest) -> dict[str, Any]:
     try:
         issues = validate_rule_set(request.snapshot, request.rules, as_of=request.as_of, for_publication=True)
+        citation_review = None
+        if not validate_rules(request.rules, request.snapshot):
+            citation_review = review_source_citations(request.snapshot, request.rules)
         return {
             "schema_version": "0.1",
             "snapshot_id": request.snapshot.get("snapshot_id"),
@@ -1193,6 +1197,7 @@ def publication_readiness(request: PublicationReadinessRequest) -> dict[str, Any
             "issues": issues,
             "reviewer_identities_authenticated": False,
             "signed_snapshot_published": False,
+            "source_citation_review": citation_review,
         }
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

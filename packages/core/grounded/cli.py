@@ -41,6 +41,7 @@ from grounded.published_claim_diagnostic import diagnose_published_claim_at, dia
 from grounded.replay import replay_report
 from grounded.active_policy import replay_resolved_publication
 from grounded.policy_diff import compare_snapshots
+from grounded.source_citation_review import review_source_citations
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
 from grounded.review_dataset import build_claim_evaluation_suite, inspect_review_dataset
 from grounded.factcg import FactCGScorer, benchmark_cases, validate_benchmark_cases
@@ -791,10 +792,26 @@ def validate_policy_rules(
         for issue in errors:
             typer.echo(issue, err=True)
         raise typer.Exit(2)
+    citation_review = review_source_citations(draft, rule_set)
     if for_publication:
         typer.echo("Publication readiness checks passed. This does not authenticate reviewer identities or publish a signed snapshot.")
     else:
         typer.echo("Rule structure, source references, and active precedence are valid. Review and publication are still required.")
+    typer.echo(
+        "Source citation inventory: "
+        f"{citation_review['fully_cited_clause_count']} fully cited, "
+        f"{citation_review['partially_cited_clause_count']} partially cited, "
+        f"{citation_review['uncited_clause_count']} uncited source clauses."
+    )
+    typer.echo("Citation spans do not prove that rules faithfully represent the policy or establish policy coverage.")
+    for clause_id in citation_review["partially_cited_clause_ids"]:
+        typer.echo(f"PARTIALLY CITED {clause_id}")
+    if citation_review["partially_cited_clause_ids_truncated"]:
+        typer.echo("Additional partially cited clauses were omitted from this report.")
+    for clause_id in citation_review["uncited_clause_ids"]:
+        typer.echo(f"UNCITED {clause_id}")
+    if citation_review["uncited_clause_ids_truncated"]:
+        typer.echo("Additional uncited clauses were omitted from this report.")
 
 
 @app.command("approval-message")

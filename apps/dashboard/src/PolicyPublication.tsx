@@ -7,11 +7,19 @@ import { apiErrorMessage, apiFetch } from './api';
 type JsonObject = Record<string, unknown>;
 type PreparedApproval = { bundle_hash: string; merkle_root: string; message_base64: string };
 type Publication = JsonObject & { publication_hash: string; bundle_hash: string; merkle_root: string };
+type SourceCitationReview = {
+  schema_version: '0.1'; method: 'rule_source_span_intersection'; source_clause_count: number;
+  fully_cited_clause_count: number; partially_cited_clause_count: number; uncited_clause_count: number;
+  partially_cited_clause_ids: string[]; partially_cited_clause_ids_truncated: boolean;
+  uncited_clause_ids: string[]; uncited_clause_ids_truncated: boolean;
+  citation_spans_structurally_valid: true; semantic_policy_coverage_verified: false;
+};
 type PublicationReadiness = {
   ready: boolean;
   issues: string[];
   reviewer_identities_authenticated: false;
   signed_snapshot_published: false;
+  source_citation_review: SourceCitationReview | null;
 };
 type PolicyTestCandidates = {
   generation_status: string;
@@ -389,7 +397,8 @@ export default function PolicyPublication() {
       const result = await request('/v1/publication-readiness', { snapshot, rules, ...(asOf ? { as_of: asOf } : {}) });
       if (typeof result.ready !== 'boolean' || !Array.isArray(result.issues)
         || result.issues.some(issue => typeof issue !== 'string')
-        || result.reviewer_identities_authenticated !== false || result.signed_snapshot_published !== false) {
+        || result.reviewer_identities_authenticated !== false || result.signed_snapshot_published !== false
+        || !(result.source_citation_review === null || isSourceCitationReview(result.source_citation_review))) {
         throw new Error('The API returned a readiness response that did not match the publication contract.');
       }
       if (current === readinessRequestId.current) setReadiness(result as PublicationReadiness);
@@ -770,6 +779,10 @@ export default function PolicyPublication() {
   const editableRules = Array.isArray(rules?.rules) ? rules.rules : null;
   const editableBindings = Array.isArray(rules?.claim_bindings) ? rules.claim_bindings : [];
   const editableClauses = Array.isArray(snapshot?.clauses) ? snapshot.clauses : null;
+  const sourceClauseText = (clauseId: string) => {
+    const clause = editableClauses?.find(item => isJsonObject(item) && item.clause_id === clauseId);
+    return isJsonObject(clause) && typeof clause.text === 'string' ? clause.text : null;
+  };
   const hasNestedEditorErrors = Object.values(ruleNestedErrors).some(Boolean);
 
   return <section className="card explorer policy-publication">
@@ -1064,6 +1077,12 @@ export default function PolicyPublication() {
         {readiness && <div className="evidence" role="status" aria-live="polite">
           <strong>{readiness.ready ? 'Policy content is ready for reviewer approval' : 'Policy content is not ready for publication'}</strong>
           {readiness.issues.length > 0 && <ul>{readiness.issues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul>}
+          {readiness.source_citation_review && <div><p className="sub">Source citation inventory: {readiness.source_citation_review.fully_cited_clause_count} fully cited, {readiness.source_citation_review.partially_cited_clause_count} partially cited, {readiness.source_citation_review.uncited_clause_count} uncited of {readiness.source_citation_review.source_clause_count} source clauses. “Fully cited” means rule citation spans cover the clause text; it does not mean rules faithfully represent the source or establish semantic policy coverage.</p>
+            {readiness.source_citation_review.partially_cited_clause_ids.map(clauseId => <p className="sub" key={`partial-${clauseId}`}><strong>Partially cited · {clauseId}</strong>{sourceClauseText(clauseId) && ` · ${sourceClauseText(clauseId)}`}</p>)}
+            {readiness.source_citation_review.uncited_clause_ids.map(clauseId => <p className="sub" key={`uncited-${clauseId}`}><strong>Uncited · {clauseId}</strong>{sourceClauseText(clauseId) && ` · ${sourceClauseText(clauseId)}`}</p>)}
+            {readiness.source_citation_review.partially_cited_clause_ids_truncated && <p className="sub">Additional partially cited clauses were omitted from this response.</p>}
+            {readiness.source_citation_review.uncited_clause_ids_truncated && <p className="sub">Additional uncited clauses were omitted from this response.</p>}
+          </div>}
           <p className="sub">This check validates policy content and rule readiness. Reviewer identity is not authenticated, and no signed publication has been created.</p>
         </div>}
         <button disabled={!snapshot || !rules || clauseSpanDirty || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedEditorErrors || busy || policyTestRunBusy || Boolean(policyTests?.cases.length && !policyTestRun?.publication_gate_passed)}>{compileBusy ? 'Compiling…' : busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
@@ -1154,4 +1173,19 @@ export default function PolicyPublication() {
       <p className="sub">All signers must be listed in every rule and claim phrase binding’s <code>review.by</code>. The keyring is trusted only because you supplied it; this prototype does not authenticate key ownership or manage rotation and revocation.</p>
     </div></div>
   </section>;
+}
+
+function isSourceCitationReview(value: unknown): value is SourceCitationReview {
+  if (!isJsonObject(value)) return false;
+  const counts = [value.source_clause_count, value.fully_cited_clause_count,
+    value.partially_cited_clause_count, value.uncited_clause_count];
+  return value.schema_version === '0.1' && value.method === 'rule_source_span_intersection' &&
+    counts.every(count => Number.isSafeInteger(count) && Number(count) >= 0) &&
+    Number(value.fully_cited_clause_count) + Number(value.partially_cited_clause_count) +
+      Number(value.uncited_clause_count) === Number(value.source_clause_count) &&
+    Array.isArray(value.partially_cited_clause_ids) && value.partially_cited_clause_ids.every(id => typeof id === 'string') &&
+    Array.isArray(value.uncited_clause_ids) && value.uncited_clause_ids.every(id => typeof id === 'string') &&
+    typeof value.partially_cited_clause_ids_truncated === 'boolean' &&
+    typeof value.uncited_clause_ids_truncated === 'boolean' &&
+    value.citation_spans_structurally_valid === true && value.semantic_policy_coverage_verified === false;
 }
