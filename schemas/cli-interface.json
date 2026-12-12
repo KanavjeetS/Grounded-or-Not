@@ -5379,7 +5379,8 @@
       "exit_codes": {
         "success": 0,
         "invalid_input": 2,
-        "failed_or_skipped_cases": 10
+        "failed_or_skipped_cases": 10,
+        "runtime_failure": 3
       }
     },
     {

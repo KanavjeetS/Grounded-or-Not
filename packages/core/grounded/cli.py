@@ -31,7 +31,7 @@ from grounded.zendesk_oauth import get_zendesk_access_token, login_zendesk, logo
 from grounded.freshdesk_source import download_freshdesk_articles
 from grounded.rule_analysis import analyze_rules
 from grounded.evidence import close_evidence
-from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
+from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit, validate_evaluation_response
 from grounded.retrieval import build_index, search_index
 from grounded.retrieval_evaluation import evaluate_retrieval
 from grounded.action_reasoning import analyze_action
@@ -1540,9 +1540,13 @@ def evaluate(
         result = evaluate_suite(suite_data)
         if gates:
             result["gates"] = evaluate_gates(result, load_yaml(gates.read_text(encoding="utf-8")))
+        validate_evaluation_response(result)
     except (OSError, UnicodeError, ValueError, TypeError, yaml.YAMLError) as error:
         typer.echo(f"Unable to evaluate suite: {error}", err=True)
         raise typer.Exit(2) from error
+    except RuntimeError as error:
+        typer.echo(f"Evaluation failed due to an internal response contract error: {error}", err=True)
+        raise typer.Exit(3) from error
     if format == "json":
         typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
     elif format == "junit":

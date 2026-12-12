@@ -22,7 +22,7 @@ from grounded.evidence import close_evidence
 from grounded.policy import adjust_draft_clause_span, compile_text_policies, validate_draft_snapshot, validate_rules
 from grounded.rule_validation import validate_rule_set
 from grounded.source_citation_review import review_source_citations
-from grounded.evaluation import evaluate_gates, evaluate_suite
+from grounded.evaluation import evaluate_gates, evaluate_suite, validate_evaluation_response
 from grounded.retrieval import search_index
 from grounded.retrieval_evaluation import evaluate_retrieval
 from grounded.action_reasoning import analyze_action
@@ -1429,6 +1429,7 @@ def evaluate(request: EvaluationRequest) -> dict[str, Any]:
         result = evaluate_suite(load_yaml(request.suite))
         if request.gates is not None:
             result["gates"] = evaluate_gates(result, load_yaml(request.gates))
+        validate_evaluation_response(result)
         return result
     except (ValueError, TypeError, yaml.YAMLError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

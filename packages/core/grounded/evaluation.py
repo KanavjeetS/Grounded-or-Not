@@ -1,7 +1,10 @@
 """Evaluate a verifier against labelled, answer-level regression cases."""
 
 from collections import Counter
+from functools import lru_cache
 from hashlib import sha256
+from importlib.resources import files
+import json
 import math
 from typing import Any
 from xml.etree import ElementTree
@@ -14,6 +17,22 @@ from grounded.verifier import PIPELINE_VERSION, verify
 
 ANSWER_VERDICTS = ["GROUNDED", "PARTIALLY_GROUNDED", "POLICY_VIOLATION", "NEEDS_REVIEW"]
 CLAIM_VERDICTS = ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "UNSUPPORTED", "OFF_TOPIC", "NOT_CHECKWORTHY", "ABSTAIN"]
+
+
+@lru_cache(maxsize=1)
+def _evaluation_response_validator() -> Draft202012Validator:
+    schema = json.loads(files("grounded").joinpath("evaluation-response.schema.json").read_text(encoding="utf-8"))
+    return Draft202012Validator(schema)
+
+
+def validate_evaluation_response(result: dict[str, Any]) -> None:
+    """Enforce the shared wire contract before returning CLI or API results."""
+    errors = sorted(_evaluation_response_validator().iter_errors(result),
+                    key=lambda error: list(map(str, error.absolute_path)))
+    if errors:
+        error = errors[0]
+        location = ".".join(map(str, error.absolute_path)) or "root"
+        raise RuntimeError(f"Generated evaluation response violates its contract at {location}: {error.message}")
 
 SUITE_SCHEMA = {
     "type": "object", "required": ["name", "policy", "cases"], "additionalProperties": False,
@@ -319,6 +338,7 @@ def evaluate_suite(suite: dict[str, Any]) -> dict[str, Any]:
             "claim_metrics": claim_results, "claim_metrics_by_domain": claim_results_by_domain}
     if "label_provenance" in suite:
         result["label_provenance"] = suite["label_provenance"]
+    validate_evaluation_response(result)
     return result
 
 
