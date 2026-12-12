@@ -8,6 +8,7 @@ type TenantIdentity = {
   auth_mode: 'local' | 'shared_key' | 'tenant_key';
   key_id: string;
   scopes: string[];
+  expires_at: string | null;
 };
 
 function isIdentity(value: unknown): value is TenantIdentity {
@@ -19,7 +20,9 @@ function isIdentity(value: unknown): value is TenantIdentity {
     && ['local', 'shared_key', 'tenant_key'].includes(String(identity.auth_mode))
     && typeof identity.key_id === 'string'
     && Array.isArray(identity.scopes)
-    && identity.scopes.every(scope => typeof scope === 'string');
+    && identity.scopes.every(scope => typeof scope === 'string')
+    && (identity.expires_at === null
+      || typeof identity.expires_at === 'string' && !Number.isNaN(Date.parse(identity.expires_at)));
 }
 
 export default function TenantAccess() {
@@ -35,6 +38,7 @@ export default function TenantAccess() {
     try {
       const response = await apiFetch('/v1/auth/identity');
       if (response.status === 401) {
+        setTenantBearerToken(null);
         setIdentity(null);
         setRequired(true);
         return;
@@ -97,7 +101,9 @@ export default function TenantAccess() {
   if (identity?.tenant_scoped) {
     return <div className="tenant-access-note" role="status">
       <span>Tenant: <strong>{identity.tenant_id}</strong></span>
+      <span>Key: <strong>{identity.key_id}</strong></span>
       <span>Scopes: {identity.scopes.length ? identity.scopes.join(', ') : 'identity only'}</span>
+      <span>Expires: {identity.expires_at ? new Date(identity.expires_at).toLocaleString() : 'no expiry'}</span>
       <button type="button" className="tenant-disconnect" disabled={busy} onClick={disconnect}>Disconnect</button>
     </div>;
   }

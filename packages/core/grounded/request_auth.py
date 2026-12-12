@@ -116,6 +116,7 @@ class APIKeyAuthMiddleware:
         tenant_id = "local"
         key_id = "local"
         scopes = frozenset({"api:admin"})
+        key_expires_at: datetime | None = None
         authenticated = self.api_key is None and not self.tenant_key_auth
         if self.tenant_key_auth and supplied_key and len(supplied_key) <= 512 and _API_KEY_PATTERN.fullmatch(credential):
             supplied_hash = hashlib.sha256(supplied_key).hexdigest()
@@ -127,6 +128,7 @@ class APIKeyAuthMiddleware:
                     tenant_id = configured_tenant_id
                     key_id = configured_key_id
                     scopes = configured_scopes
+                    key_expires_at = expires_at
                     authenticated = True
         elif self.api_key is not None and hmac.compare_digest(supplied_key, self.api_key):
             authenticated = True
@@ -145,7 +147,10 @@ class APIKeyAuthMiddleware:
             state = dict(scope.get("state", {}))
             auth_mode = "tenant_key" if self.tenant_key_auth else "shared_key" if self.api_key is not None else "local"
             state.update({"tenant_id": tenant_id, "tenant_scoped": self.tenant_key_auth,
-                          "api_key_id": key_id, "api_scopes": sorted(scopes), "auth_mode": auth_mode})
+                          "api_key_id": key_id, "api_scopes": sorted(scopes),
+                          "api_key_expires_at": key_expires_at.isoformat().replace("+00:00", "Z")
+                          if key_expires_at is not None else None,
+                          "auth_mode": auth_mode})
             scope["state"] = state
             await self.app(scope, receive, send)
             return
