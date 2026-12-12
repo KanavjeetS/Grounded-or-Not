@@ -24,6 +24,8 @@ services:
     environment:
       GROUNDED_POLICY_STORE_DIR: /var/lib/grounded/policies
       GROUNDED_POLICY_STORE_RESTORE_DIR: ${GROUNDED_POLICY_STORE_RESTORE_DIR:-/var/lib/grounded/policy-recovery}
+      GROUNDED_BATCH_STORE_DIR: /var/lib/grounded-batches
+      GROUNDED_BATCH_RETENTION_DAYS: ${GROUNDED_BATCH_RETENTION_DAYS:-14}
       GROUNDED_POLICY_STORE_LOCK_TIMEOUT_SECONDS: ${GROUNDED_POLICY_STORE_LOCK_TIMEOUT_SECONDS:-5}
       GROUNDED_MAX_REQUEST_BYTES: ${GROUNDED_MAX_REQUEST_BYTES:-16777216}
       GROUNDED_API_QUOTA_REDIS_URL: ${GROUNDED_API_QUOTA_REDIS_URL:-}
@@ -43,6 +45,7 @@ services:
       GROUNDED_API_KEY: ${GROUNDED_API_KEY:-}
     volumes:
       - policy-store:/var/lib/grounded
+      - batch-store:/var/lib/grounded-batches
     networks:
       - internal
     healthcheck:
@@ -190,3 +193,4 @@ networks:
 
 volumes:
   policy-store:
+  batch-store:

@@ -32,8 +32,8 @@ RUN apt-get update \
     && apt-get -y upgrade \
     && apt-get install -y --no-install-recommends python3.12-minimal libpython3.12-stdlib ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /var/lib/grounded/policies \
-    && chown -R 1001:0 /var/lib/grounded
+    && mkdir -p /var/lib/grounded/policies /var/lib/grounded-batches \
+    && chown -R 1001:0 /var/lib/grounded /var/lib/grounded-batches
 
 USER 1001:0
 EXPOSE 18091

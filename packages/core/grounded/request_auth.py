@@ -32,6 +32,7 @@ _ROUTE_SCOPES: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/v1/ensemble-diagnostic"): ("verification:run",),
     ("POST", "/v1/grounding-diagnostic"): ("verification:run",),
     ("POST", "/v1/replay"): ("verification:run",),
+    ("POST", "/v1/batches"): ("verification:run",),
     ("POST", "/v1/snapshot-diff"): ("policy:read",),
     ("POST", "/v1/publication-readiness"): ("policy:prepare",),
     ("POST", "/v1/approval-message"): ("policy:prepare",),
@@ -206,6 +207,10 @@ def _required_scopes(method: str, path: str) -> tuple[str, ...]:
         return ()
     if path in {"/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"}:
         return ("api:discover",)
+    if path.startswith("/v1/batches/") and method.upper() in {"GET", "POST", "DELETE"}:
+        return ("verification:run",)
+    if path == "/v1/batches" and method.upper() == "GET":
+        return ("verification:run",)
     return _ROUTE_SCOPES.get((method.upper(), path), ("api:admin",))
 
 

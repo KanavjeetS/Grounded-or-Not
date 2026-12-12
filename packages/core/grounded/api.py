@@ -1,11 +1,14 @@
 """Local development API for the shared verification pipeline."""
 
 from collections.abc import Callable, Coroutine
-from fastapi import FastAPI, HTTPException, Request
+import asyncio
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.routing import APIRoute
 from filelock import Timeout as PolicyStoreLockTimeout
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 from starlette.responses import JSONResponse, Response
+import json
+import logging
 import os
 import re
 from typing import Annotated, Any, Literal, cast
@@ -47,6 +50,7 @@ from grounded.request_ids import RequestIDMiddleware
 from grounded.response_security import NoStoreMiddleware
 from grounded.request_auth import APIKeyAuthMiddleware
 from grounded.telemetry import configure_telemetry, end_request_span, record_http_metrics, start_request_span
+from grounded import batch_jobs
 from pathlib import Path
 from time import perf_counter
 
@@ -362,7 +366,8 @@ class StrictJSONRoute(APIRoute):
             status_code: int | None = None
             try:
                 body = await request.body()
-                if body:
+                is_multipart = request.headers.get("content-type", "").lower().startswith("multipart/form-data")
+                if body and not is_multipart:
                     try:
                         load_json(body)
                     except (UnicodeError, ValueError) as error:
@@ -391,6 +396,10 @@ class StrictJSONRoute(APIRoute):
 
 
 app = FastAPI(title="Grounded local development API", version="0.1.0")
+logger = logging.getLogger("grounded.api")
+_BATCH_TASKS: set[asyncio.Task[None]] = set()
+_BATCH_WORKER = asyncio.Semaphore(1)
+_BATCH_RETENTION_TASK: asyncio.Task[None] | None = None
 _IDEMPOTENCY_CONFIG = configured_idempotency()
 app.add_middleware(RequestIdempotencyMiddleware, config=_IDEMPOTENCY_CONFIG)
 app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=configured_max_request_bytes())
@@ -402,6 +411,121 @@ app.router.route_class = StrictJSONRoute
 configure_telemetry(app)
 grounding_service = LocalGroundingService(os.environ.get("GROUNDED_FACTCG_MODEL_DIR"))
 nli_service = LocalNliService(os.environ.get("GROUNDED_NLI_MODEL_DIR"))
+
+
+def _batch_tenant_id(request: Request) -> str:
+    tenant_id = getattr(request.state, "tenant_id", None)
+    if not isinstance(tenant_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", tenant_id):
+        raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing or invalid.")
+    return tenant_id
+
+
+def _schedule_batch(batch_id: str, tenant_id: str) -> None:
+    if any(task.get_name() == batch_id for task in _BATCH_TASKS):
+        return
+    task = asyncio.create_task(_run_verification_batch(batch_id, tenant_id), name=batch_id)
+    _BATCH_TASKS.add(task)
+    task.add_done_callback(_batch_task_finished)
+
+
+def _batch_task_finished(task: asyncio.Task[None]) -> None:
+    _BATCH_TASKS.discard(task)
+    if not task.cancelled():
+        error = task.exception()
+        if error is not None:
+            logger.error("Durable verification batch worker failed (%s).", type(error).__name__)
+
+
+def _verify_batch_item(request_json: str) -> dict[str, Any]:
+    request = _validated_request(GroundedVerificationRequest.model_validate_json(request_json))
+    return verify(
+        request.answer,
+        request.policy_text(),
+        request.question,
+        customer_context=request.customer_context,
+        conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
+        use_tier_a=(request.use_tier_a_decomposer if request.use_tier_a_decomposer is not None
+                    else os.environ.get("GROUNDED_TIER_A_DECOMPOSER") == "1"),
+    )
+
+
+async def _run_verification_batch(batch_id: str, tenant_id: str) -> None:
+    async with _BATCH_WORKER:
+        try:
+            started = await asyncio.to_thread(batch_jobs.start_batch, batch_id, tenant_id)
+            if not started:
+                return
+            while True:
+                cancelled = await asyncio.to_thread(batch_jobs.batch_cancel_requested, batch_id, tenant_id)
+                if cancelled:
+                    await asyncio.to_thread(batch_jobs.finish_batch, batch_id, tenant_id)
+                    return
+                item = await asyncio.to_thread(batch_jobs.claim_next_item, batch_id, tenant_id)
+                if item is None:
+                    status = await asyncio.to_thread(batch_jobs.finish_batch, batch_id, tenant_id)
+                    if status == "queued":
+                        continue
+                    return
+                ordinal, request_json = item
+                try:
+                    report = await asyncio.to_thread(_verify_batch_item, request_json)
+                    result_json = json.dumps(report, ensure_ascii=False, separators=(",", ":"))
+                    await asyncio.to_thread(
+                        batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
+                        result_json=result_json, error_code=None,
+                    )
+                except HTTPException as error:
+                    await asyncio.to_thread(
+                        batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
+                        result_json=None, error_code=f"request_rejected_{error.status_code}",
+                    )
+                except Exception:
+                    logger.warning("Verification failed for one durable batch item.")
+                    await asyncio.to_thread(
+                        batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
+                        result_json=None, error_code="verification_failed",
+                    )
+        except asyncio.CancelledError:
+            raise
+        except batch_jobs.BatchStoreError:
+            logger.exception("Durable verification batch storage failed.")
+
+
+async def _recover_verification_batches() -> None:
+    global _BATCH_RETENTION_TASK
+    try:
+        pending = await asyncio.to_thread(batch_jobs.recover_pending_batches)
+    except batch_jobs.BatchStoreError:
+        # Batch storage is optional; an unset store leaves the rest of the API available.
+        return
+    for batch_id, tenant_id in pending:
+        _schedule_batch(batch_id, tenant_id)
+    if _BATCH_RETENTION_TASK is None or _BATCH_RETENTION_TASK.done():
+        _BATCH_RETENTION_TASK = asyncio.create_task(_batch_retention_loop(), name="grounded-batch-retention")
+
+
+async def _batch_retention_loop() -> None:
+    while True:
+        await asyncio.sleep(3600)
+        try:
+            await asyncio.to_thread(batch_jobs.purge_expired_batches)
+        except batch_jobs.BatchStoreError:
+            logger.warning("Durable batch retention cleanup failed.")
+
+
+async def _stop_verification_batches() -> None:
+    tasks_list = list(_BATCH_TASKS)
+    if _BATCH_RETENTION_TASK is not None:
+        tasks_list.append(_BATCH_RETENTION_TASK)
+    tasks = tuple(tasks_list)
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+app.router.on_startup.append(_recover_verification_batches)
+app.router.on_shutdown.append(_stop_verification_batches)
 
 
 @app.get("/health/live")
@@ -527,6 +651,128 @@ def verify_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except RuntimeError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+_MAX_BATCH_UPLOAD_BYTES = 8 * 1024 * 1024
+_MAX_BATCH_ITEMS = 500
+
+
+@app.post("/v1/batches", status_code=202)
+async def create_verification_batch(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
+    """Queue a bounded JSON Lines file for tenant-scoped verification."""
+    tenant_id = _batch_tenant_id(request)
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in {".jsonl", ".ndjson"}:
+        await file.close()
+        raise HTTPException(status_code=415, detail="Upload a .jsonl or .ndjson verification file.")
+    try:
+        payload = await file.read(_MAX_BATCH_UPLOAD_BYTES + 1)
+    finally:
+        await file.close()
+    if len(payload) > _MAX_BATCH_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="The JSON Lines file exceeds the 8 MiB batch limit.")
+    requests: list[str] = []
+    for line_number, line in enumerate(payload.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            item = GroundedVerificationRequest.model_validate(load_json(line))
+            validated = _validated_request(item)
+        except HTTPException as error:
+            raise HTTPException(
+                status_code=error.status_code,
+                detail=f"Verification request on JSON Lines line {line_number} is not supported.",
+            ) from error
+        except (UnicodeError, ValueError, TypeError):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid verification request on JSON Lines line {line_number}.",
+            ) from None
+        requests.append(validated.model_dump_json())
+        if len(requests) > _MAX_BATCH_ITEMS:
+            raise HTTPException(status_code=413, detail="A verification batch may contain at most 500 items.")
+    if not requests:
+        raise HTTPException(status_code=422, detail="The JSON Lines file contains no verification requests.")
+    try:
+        batch_id = await asyncio.to_thread(batch_jobs.create_batch, tenant_id, requests)
+        _schedule_batch(batch_id, tenant_id)
+        result = await asyncio.to_thread(batch_jobs.get_batch, batch_id, tenant_id)
+    except batch_jobs.BatchQueueFull as error:
+        raise HTTPException(status_code=429, detail=str(error), headers={"Retry-After": "5"}) from error
+    except batch_jobs.BatchStoreError as error:
+        raise HTTPException(status_code=503, detail=str(error), headers={"Retry-After": "1"}) from error
+    return result or {"batch_id": batch_id, "status": "queued", "total": len(requests)}
+
+
+@app.get("/v1/batches")
+def list_verification_batches(
+    request: Request,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100_000),
+) -> dict[str, Any]:
+    try:
+        return {"items": batch_jobs.list_batches(_batch_tenant_id(request), limit=limit, offset=offset)}
+    except batch_jobs.BatchStoreError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.get("/v1/batches/{batch_id}")
+def get_verification_batch(batch_id: str, request: Request) -> dict[str, Any]:
+    try:
+        result = batch_jobs.get_batch(batch_id, _batch_tenant_id(request))
+    except ValueError:
+        result = None
+    except batch_jobs.BatchStoreError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    if result is None:
+        raise HTTPException(status_code=404, detail="Verification batch not found.")
+    return result
+
+
+@app.get("/v1/batches/{batch_id}/items")
+def get_verification_batch_items(
+    batch_id: str,
+    request: Request,
+    limit: int = Query(default=10, ge=1, le=10),
+    offset: int = Query(default=0, ge=0, le=500),
+) -> dict[str, Any]:
+    try:
+        result = batch_jobs.batch_items(batch_id, _batch_tenant_id(request), limit=limit, offset=offset)
+    except ValueError:
+        result = None
+    except batch_jobs.BatchStoreError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    if result is None:
+        raise HTTPException(status_code=404, detail="Verification batch not found.")
+    return {"items": result, "offset": offset, "limit": limit}
+
+
+@app.post("/v1/batches/{batch_id}/cancel")
+def cancel_verification_batch(batch_id: str, request: Request) -> dict[str, Any]:
+    try:
+        result = batch_jobs.cancel_batch(batch_id, _batch_tenant_id(request))
+    except ValueError:
+        result = None
+    except batch_jobs.BatchStoreError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    if result is None:
+        raise HTTPException(status_code=404, detail="Verification batch not found.")
+    return result
+
+
+@app.delete("/v1/batches/{batch_id}", status_code=204)
+def delete_verification_batch(batch_id: str, request: Request) -> Response:
+    try:
+        result = batch_jobs.delete_batch(batch_id, _batch_tenant_id(request))
+    except ValueError:
+        result = None
+    except batch_jobs.BatchStoreError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    if result is None:
+        raise HTTPException(status_code=404, detail="Verification batch not found.")
+    if not result:
+        raise HTTPException(status_code=409, detail="Cancel or finish the verification batch before deleting it.")
+    return Response(status_code=204)
 
 
 @app.post("/v1/model-review")

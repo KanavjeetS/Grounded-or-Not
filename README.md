@@ -84,6 +84,26 @@ The API emits no telemetry by default. To export privacy-minimized traces over O
 
 Every API response, including errors and health probes, carries `Cache-Control: no-store` so browsers and HTTP intermediaries are instructed not to retain response bodies that may contain answers, policies, or evidence. This header does not replace access controls or server-side log and storage retention policies.
 
+### Durable batch verification
+
+The API accepts bounded JSON Lines files at `POST /v1/batches`; each nonblank line is one normal verification request using the shared request schema. The endpoint validates the complete upload before queueing it. Uploads are limited to 8 MiB and 500 requests, with at most eight queued or running batches per tenant and 128 globally. Batch creation, status, results, cancellation, listing, and deletion require `verification:run` for tenant-scoped credentials.
+
+```jsonl
+{"answer":"We can refund this item within 14 days.","policy_set":"Refunds are available within 14 days.","question":"What is the refund window?"}
+```
+
+```powershell
+curl.exe -H "Authorization: Bearer $env:GROUNDED_TOKEN" `
+  -F "file=@answers.jsonl" `
+  http://127.0.0.1:18080/v1/batches
+curl.exe -H "Authorization: Bearer $env:GROUNDED_TOKEN" `
+  http://127.0.0.1:18080/v1/batches/BATCH_ID
+curl.exe -H "Authorization: Bearer $env:GROUNDED_TOKEN" `
+  "http://127.0.0.1:18080/v1/batches/BATCH_ID/items?limit=10&offset=0"
+```
+
+Set `GROUNDED_BATCH_STORE_DIR` to an absolute writable directory on persistent storage to enable durable jobs. Docker Compose stores jobs on a dedicated named volume separate from policy data. The optional Helm integration is enabled with `api.batchJobs.enabled: true` and provisions a dedicated PVC. Requests and reports are stored in a tenant-scoped SQLite database for 14 days by default; set `GROUNDED_BATCH_RETENTION_DAYS` or `api.batchJobs.retentionDays` from 1 to 365. Retention cleanup removes only terminal jobs; `DELETE /v1/batches/{id}` deletes a terminal job from the active store sooner. Protect the batch volume with the same access controls and storage encryption used for policy data. Cancellation takes effect between requests, so an in-flight verification finishes before the batch stops. This first batch path uses the single API instance and persistent volume; helpdesk and object-storage connectors, webhooks, MCP Tasks, and distributed queue operation remain open.
+
 ### Shared API quotas
 
 For quotas shared across API workers, configure a Redis- or Valkey-compatible service. Limits are fixed-window request counts shared by all keys for the same tenant; the window starts at that tenant's first request after the prior window expires. Unauthenticated failures and public health probes are not counted. Requests above the limit receive `429` and `Retry-After`. The API fails closed with `503` if the configured quota service is unavailable. Leave both settings empty to disable quotas for local development.
@@ -337,7 +357,7 @@ Run it with the optional Compose profile and OIDC egress overlay:
 docker compose --profile mcp --env-file .env -f compose.yaml -f compose.oidc.yaml up --build -d mcp
 ```
 
-Set `GROUNDED_MCP_RESOURCE_URL` to the exact public `/mcp` URL. For the loopback Compose setup, use `http://127.0.0.1:18092/mcp`; external deployment requires HTTPS. Mount a read-only keyring directory through `GROUNDED_POLICY_KEYRINGS_DIR` with one `keyring.json` under each tenant ID directory, for example `policy-keyrings/acme/keyring.json`. The keyring verifies publication signatures; the tenant ID comes only from the validated OIDC token. The MCP service has no write, activation, or publish tools. The Helm chart can deploy MCP with projected tenant keyring Secrets and a dedicated TLS Ingress. When an OTLP endpoint is configured, the MCP service accepts W3C `traceparent` and exports low-cardinality HTTP spans without request content; leave endpoints unset to disable telemetry. Durable batch jobs, Tasks, and gateway guardrails remain open roadmap work.
+Set `GROUNDED_MCP_RESOURCE_URL` to the exact public `/mcp` URL. For the loopback Compose setup, use `http://127.0.0.1:18092/mcp`; external deployment requires HTTPS. Mount a read-only keyring directory through `GROUNDED_POLICY_KEYRINGS_DIR` with one `keyring.json` under each tenant ID directory, for example `policy-keyrings/acme/keyring.json`. The keyring verifies publication signatures; the tenant ID comes only from the validated OIDC token. The MCP service has no write, activation, or publish tools. The Helm chart can deploy MCP with projected tenant keyring Secrets and a dedicated TLS Ingress. When an OTLP endpoint is configured, the MCP service accepts W3C `traceparent` and exports low-cardinality HTTP spans without request content; leave endpoints unset to disable telemetry. Durable JSONL batch jobs are available through the API; MCP Tasks and gateway guardrails remain open roadmap work.
 
 ## Evaluate the verifier
 

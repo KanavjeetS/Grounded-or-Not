@@ -12,6 +12,14 @@ api:
   maxRequestBytes: 16777216
   policyStoreLockTimeoutSeconds: 5
   policyStoreRestoreDir: /var/lib/grounded/policy-recovery
+  batchJobs:
+    enabled: false
+    retentionDays: 14
+    persistence:
+      storageClassName: ""
+      accessModes:
+        - ReadWriteOnce
+      size: 10Gi
   backups:
     enabled: false
     schedule: "0 2 * * *"

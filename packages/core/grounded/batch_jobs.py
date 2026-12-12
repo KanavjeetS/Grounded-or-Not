@@ -1,0 +1,546 @@
+"""Tenant-scoped durable storage for bounded verification batches."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+import os
+from pathlib import Path
+import re
+import sqlite3
+from typing import Any
+from uuid import uuid4
+
+
+_TENANT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+_BATCH_ID = re.compile(r"[0-9a-f]{32}\Z")
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS verification_batches (
+    batch_id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('queued', 'running', 'succeeded', 'completed_with_errors', 'cancelled')),
+    total INTEGER NOT NULL CHECK(total > 0),
+    cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK(cancel_requested IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS verification_batches_tenant_created
+    ON verification_batches(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS verification_batches_completed
+    ON verification_batches(completed_at);
+CREATE TABLE IF NOT EXISTS verification_batch_items (
+    batch_id TEXT NOT NULL REFERENCES verification_batches(batch_id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL CHECK(ordinal > 0),
+    status TEXT NOT NULL CHECK(status IN ('queued', 'running', 'succeeded', 'failed')),
+    request_json TEXT NOT NULL,
+    result_json TEXT,
+    error_code TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(batch_id, ordinal)
+);
+"""
+
+
+class BatchStoreError(RuntimeError):
+    """The durable batch store is missing or unsafe to use."""
+
+
+class BatchQueueFull(RuntimeError):
+    """The tenant has reached the configured pending-batch limit."""
+
+
+_MAX_PENDING_BATCHES_PER_TENANT = 8
+_MAX_PENDING_BATCHES_GLOBAL = 128
+_MAX_RETAINED_BATCHES_PER_TENANT = 500
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def _database_path() -> Path:
+    configured = os.environ.get("GROUNDED_BATCH_STORE_DIR", "").strip()
+    if not configured:
+        raise BatchStoreError("Durable batch processing is not configured.")
+    base = Path(configured).expanduser()
+    if not base.is_absolute() or base.is_symlink():
+        raise BatchStoreError("GROUNDED_BATCH_STORE_DIR must be an absolute, non-symlink directory.")
+    try:
+        base.mkdir(parents=True, exist_ok=True, mode=0o700)
+        resolved_base = base.resolve(strict=True)
+        if os.name != "nt":
+            os.chmod(resolved_base, 0o700)
+    except OSError as error:
+        raise BatchStoreError("The durable batch store is unavailable.") from error
+    if not resolved_base.is_dir():
+        raise BatchStoreError("GROUNDED_BATCH_STORE_DIR must name a directory.")
+    database = resolved_base / "verification-batches.sqlite3"
+    if database.is_symlink():
+        raise BatchStoreError("The durable batch database must not be a symbolic link.")
+    return database
+
+
+def retention_days() -> int:
+    raw = os.environ.get("GROUNDED_BATCH_RETENTION_DAYS", "14").strip()
+    try:
+        days = int(raw)
+    except ValueError as error:
+        raise BatchStoreError("GROUNDED_BATCH_RETENTION_DAYS must be between 1 and 365.") from error
+    if not 1 <= days <= 365:
+        raise BatchStoreError("GROUNDED_BATCH_RETENTION_DAYS must be between 1 and 365.")
+    return days
+
+
+def _connect() -> sqlite3.Connection:
+    database = _database_path()
+    connection: sqlite3.Connection | None = None
+    try:
+        connection = sqlite3.connect(database, timeout=30, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 30000")
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA secure_delete = ON")
+        connection.execute("PRAGMA journal_mode = WAL")
+        connection.executescript(_SCHEMA)
+        if os.name != "nt":
+            os.chmod(database, 0o600)
+        return connection
+    except (OSError, sqlite3.Error) as error:
+        if connection is not None:
+            connection.close()
+        raise BatchStoreError("The durable batch store could not be opened.") from error
+
+
+def _purge_expired(connection: sqlite3.Connection, days: int) -> int:
+    cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="microseconds").replace(
+        "+00:00", "Z",
+    )
+    cursor = connection.execute(
+        "DELETE FROM verification_batches WHERE completed_at IS NOT NULL AND completed_at < ?",
+        (cutoff,),
+    )
+    return max(cursor.rowcount, 0)
+
+
+def _reclaim_deleted_storage(connection: sqlite3.Connection) -> None:
+    try:
+        checkpoint = connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        if checkpoint is not None and checkpoint[0] == 0:
+            connection.execute("VACUUM")
+    except sqlite3.Error:
+        # Logical deletion has committed; a later retention sweep can retry compaction.
+        return
+
+
+def purge_expired_batches() -> None:
+    connection = _connect()
+    try:
+        if _purge_expired(connection, retention_days()) > 0:
+            _reclaim_deleted_storage(connection)
+    finally:
+        connection.close()
+
+
+def _validate_owner(tenant_id: str) -> None:
+    if not isinstance(tenant_id, str) or not _TENANT_ID.fullmatch(tenant_id):
+        raise ValueError("A valid tenant identity is required for batch operations.")
+
+
+def _validate_batch_id(batch_id: str) -> None:
+    if not isinstance(batch_id, str) or not _BATCH_ID.fullmatch(batch_id):
+        raise ValueError("The batch ID is invalid.")
+
+
+def create_batch(tenant_id: str, requests: list[str]) -> str:
+    _validate_owner(tenant_id)
+    if not requests:
+        raise ValueError("A verification batch must contain at least one item.")
+    if len(requests) > 500:
+        raise ValueError("A verification batch may contain at most 500 items.")
+    batch_id = uuid4().hex
+    timestamp = _now()
+    connection = _connect()
+    try:
+        if _purge_expired(connection, retention_days()) > 0:
+            _reclaim_deleted_storage(connection)
+        connection.execute("BEGIN IMMEDIATE")
+        pending_for_tenant = connection.execute(
+            "SELECT COUNT(*) FROM verification_batches WHERE tenant_id = ? AND status IN ('queued', 'running')",
+            (tenant_id,),
+        ).fetchone()[0]
+        if pending_for_tenant >= _MAX_PENDING_BATCHES_PER_TENANT:
+            connection.rollback()
+            raise BatchQueueFull("This tenant already has eight queued or running batches.")
+        pending_global = connection.execute(
+            "SELECT COUNT(*) FROM verification_batches WHERE status IN ('queued', 'running')",
+        ).fetchone()[0]
+        if pending_global >= _MAX_PENDING_BATCHES_GLOBAL:
+            connection.rollback()
+            raise BatchQueueFull("The durable batch queue is at capacity.")
+        retained_for_tenant = connection.execute(
+            "SELECT COUNT(*) FROM verification_batches WHERE tenant_id = ?",
+            (tenant_id,),
+        ).fetchone()[0]
+        if retained_for_tenant >= _MAX_RETAINED_BATCHES_PER_TENANT:
+            connection.rollback()
+            raise BatchQueueFull("This tenant has reached its retained batch limit; delete completed batches to continue.")
+        connection.execute(
+            "INSERT INTO verification_batches(batch_id, tenant_id, status, total, created_at, updated_at) "
+            "VALUES (?, ?, 'queued', ?, ?, ?)",
+            (batch_id, tenant_id, len(requests), timestamp, timestamp),
+        )
+        connection.executemany(
+            "INSERT INTO verification_batch_items(batch_id, ordinal, status, request_json, updated_at) "
+            "VALUES (?, ?, 'queued', ?, ?)",
+            [(batch_id, index, value, timestamp) for index, value in enumerate(requests, start=1)],
+        )
+        connection.commit()
+        return batch_id
+    except sqlite3.Error as error:
+        connection.rollback()
+        raise BatchStoreError("The batch could not be saved durably.") from error
+    finally:
+        connection.close()
+
+
+def recover_pending_batches() -> list[tuple[str, str]]:
+    purge_expired_batches()
+    connection = _connect()
+    try:
+        timestamp = _now()
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            "UPDATE verification_batch_items SET status = 'queued', updated_at = ? "
+            "WHERE status = 'running' AND batch_id IN "
+            "(SELECT batch_id FROM verification_batches WHERE status = 'running')",
+            (timestamp,),
+        )
+        connection.execute(
+            "UPDATE verification_batches SET status = 'queued', updated_at = ? "
+            "WHERE status = 'running' AND cancel_requested = 0",
+            (timestamp,),
+        )
+        connection.execute(
+            "UPDATE verification_batches SET status = 'cancelled', updated_at = ?, completed_at = ? "
+            "WHERE status = 'running' AND cancel_requested = 1",
+            (timestamp, timestamp),
+        )
+        rows = connection.execute(
+            "SELECT batch_id, tenant_id FROM verification_batches WHERE status = 'queued' ORDER BY created_at",
+        ).fetchall()
+        connection.commit()
+        return [(str(row["batch_id"]), str(row["tenant_id"])) for row in rows]
+    except sqlite3.Error as error:
+        connection.rollback()
+        raise BatchStoreError("Pending batches could not be recovered.") from error
+    finally:
+        connection.close()
+
+
+def claim_next_item(batch_id: str, tenant_id: str) -> tuple[int, str] | None:
+    _validate_batch_id(batch_id)
+    _validate_owner(tenant_id)
+    connection = _connect()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        batch = connection.execute(
+            "SELECT status, cancel_requested FROM verification_batches WHERE batch_id = ? AND tenant_id = ?",
+            (batch_id, tenant_id),
+        ).fetchone()
+        if batch is None or batch["status"] != "running" or batch["cancel_requested"]:
+            connection.commit()
+            return None
+        item = connection.execute(
+            "SELECT ordinal, request_json FROM verification_batch_items "
+            "WHERE batch_id = ? AND status = 'queued' ORDER BY ordinal LIMIT 1",
+            (batch_id,),
+        ).fetchone()
+        if item is None:
+            connection.commit()
+            return None
+        timestamp = _now()
+        connection.execute(
+            "UPDATE verification_batch_items SET status = 'running', updated_at = ? WHERE batch_id = ? AND ordinal = ?",
+            (timestamp, batch_id, item["ordinal"]),
+        )
+        connection.execute(
+            "UPDATE verification_batches SET updated_at = ? WHERE batch_id = ?",
+            (timestamp, batch_id),
+        )
+        connection.commit()
+        return int(item["ordinal"]), str(item["request_json"])
+    except sqlite3.Error as error:
+        connection.rollback()
+        raise BatchStoreError("The next batch item could not be claimed.") from error
+    finally:
+        connection.close()
+
+
+def start_batch(batch_id: str, tenant_id: str) -> bool:
+    _validate_batch_id(batch_id)
+    _validate_owner(tenant_id)
+    connection = _connect()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT status, cancel_requested FROM verification_batches WHERE batch_id = ? AND tenant_id = ?",
+            (batch_id, tenant_id),
+        ).fetchone()
+        if row is None or row["status"] != "queued":
+            connection.commit()
+            return False
+        timestamp = _now()
+        if row["cancel_requested"]:
+            connection.execute(
+                "UPDATE verification_batches SET status = 'cancelled', updated_at = ?, completed_at = ? "
+                "WHERE batch_id = ? AND tenant_id = ?",
+                (timestamp, timestamp, batch_id, tenant_id),
+            )
+            connection.commit()
+            return False
+        cursor = connection.execute(
+            "UPDATE verification_batches SET status = 'running', updated_at = ? "
+            "WHERE batch_id = ? AND tenant_id = ? AND status = 'queued'",
+            (timestamp, batch_id, tenant_id),
+        )
+        connection.commit()
+        return cursor.rowcount == 1
+    except sqlite3.Error as error:
+        connection.rollback()
+        raise BatchStoreError("The batch could not be started.") from error
+    finally:
+        connection.close()
+
+
+def batch_cancel_requested(batch_id: str, tenant_id: str) -> bool:
+    _validate_batch_id(batch_id)
+    _validate_owner(tenant_id)
+    connection = _connect()
+    try:
+        row = connection.execute(
+            "SELECT cancel_requested FROM verification_batches WHERE batch_id = ? AND tenant_id = ?",
+            (batch_id, tenant_id),
+        ).fetchone()
+        return row is None or bool(row["cancel_requested"])
+    except sqlite3.Error as error:
+        raise BatchStoreError("The batch cancellation state could not be read.") from error
+    finally:
+        connection.close()
+
+
+def record_item_result(
+    batch_id: str,
+    tenant_id: str,
+    ordinal: int,
+    *,
+    result_json: str | None,
+    error_code: str | None,
+) -> None:
+    _validate_batch_id(batch_id)
+    _validate_owner(tenant_id)
+    status = "succeeded" if result_json is not None else "failed"
+    connection = _connect()
+    try:
+        cursor = connection.execute(
+            "UPDATE verification_batch_items SET status = ?, result_json = ?, error_code = ?, updated_at = ? "
+            "WHERE batch_id = ? AND ordinal = ? AND status = 'running' "
+            "AND batch_id IN (SELECT batch_id FROM verification_batches WHERE tenant_id = ?)",
+            (status, result_json, error_code, _now(), batch_id, ordinal, tenant_id),
+        )
+        if cursor.rowcount == 0:
+            raise BatchStoreError("The batch item state changed before its result was recorded.")
+    except sqlite3.Error as error:
+        raise BatchStoreError("The batch item result could not be saved.") from error
+    finally:
+        connection.close()
+
+
+def finish_batch(batch_id: str, tenant_id: str) -> str:
+    _validate_batch_id(batch_id)
+    _validate_owner(tenant_id)
+    connection = _connect()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        batch = connection.execute(
+            "SELECT status, cancel_requested FROM verification_batches WHERE batch_id = ? AND tenant_id = ?",
+            (batch_id, tenant_id),
+        ).fetchone()
+        if batch is None:
+            raise BatchStoreError("The batch disappeared before it could be finalized.")
+        if batch["cancel_requested"]:
+            status = "cancelled"
+        else:
+            failed = connection.execute(
+                "SELECT COUNT(*) FROM verification_batch_items WHERE batch_id = ? AND status = 'failed'",
+                (batch_id,),
+            ).fetchone()[0]
+            pending = connection.execute(
+                "SELECT COUNT(*) FROM verification_batch_items WHERE batch_id = ? AND status IN ('queued', 'running')",
+                (batch_id,),
+            ).fetchone()[0]
+            status = "completed_with_errors" if failed else "succeeded"
+            if pending:
+                status = "queued"
+        timestamp = _now()
+        completed_at = timestamp if status in {"cancelled", "succeeded", "completed_with_errors"} else None
+        connection.execute(
+            "UPDATE verification_batches SET status = ?, updated_at = ?, completed_at = ? "
+            "WHERE batch_id = ? AND tenant_id = ?",
+            (status, timestamp, completed_at, batch_id, tenant_id),
+        )
+        connection.commit()
+        return status
+    except sqlite3.Error as error:
+        connection.rollback()
+        raise BatchStoreError("The batch could not be finalized.") from error
+    finally:
+        connection.close()
+
+
+def delete_batch(batch_id: str, tenant_id: str) -> bool | None:
+    _validate_batch_id(batch_id)
+    _validate_owner(tenant_id)
+    connection = _connect()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT status FROM verification_batches WHERE batch_id = ? AND tenant_id = ?",
+            (batch_id, tenant_id),
+        ).fetchone()
+        if row is None:
+            connection.commit()
+            return None
+        if row["status"] in {"queued", "running"}:
+            connection.rollback()
+            return False
+        connection.execute(
+            "DELETE FROM verification_batches WHERE batch_id = ? AND tenant_id = ?",
+            (batch_id, tenant_id),
+        )
+        connection.commit()
+        _reclaim_deleted_storage(connection)
+        return True
+    except sqlite3.Error as error:
+        connection.rollback()
+        raise BatchStoreError("The batch could not be deleted.") from error
+    finally:
+        connection.close()
+
+
+def cancel_batch(batch_id: str, tenant_id: str) -> dict[str, Any] | None:
+    _validate_batch_id(batch_id)
+    _validate_owner(tenant_id)
+    connection = _connect()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT status FROM verification_batches WHERE batch_id = ? AND tenant_id = ?",
+            (batch_id, tenant_id),
+        ).fetchone()
+        if row is None:
+            connection.commit()
+            return None
+        status = str(row["status"])
+        timestamp = _now()
+        if status == "queued":
+            status = "cancelled"
+            connection.execute(
+                "UPDATE verification_batches SET status = 'cancelled', cancel_requested = 1, "
+                "updated_at = ?, completed_at = ? WHERE batch_id = ? AND tenant_id = ?",
+                (timestamp, timestamp, batch_id, tenant_id),
+            )
+        elif status == "running":
+            connection.execute(
+                "UPDATE verification_batches SET cancel_requested = 1, updated_at = ? "
+                "WHERE batch_id = ? AND tenant_id = ?",
+                (timestamp, batch_id, tenant_id),
+            )
+        connection.commit()
+        return get_batch(batch_id, tenant_id)
+    except sqlite3.Error as error:
+        connection.rollback()
+        raise BatchStoreError("The batch could not be cancelled.") from error
+    finally:
+        connection.close()
+
+
+def get_batch(batch_id: str, tenant_id: str) -> dict[str, Any] | None:
+    _validate_batch_id(batch_id)
+    _validate_owner(tenant_id)
+    connection = _connect()
+    try:
+        row = connection.execute(
+            "SELECT batch_id, status, total, cancel_requested, created_at, updated_at, completed_at "
+            "FROM verification_batches WHERE batch_id = ? AND tenant_id = ?",
+            (batch_id, tenant_id),
+        ).fetchone()
+        if row is None:
+            return None
+        counts = connection.execute(
+            "SELECT status, COUNT(*) AS count FROM verification_batch_items WHERE batch_id = ? GROUP BY status",
+            (batch_id,),
+        ).fetchall()
+        progress = {str(item["status"]): int(item["count"]) for item in counts}
+        return {
+            "batch_id": str(row["batch_id"]), "status": str(row["status"]), "total": int(row["total"]),
+            "succeeded": progress.get("succeeded", 0), "failed": progress.get("failed", 0),
+            "pending": progress.get("queued", 0), "running": progress.get("running", 0),
+            "cancel_requested": bool(row["cancel_requested"]), "created_at": str(row["created_at"]),
+            "updated_at": str(row["updated_at"]), "completed_at": row["completed_at"],
+        }
+    except sqlite3.Error as error:
+        raise BatchStoreError("The batch status could not be read.") from error
+    finally:
+        connection.close()
+
+
+def list_batches(tenant_id: str, *, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
+    _validate_owner(tenant_id)
+    connection = _connect()
+    try:
+        rows = connection.execute(
+            "SELECT batch_id FROM verification_batches WHERE tenant_id = ? "
+            "ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            (tenant_id, limit, offset),
+        ).fetchall()
+        return [summary for row in rows if (summary := get_batch(str(row["batch_id"]), tenant_id)) is not None]
+    except sqlite3.Error as error:
+        raise BatchStoreError("The batch list could not be read.") from error
+    finally:
+        connection.close()
+
+
+def batch_items(batch_id: str, tenant_id: str, *, limit: int = 20, offset: int = 0) -> list[dict[str, Any]] | None:
+    _validate_batch_id(batch_id)
+    _validate_owner(tenant_id)
+    connection = _connect()
+    try:
+        exists = connection.execute(
+            "SELECT 1 FROM verification_batches WHERE batch_id = ? AND tenant_id = ?",
+            (batch_id, tenant_id),
+        ).fetchone()
+        if exists is None:
+            return None
+        rows = connection.execute(
+            "SELECT ordinal, status, result_json, error_code, updated_at FROM verification_batch_items "
+            "WHERE batch_id = ? ORDER BY ordinal LIMIT ? OFFSET ?",
+            (batch_id, limit, offset),
+        ).fetchall()
+        return [
+            {
+                "ordinal": int(row["ordinal"]), "status": str(row["status"]),
+                "report": load_json_text(row["result_json"]) if row["result_json"] is not None else None,
+                "error_code": row["error_code"], "updated_at": str(row["updated_at"]),
+            }
+            for row in rows
+        ]
+    except sqlite3.Error as error:
+        raise BatchStoreError("The batch results could not be read.") from error
+    finally:
+        connection.close()
+
+
+def load_json_text(value: str) -> Any:
+    import json
+
+    return json.loads(value)

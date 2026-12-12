@@ -42,6 +42,12 @@
 {{- if and .Values.mcp.enabled (not .Values.api.persistence.enabled) -}}
 {{- fail "mcp.enabled requires api.persistence.enabled so the signed policy store is shared" -}}
 {{- end -}}
+{{- if or (lt (int .Values.api.batchJobs.retentionDays) 1) (gt (int .Values.api.batchJobs.retentionDays) 365) -}}
+{{- fail "api.batchJobs.retentionDays must be between 1 and 365" -}}
+{{- end -}}
+{{- if or (empty .Values.api.batchJobs.persistence.accessModes) (empty .Values.api.batchJobs.persistence.size) -}}
+{{- fail "api.batchJobs.persistence requires accessModes and a storage size" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -102,6 +108,12 @@ spec:
               value: {{ .Values.api.maxRequestBytes | quote }}
             - name: GROUNDED_POLICY_STORE_LOCK_TIMEOUT_SECONDS
               value: {{ .Values.api.policyStoreLockTimeoutSeconds | quote }}
+            {{- if .Values.api.batchJobs.enabled }}
+            - name: GROUNDED_BATCH_STORE_DIR
+              value: /var/lib/grounded-batches
+            - name: GROUNDED_BATCH_RETENTION_DAYS
+              value: {{ .Values.api.batchJobs.retentionDays | quote }}
+            {{- end }}
             {{- if gt (int .Values.api.quota.maxRequestsPerWindow) 0 }}
             - name: GROUNDED_API_QUOTA_REDIS_URL
               valueFrom:
@@ -177,6 +189,10 @@ spec:
           volumeMounts:
             - name: policy-store
               mountPath: /var/lib/grounded
+            {{- if .Values.api.batchJobs.enabled }}
+            - name: batch-store
+              mountPath: /var/lib/grounded-batches
+            {{- end }}
             - name: tmp
               mountPath: /tmp
       volumes:
@@ -187,6 +203,11 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- if .Values.api.batchJobs.enabled }}
+        - name: batch-store
+          persistentVolumeClaim:
+            claimName: {{ include "grounded-or-not.fullname" . }}-batches
+        {{- end }}
         - name: tmp
           emptyDir:
             medium: Memory

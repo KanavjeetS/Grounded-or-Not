@@ -32,6 +32,7 @@ REQUIRED_FILES = {
     "grounded/client.py",
     "grounded/request_ids.py",
     "grounded/request_auth.py",
+    "grounded/batch_jobs.py",
     "grounded/telemetry.py",
     "grounded_mcp/__init__.py",
     "grounded_mcp/server.py",
@@ -285,7 +286,7 @@ def main() -> int:
     if claim_diagnostic_schema_bytes != repository_claim_diagnostic_schema or claim_diagnostic_schema_bytes != packaged_claim_diagnostic_schema:
         print("The packaged claim diagnostic schema differs from the shared or core package contract.", file=sys.stderr)
         return 1
-    print(f"{wheels[0].name} contains the CLI contract, action-analysis and policy-test contracts, OAuth-protected MCP server, HTTP request IDs, opt-in telemetry hooks, and Python SDK.")
+            print(f"{wheels[0].name} contains the CLI contract, policy artifacts, durable batch store, OAuth-protected MCP server, HTTP request IDs, opt-in telemetry hooks, and Python SDK.")
     return 0
 
 
