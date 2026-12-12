@@ -149,6 +149,67 @@ export default function PolicyPublication() {
     setRuleNestedDrafts({}); setRuleNestedErrors({});
   }
 
+  function updateBinding(index: number, field: string, value: unknown) {
+    if (!rules || !Array.isArray(rules.claim_bindings)) return;
+    const next = JSON.parse(JSON.stringify(rules)) as JsonObject;
+    const bindings = next.claim_bindings as unknown[];
+    const binding = bindings[index];
+    if (!isJsonObject(binding)) return;
+    binding[field] = value;
+    updateDraft('rules', JSON.stringify(next, null, 2));
+  }
+
+  function updateBindingClaim(index: number, field: string, value: unknown) {
+    if (!rules || !Array.isArray(rules.claim_bindings)) return;
+    const next = JSON.parse(JSON.stringify(rules)) as JsonObject;
+    const binding = (next.claim_bindings as unknown[])[index];
+    if (!isJsonObject(binding)) return;
+    const claim = isJsonObject(binding.claim) ? binding.claim : {};
+    claim[field] = value;
+    binding.claim = claim;
+    updateDraft('rules', JSON.stringify(next, null, 2));
+  }
+
+  function addBinding() {
+    if (!rules) return;
+    const next = JSON.parse(JSON.stringify(rules)) as JsonObject;
+    const bindings = Array.isArray(next.claim_bindings) ? next.claim_bindings : [];
+    bindings.push({
+      binding_id: `phrase-${bindings.length + 1}`, phrase: '',
+      claim: { subject: '', action: '', object: '', conditions: [] },
+      registry: { conditions: [], exception_ids: [] }, review: { status: 'proposed', by: [] },
+    });
+    next.claim_bindings = bindings;
+    updateDraft('rules', JSON.stringify(next, null, 2));
+    setRuleNestedDrafts({}); setRuleNestedErrors({});
+  }
+
+  function removeBinding(index: number) {
+    if (!rules || !Array.isArray(rules.claim_bindings)) return;
+    const next = JSON.parse(JSON.stringify(rules)) as JsonObject;
+    (next.claim_bindings as unknown[]).splice(index, 1);
+    updateDraft('rules', JSON.stringify(next, null, 2));
+    setRuleNestedDrafts({}); setRuleNestedErrors({});
+  }
+
+  function editNestedBindingField(index: number, field: 'conditions' | 'registry', source: string) {
+    const key = `binding:${index}:${field}`;
+    setRuleNestedDrafts(previous => ({ ...previous, [key]: source }));
+    readinessRequestId.current += 1;
+    setReadiness(null); setReadinessBusy(false); setReadinessError('');
+    setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
+    try {
+      const value: unknown = parseJsonStrict(source);
+      const validShape = field === 'registry' ? isJsonObject(value) : Array.isArray(value);
+      if (!validShape) throw new Error(field === 'registry' ? 'Expected a JSON object.' : 'Expected a JSON array.');
+      if (field === 'registry') updateBinding(index, field, value);
+      else updateBindingClaim(index, field, value);
+      setRuleNestedErrors(previous => ({ ...previous, [key]: '' }));
+    } catch (cause) {
+      if (cause instanceof Error) setRuleNestedErrors(previous => ({ ...previous, [key]: cause.message }));
+    }
+  }
+
   function editNestedRuleField(index: number, field: string, source: string) {
     const key = `${index}:${field}`;
     setRuleNestedDrafts(previous => ({ ...previous, [key]: source }));
@@ -170,7 +231,7 @@ export default function PolicyPublication() {
   }
 
   async function checkReadiness() {
-    if (!snapshot || !rules || draftErrors.snapshot || draftErrors.rules || hasNestedRuleErrors) return;
+    if (!snapshot || !rules || draftErrors.snapshot || draftErrors.rules || hasNestedEditorErrors) return;
     const current = ++readinessRequestId.current;
     setReadiness(null); setReadinessError(''); setReadinessBusy(true);
     try {
@@ -454,7 +515,8 @@ export default function PolicyPublication() {
   }
 
   const editableRules = Array.isArray(rules?.rules) ? rules.rules : null;
-  const hasNestedRuleErrors = Object.values(ruleNestedErrors).some(Boolean);
+  const editableBindings = Array.isArray(rules?.claim_bindings) ? rules.claim_bindings : [];
+  const hasNestedEditorErrors = Object.values(ruleNestedErrors).some(Boolean);
 
   return <section className="card explorer policy-publication">
     <p className="eyebrow">POLICY STUDIO · APPROVAL</p><h2>Prepare and verify publication</h2>
@@ -480,7 +542,7 @@ export default function PolicyPublication() {
                 setRuleEditorMode(mode => mode === 'guided' ? 'json' : 'guided');
                 setRuleNestedDrafts({}); setRuleNestedErrors({});
               }}>{ruleEditorMode === 'guided' ? 'Edit raw rules JSON' : 'Use guided rule fields'}</button>
-              {ruleEditorMode === 'guided' && editableRules && <button type="button" disabled={hasNestedRuleErrors} onClick={addRule}>Add rule</button>}
+              {ruleEditorMode === 'guided' && editableRules && <button type="button" disabled={hasNestedEditorErrors} onClick={addRule}>Add rule</button>}
             </div>
             {ruleEditorMode === 'json' || !rules ? <>
               <label htmlFor="publication-rules-editor">EDIT RULES JSON</label>
@@ -540,14 +602,69 @@ export default function PolicyPublication() {
                       {nestedInput('source', 'SOURCE POINTERS', [])}
                     </div>
                   </details>
-                  <button type="button" className="secondary" disabled={hasNestedRuleErrors} onClick={() => removeRule(index)}>Remove rule</button>
+                  <button type="button" className="secondary" disabled={hasNestedEditorErrors} onClick={() => removeRule(index)}>Remove rule</button>
                 </fieldset>;
               })}
               {editableRules.length === 0 && <p className="sub">No rules yet. Add a rule or switch to raw JSON to edit the ontology and claim bindings.</p>}
-              {Array.isArray(rules?.claim_bindings) && rules.claim_bindings.length > 0 && <p className="sub">{rules.claim_bindings.length} claim phrase binding(s) are preserved. Edit ontology and bindings in raw JSON mode.</p>}
+              {rules && <section className="guided-binding-list" aria-label="Guided claim phrase bindings">
+                <div className="rule-editor-toolbar"><h3>Claim phrase bindings</h3><button type="button" disabled={hasNestedEditorErrors} onClick={addBinding}>Add claim phrase binding</button></div>
+                <p className="sub">A binding maps one exact answer phrase to a structured claim and required-facts registry. Each binding needs independent reviewer approval.</p>
+                {editableBindings.map((item, index) => {
+                  const binding = isJsonObject(item) ? item : {};
+                  const claim = isJsonObject(binding.claim) ? binding.claim : {};
+                  const review = isJsonObject(binding.review) ? binding.review : {};
+                  const bindingId = typeof binding.binding_id === 'string' ? binding.binding_id : `Binding ${index + 1}`;
+                  const bindingTextInput = (field: string, label: string, value: unknown, placeholder: string, onChange: (value: string) => void) => <div className="guided-rule-field">
+                    <label htmlFor={`binding-${index}-${field}`}>{label}</label>
+                    <input id={`binding-${index}-${field}`} value={typeof value === 'string' ? value : ''} placeholder={placeholder} onChange={event => onChange(event.target.value)} />
+                  </div>;
+                  const bindingNestedInput = (field: 'conditions' | 'registry', label: string, value: unknown, defaultValue: unknown) => {
+                    const key = `binding:${index}:${field}`;
+                    const source = ruleNestedDrafts[key] ?? JSON.stringify(value ?? defaultValue, null, 2);
+                    return <div className="guided-rule-field guided-rule-wide">
+                      <label htmlFor={`binding-${index}-${field}`}>{label} JSON</label>
+                      <textarea id={`binding-${index}-${field}`} value={source} rows={3} spellCheck={false} aria-invalid={Boolean(ruleNestedErrors[key])} aria-describedby={ruleNestedErrors[key] ? `binding-${index}-${field}-error` : undefined} onChange={event => editNestedBindingField(index, field, event.target.value)} />
+                      {ruleNestedErrors[key] && <span id={`binding-${index}-${field}-error`} className="error" role="alert">{ruleNestedErrors[key]}</span>}
+                    </div>;
+                  };
+                  return <fieldset className="guided-rule" key={`${index}-${bindingId}`}>
+                    <legend>{bindingId}</legend>
+                    <div className="guided-rule-fields">
+                      {bindingTextInput('binding_id', 'BINDING ID', binding.binding_id, 'refunds/refund-window-v1', value => updateBinding(index, 'binding_id', value))}
+                      <div className="guided-rule-field guided-rule-wide">
+                        <label htmlFor={`binding-${index}-phrase`}>EXACT ANSWER PHRASE</label>
+                        <textarea id={`binding-${index}-phrase`} value={typeof binding.phrase === 'string' ? binding.phrase : ''} rows={2} maxLength={2000} onChange={event => updateBinding(index, 'phrase', event.target.value)} />
+                      </div>
+                      {bindingTextInput('subject', 'CLAIM SUBJECT', claim.subject, 'customer', value => updateBindingClaim(index, 'subject', value))}
+                      {bindingTextInput('action', 'CLAIM ACTION', claim.action, 'receive_refund', value => updateBindingClaim(index, 'action', value))}
+                      {bindingTextInput('object', 'CLAIM OBJECT', claim.object, 'item', value => updateBindingClaim(index, 'object', value))}
+                      <div className="guided-rule-field">
+                        <label htmlFor={`binding-${index}-review-status`}>REVIEW STATUS</label>
+                        <select id={`binding-${index}-review-status`} value={typeof review.status === 'string' ? review.status : ''} onChange={event => updateBinding(index, 'review', { ...review, status: event.target.value })}>
+                          <option value="proposed">proposed</option><option value="approved">approved</option><option value="rejected">rejected</option>
+                        </select>
+                      </div>
+                      <div className="guided-rule-field guided-rule-wide">
+                        <label htmlFor={`binding-${index}-reviewers`}>REVIEWER IDS (COMMA SEPARATED)</label>
+                        <input id={`binding-${index}-reviewers`} value={Array.isArray(review.by) ? review.by.filter(value => typeof value === 'string').join(', ') : ''} onChange={event => updateBinding(index, 'review', { ...review, by: event.target.value.split(',').map(value => value.trim()).filter(Boolean) })} placeholder="reviewer-a, reviewer-b" />
+                      </div>
+                    </div>
+                    <details className="guided-rule-advanced">
+                      <summary>Claim conditions and required-facts registry</summary>
+                      <div className="guided-rule-fields">
+                        {bindingNestedInput('conditions', 'CLAIM CONDITIONS', claim.conditions, [])}
+                        {bindingNestedInput('registry', 'REQUIRED-FACTS REGISTRY', binding.registry, { conditions: [], exception_ids: [] })}
+                      </div>
+                    </details>
+                    <button type="button" className="secondary" disabled={hasNestedEditorErrors} onClick={() => removeBinding(index)}>Remove binding</button>
+                  </fieldset>;
+                })}
+                {editableBindings.length === 0 && <p className="sub">No phrase bindings yet. Add one after the rule scope and required facts have been reviewed.</p>}
+                <p className="sub">Ontology values remain editable in raw JSON mode.</p>
+              </section>}
             </div> : <p className="error" role="alert">The rules property must be an array. Switch to raw JSON to correct the draft.</p>}
             {draftErrors.rules && <p id="publication-rules-error" className="error" role="alert">Rules JSON: {draftErrors.rules}</p>}
-            <button type="button" disabled={!rules || hasNestedRuleErrors} onClick={() => downloadDraft('rules')}>Download rules draft</button>
+            <button type="button" disabled={!rules || hasNestedEditorErrors} onClick={() => downloadDraft('rules')}>Download rules draft</button>
           </div>
         </div>
         <label htmlFor="publication-as-of">POLICY EFFECTIVE DATE (OPTIONAL)</label>
@@ -555,7 +672,7 @@ export default function PolicyPublication() {
           readinessRequestId.current += 1; setReadiness(null); setReadinessBusy(false); setReadinessError('');
           setAsOf(event.target.value); setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
         }} />
-        <button type="button" disabled={!snapshot || !rules || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedRuleErrors || readinessBusy || busy} onClick={checkReadiness}>
+        <button type="button" disabled={!snapshot || !rules || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedEditorErrors || readinessBusy || busy} onClick={checkReadiness}>
           {readinessBusy ? 'Checking readiness…' : 'Check publication readiness'}
         </button>
         {readinessError && <p className="error" role="alert">{readinessError}</p>}
@@ -564,7 +681,7 @@ export default function PolicyPublication() {
           {readiness.issues.length > 0 && <ul>{readiness.issues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul>}
           <p className="sub">This check validates policy content and rule readiness. Reviewer identity is not authenticated, and no signed publication has been created.</p>
         </div>}
-        <button disabled={!snapshot || !rules || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedRuleErrors || busy}>{busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
+        <button disabled={!snapshot || !rules || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedEditorErrors || busy}>{busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
       </form>
       {prepared && <div className="evidence" aria-live="polite"><span>SHA-256 POLICY BUNDLE · {prepared.bundle_hash}</span>
         <p className="sub">Signed Merkle root · {prepared.merkle_root}</p>

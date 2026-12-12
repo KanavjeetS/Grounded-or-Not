@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 
 const snapshot = { snapshot_id: 'refunds@draft', clauses: [{ clause_id: 'refunds.txt/1#c1' }] };
 const rules = { rules: [{ rule_id: 'refunds/R-4.2' }], claim_bindings: [{ binding_id: 'refunds/phrase-30-days' }] };
@@ -24,7 +25,7 @@ test('guided policy rule fields stay synchronized with the raw JSON draft', asyn
     rule_id: 'refunds/R-4.2', kind: 'PERMISSION', subject: 'customer', action: 'receive_refund', object: 'item',
     applies_to: {}, conditions: [], exceptions: [], overridden_by: [], materiality: 'eligibility', source: [],
     review: { status: 'proposed', by: [] },
-  }], claim_bindings: [] };
+  }] };
   await page.goto('/');
   await page.locator('#publication-rules').setInputFiles({ name: 'rules.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(ruleSet)) });
   await expect(page.locator('#rule-0-subject')).toHaveValue('customer');
@@ -48,6 +49,19 @@ test('guided policy rule fields stay synchronized with the raw JSON draft', asyn
   await expect(page.locator('#rule-1-rule_id')).toHaveValue('rule-2');
   await page.getByRole('button', { name: 'Remove rule' }).last().click();
   await expect(page.locator('#rule-1-rule_id')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add claim phrase binding' }).click();
+  await page.locator('#binding-0-phrase').fill('A refund is available within fourteen days.');
+  await page.locator('#binding-0-subject').fill('customer');
+  await page.locator('.guided-binding-list .guided-rule-advanced summary').click();
+  await page.locator('#binding-0-registry').fill('{"conditions":[],"exception_ids":[]}');
+  const accessibility = await new AxeBuilder({ page }).analyze();
+  expect(accessibility.violations).toEqual([]);
+  await page.getByRole('button', { name: 'Edit raw rules JSON' }).click();
+  const bindingDraft = JSON.parse(await page.locator('#publication-rules-editor').inputValue()) as typeof ruleSet;
+  const bindings = (bindingDraft as typeof ruleSet & { claim_bindings?: { phrase: string; claim: { subject: string }; registry: unknown }[] }).claim_bindings;
+  expect(bindings?.[0]?.phrase).toBe('A refund is available within fourteen days.');
+  expect(bindings?.[0]?.claim.subject).toBe('customer');
+  expect(bindings?.[0]?.registry).toEqual({ conditions: [], exception_ids: [] });
 });
 
 test('prepares, verifies, and downloads a signed policy publication', async ({ page }) => {
