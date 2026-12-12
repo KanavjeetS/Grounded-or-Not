@@ -112,6 +112,7 @@ test('completes OIDC authorization code with PKCE and keeps tokens out of browse
   await page.getByRole('button', { name: 'Sign in with your identity provider' }).click();
 
   await expect(page.getByText('Tenant: oidc-e2e-tenant')).toBeVisible();
+  await expect(page.getByText('Scopes: verification:run')).toBeVisible();
   expect(mock.tokenExchanges).toBe(1);
   expect(mock.validPKCEExchange).toBe(true);
   expect(mock.bearerIdentityRequests).toBe(1);

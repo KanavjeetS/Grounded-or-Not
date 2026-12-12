@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 
@@ -8,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from grounded.request_auth import APIKeyAuthMiddleware, _required_scopes
+from grounded.oidc_auth import OIDCIdentity
 from grounded.request_ids import RequestIDMiddleware
 
 API_KEY = "x" * 40
@@ -85,6 +87,42 @@ def test_api_key_auth_can_be_disabled_for_local_development() -> None:
     with TestClient(make_app(None, use_environment=False)) as client:
         response = client.get("/v1/private")
     assert response.status_code == 200
+
+
+def test_oidc_role_mapped_scopes_enforce_route_permissions() -> None:
+    app = FastAPI()
+
+    @app.post("/v1/verify")
+    def verify() -> dict[str, str]:
+        return {"status": "verified"}
+
+    @app.post("/v1/eval")
+    def evaluate() -> dict[str, str]:
+        return {"status": "evaluated"}
+
+    @app.get("/v1/batches")
+    def batches() -> dict[str, str]:
+        return {"status": "listed"}
+
+    class RoleMappedAuthenticator:
+        async def authenticate(self, token: str) -> OIDCIdentity:
+            assert token == "header.payload.signature"
+            return OIDCIdentity(
+                tenant_id="tenant-a", key_id="user-1",
+                scopes=frozenset({"verification:run"}),
+                expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+            )
+
+    auth = APIKeyAuthMiddleware(app, api_key=None, use_environment=False)
+    auth.oidc_authenticator = RoleMappedAuthenticator()  # type: ignore[assignment]
+    with TestClient(auth) as client:
+        headers = {"authorization": "Bearer header.payload.signature"}
+        assert client.post("/v1/verify", headers=headers).status_code == 200
+        assert client.get("/v1/batches", headers=headers).status_code == 200
+        denied = client.post("/v1/eval", headers=headers)
+
+    assert denied.status_code == 403
+    assert denied.json()["required_scopes"] == ["evaluation:run"]
 
 
 @pytest.mark.parametrize("value", ["short", "contains spaces and more length than required", "x" * 513, "x" * 31])
