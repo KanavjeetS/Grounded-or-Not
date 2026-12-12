@@ -1273,8 +1273,19 @@ def verify_review_adjudication(request: ReviewAdjudicationVerifyRequest) -> dict
 @app.post("/v1/search")
 def search(request: SearchRequest, http_request: Request) -> dict[str, Any]:
     try:
-        return search_index(request.snapshot, _tenant_index_path(http_request, request.index_path), request.query,
-                            request.limit, request.rules, request.action)
+        with pipeline_stage("grounded.retrieval.search", {
+            "grounded.retrieval.limit": request.limit,
+        }) as span:
+            result = search_index(
+                request.snapshot, _tenant_index_path(http_request, request.index_path), request.query,
+                request.limit, request.rules, request.action,
+            )
+            if span is not None:
+                span.set_attribute("grounded.retrieval.engine", result["retrieval"])
+                span.set_attribute("grounded.retrieval.match_count", result["match_count"])
+                span.set_attribute("grounded.retrieval.candidate_count", len(result["candidates"]))
+                span.set_attribute("grounded.retrieval.candidate_truncated", result["candidate_truncated"])
+            return result
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except RuntimeError as error:
