@@ -29,6 +29,8 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
         raise ValueError("Invalid rule set: " + " ".join(errors))
     if not all(isinstance(value, str) and value.strip() for value in (subject, action, object_name)):
         raise ValueError("Subject, action, and object must be nonempty strings.")
+    if type(favorable_open_exceptions) is not bool:
+        raise ValueError("Favorable-open-exceptions must be a boolean.")
     context = validate_context(rule_set["ontology"], context)
     assumptions = [] if assumptions is None else assumptions
     assumption_errors = validate_assumptions(assumptions, rule_set["ontology"])
@@ -83,6 +85,7 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
     result = {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"], "snapshot_status": snapshot["status"],
               "analysis_scope": "supplied_rules", "coverage_verified": False,
               "subject": subject, "action": action, "object": object_name, "as_of": as_of, "assumptions": assumptions,
+              "favorable_open_exceptions": favorable_open_exceptions,
               "governing_rules": [rule["rule_id"] for rule in active], "sources": sources}
     if metadata_trace:
         result["source_metadata"] = metadata_trace
@@ -199,6 +202,7 @@ def analyze_action(snapshot: dict[str, Any], rule_set: dict[str, Any], subject: 
         if (not isinstance(identifiers, list) or any(not isinstance(item, str) for item in identifiers) or
             len(identifiers) != len(set(identifiers)) or not set(identifiers).issubset(linked_exceptions)):
             raise ValueError(f"Invalid {name}: each ID must refer to a distinct active linked exception.")
+    result["required_exceptions"] = sorted(required)
     context_terms.extend(z3.Not(raw_effective_expressions[identifier]) for identifier in sorted(absent))
     absent_status, _ = symbolic.check(*context_terms)
     if absent_status == z3.unsat:

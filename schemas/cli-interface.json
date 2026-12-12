@@ -2542,6 +2542,89 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "favorable_open_exceptions",
+          "kind": "option",
+          "flags": [
+            "--favorable-open-exceptions"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Include inactive scenarios for open exceptions when both states are feasible.",
+          "default": false
+        },
+        {
+          "name": "required_exception_ids",
+          "kind": "option",
+          "flags": [
+            "--required-exceptions"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "JSON array of exception IDs that must remain active.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "assume_exceptions_absent",
+          "kind": "option",
+          "flags": [
+            "--assume-exceptions-absent"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "JSON array of linked exception IDs to assume inactive.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "assumption_alternatives",
+          "kind": "option",
+          "flags": [
+            "--assumption-alternatives"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "JSON array of nonempty arrays of alternative typed predicate constraints.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
         }
       ],
       "exit_codes": {

@@ -253,6 +253,10 @@ class ActionAnalysisRequest(BaseModel):
     customer_context: dict[str, Any] | None = None
     as_of: str | None = Field(default=None, max_length=10)
     assumptions: list[dict[str, Any]] = Field(default_factory=list)
+    favorable_open_exceptions: bool = Field(default=False, strict=True)
+    required_exception_ids: list[str] | None = Field(default=None, max_length=1000)
+    assume_exceptions_absent: list[str] | None = Field(default=None, max_length=1000)
+    assumption_alternatives: list[list[dict[str, Any]]] | None = Field(default=None, max_length=100)
 
 
 class ClaimDiagnosticRequest(BaseModel):
@@ -649,7 +653,11 @@ def search(request: SearchRequest) -> dict[str, Any]:
 def action_analysis(request: ActionAnalysisRequest) -> dict[str, Any]:
     try:
         return analyze_action(request.snapshot, request.rules, request.subject, request.action,
-                              request.object, request.customer_context, request.as_of, request.assumptions)
+                              request.object, request.customer_context, request.as_of, request.assumptions,
+                              favorable_open_exceptions=request.favorable_open_exceptions,
+                              required_exception_ids=request.required_exception_ids,
+                              assume_exceptions_absent=request.assume_exceptions_absent,
+                              assumption_alternatives=request.assumption_alternatives)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

@@ -7,6 +7,11 @@ type Scenario = { facts: Record<string, unknown>; matching_rules: string[]; bloc
 type Analysis = {
   status: string;
   reason?: string;
+  favorable_open_exceptions?: boolean;
+  required_exceptions?: string[];
+  defaulted_exceptions?: string[];
+  assumed_absent_exceptions?: string[];
+  assumption_alternatives?: Record<string, unknown>[][];
   conflicting_rules?: string[];
   unresolved_metadata_rules?: string[];
   source_metadata?: { rule_id: string; status: string; precedence: number | null; documents: string[] }[];
@@ -68,6 +73,10 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
   const [objectName, setObjectName] = useState('item');
   const [context, setContext] = useState('{}');
   const [assumptions, setAssumptions] = useState('[]');
+  const [requiredExceptions, setRequiredExceptions] = useState('[]');
+  const [absentExceptions, setAbsentExceptions] = useState('[]');
+  const [assumptionAlternatives, setAssumptionAlternatives] = useState('[]');
+  const [favorableOpenExceptions, setFavorableOpenExceptions] = useState(false);
   const [asOf, setAsOf] = useState('');
   const [diagnostic, setDiagnostic] = useState(false);
   const [registry, setRegistry] = useState('{"conditions":[],"exception_ids":[],"should_mention":{"conditions":[],"segments":[]}}');
@@ -130,11 +139,19 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
       if (typeof facts !== 'object' || facts === null || Array.isArray(facts)) throw new Error('Customer context must be a JSON object.');
       const constraints = parseJsonStrict(assumptions);
       if (!Array.isArray(constraints)) throw new Error('Assumptions must be a JSON array.');
+      const requiredIds = parseJsonStrict(requiredExceptions);
+      const absentIds = parseJsonStrict(absentExceptions);
+      const alternatives = parseJsonStrict(assumptionAlternatives);
+      if (!Array.isArray(requiredIds) || requiredIds.some(item => typeof item !== 'string')) throw new Error('Required exceptions must be an array of rule IDs.');
+      if (!Array.isArray(absentIds) || absentIds.some(item => typeof item !== 'string')) throw new Error('Assumed-absent exceptions must be an array of rule IDs.');
+      if (!Array.isArray(alternatives) || alternatives.some(item => !Array.isArray(item))) throw new Error('Assumption alternatives must be an array of predicate arrays.');
       const requiredFacts = diagnostic ? parseClaimRegistry(parseJsonStrict(registry)) : null;
       const scope = { subject: subject.trim(), action: action.trim(), object: objectName.trim() };
       const payload = diagnostic
         ? { snapshot, rules, claim: { ...scope, conditions: constraints }, registry: requiredFacts, customer_context: facts, as_of: asOf || null }
-        : { snapshot, rules, ...scope, customer_context: facts, assumptions: constraints, as_of: asOf || null };
+        : { snapshot, rules, ...scope, customer_context: facts, assumptions: constraints, as_of: asOf || null,
+          favorable_open_exceptions: favorableOpenExceptions, required_exception_ids: requiredIds,
+          assume_exceptions_absent: absentIds, assumption_alternatives: alternatives.length ? alternatives : null };
       const response = await fetch(diagnostic ? '/v1/claim-diagnostic' : '/v1/action-analysis', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -188,6 +205,13 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
       <label htmlFor="analysis-object">OBJECT</label><input id="analysis-object" value={objectName} onChange={event => { setObjectName(event.target.value); setResult(null); }} disabled={busy} required />
       <label htmlFor="analysis-context">CUSTOMER CONTEXT JSON</label><textarea id="analysis-context" value={context} onChange={event => { setContext(event.target.value); setResult(null); }} disabled={busy} rows={5} />
       <label htmlFor="analysis-assumptions">{diagnostic ? 'CLAIM CONDITIONS JSON' : 'ASSUMPTIONS JSON (OPTIONAL)'}</label><textarea id="analysis-assumptions" value={assumptions} onChange={event => { setAssumptions(event.target.value); setResult(null); }} disabled={busy} rows={4} />
+      {!diagnostic && <details><summary>Exception and alternative scenarios</summary>
+        <label className="checkbox-toggle analysis-toggle"><input type="checkbox" checked={favorableOpenExceptions} onChange={event => setFavorableOpenExceptions(event.target.checked)} disabled={busy} /> Include inactive scenarios for open exceptions when both states are feasible</label>
+        <label htmlFor="analysis-required-exceptions">REQUIRED EXCEPTION RULE IDS JSON</label><textarea id="analysis-required-exceptions" value={requiredExceptions} onChange={event => setRequiredExceptions(event.target.value)} disabled={busy} rows={2} />
+        <label htmlFor="analysis-absent-exceptions">ASSUME EXCEPTION RULE IDS INACTIVE JSON</label><textarea id="analysis-absent-exceptions" value={absentExceptions} onChange={event => setAbsentExceptions(event.target.value)} disabled={busy} rows={2} />
+        <label htmlFor="analysis-assumption-alternatives">ALTERNATIVE PREDICATE SCENARIOS JSON</label><textarea id="analysis-assumption-alternatives" value={assumptionAlternatives} onChange={event => setAssumptionAlternatives(event.target.value)} disabled={busy} rows={4} />
+        <p className="sub">Alternatives are OR-ed scenarios; predicates within each scenario are AND-ed. These are explicit analysis assumptions.</p>
+      </details>}
       {diagnostic && <><label htmlFor="analysis-registry">FACTS REGISTRY JSON</label><textarea id="analysis-registry" value={registry} onChange={event => setRegistry(event.target.value)} disabled={busy} rows={4} /></>}
       <label htmlFor="analysis-date">AS-OF DATE (WHEN RULES OR SOURCES ARE DATED)</label><input id="analysis-date" type="date" value={asOf} onChange={event => { setAsOf(event.target.value); setResult(null); }} disabled={busy} />
       <button type="button" onClick={checkPublicationReadiness} disabled={!snapshot || !rules || busy || readinessBusy}>{readinessBusy ? 'Checking…' : 'Check publication readiness'}</button>
@@ -199,6 +223,10 @@ export default function ActionAnalyzer({ snapshot, rules, onViewPdf }: { snapsho
       {readiness.issues.length > 0 && <ul>{readiness.issues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul>}
       <p className="sub">Reviewer identities are not authenticated and no signed snapshot was published.</p></section>}{testCandidates && <section className="scenario" aria-label="Generated policy test candidates"><strong>Draft policy tests · {testCandidates.summary.generated} generated · {testCandidates.summary.excluded} excluded</strong><p className="sub">Structured diagnostic candidates only. Natural language coverage, policy coverage, and registry review remain unverified. Every case requires policy owner review.</p><button type="button" onClick={downloadTestCandidates}>Download candidate JSON</button>{testCandidates.cases.map(item => <div className="evidence" key={item.case_id}><span>{item.scenario.replaceAll('_', ' ')} · expected {item.expected_diagnostic_verdict.replaceAll('_', ' ').toLowerCase()}</span><pre>{JSON.stringify(item.claim.conditions, null, 2)}</pre></div>)}{testCandidates.excluded_candidates.map(item => <p className="sub" key={item.case_id}>{item.case_id}: {item.reason}</p>)}</section>}{result ? <><p className="label">RESULT WITHIN THE SUPPLIED RULES</p><h3 className="analysis-status">{result.status.toLowerCase().replaceAll('_', ' ')}</h3><p className="sub">Coverage of the source policy has not been verified.</p>
       {result.reason && <p className="sub">{result.reason}</p>}
+      {result.favorable_open_exceptions && <p className="sub">Open exception triggers were explored with inactive scenarios when both states were feasible. Defaulted exceptions: {result.defaulted_exceptions?.join(', ') || 'none'}.</p>}
+      {result.required_exceptions && result.required_exceptions.length > 0 && <p className="sub">Required active exceptions: {result.required_exceptions.join(', ')}.</p>}
+      {result.assumed_absent_exceptions && result.assumed_absent_exceptions.length > 0 && <p className="sub">Assumed inactive exceptions: {result.assumed_absent_exceptions.join(', ')}.</p>}
+      {result.assumption_alternatives && result.assumption_alternatives.length > 0 && <details><summary>Alternative predicate scenarios used</summary><pre>{JSON.stringify(result.assumption_alternatives, null, 2)}</pre></details>}
       {result.conflicting_rules && <p className="error">Conflicting rules: {result.conflicting_rules.join(', ')}</p>}
       {result.source_metadata?.map(item => <p className="sub" key={item.rule_id}>Rule {item.rule_id}: source metadata {item.status.toLowerCase().replaceAll('_', ' ')}{item.precedence != null ? `, precedence ${item.precedence}` : ''} ({item.documents.join(', ')})</p>)}
       {result.rule_conflict_resolutions?.map(item => <p key={`${item.higher_precedence_rule}-${item.lower_precedence_rule}`}>Rule {item.higher_precedence_rule} takes priority over {item.lower_precedence_rule} by {item.resolution_basis.toLowerCase().replaceAll('_', ' ')}.</p>)}

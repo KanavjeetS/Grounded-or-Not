@@ -694,14 +694,36 @@ def analyze_policy_action(
     as_of: str = typer.Option(None, "--as-of", help="Policy date in YYYY-MM-DD format."),
     assumptions: Path = typer.Option(None, "--assumptions", exists=True, dir_okay=False, readable=True,
                                     help="JSON array of typed predicate constraints."),
+    favorable_open_exceptions: bool = typer.Option(
+        False, "--favorable-open-exceptions", help="Include inactive scenarios for open exceptions when both states are feasible."
+    ),
+    required_exception_ids: Path = typer.Option(
+        None, "--required-exceptions", exists=True, dir_okay=False, readable=True,
+        help="JSON array of exception IDs that must remain active.",
+    ),
+    assume_exceptions_absent: Path = typer.Option(
+        None, "--assume-exceptions-absent", exists=True, dir_okay=False, readable=True,
+        help="JSON array of linked exception IDs to assume inactive.",
+    ),
+    assumption_alternatives: Path = typer.Option(
+        None, "--assumption-alternatives", exists=True, dir_okay=False, readable=True,
+        help="JSON array of nonempty arrays of alternative typed predicate constraints.",
+    ),
 ) -> None:
     """Analyze a structured action using draft policy rules."""
     try:
         rule_set = _read_json(rules)
         customer_context = _read_json(context) if context else {}
         claim_assumptions = _read_json(assumptions) if assumptions else []
+        required_ids = _read_json(required_exception_ids) if required_exception_ids else None
+        absent_ids = _read_json(assume_exceptions_absent) if assume_exceptions_absent else None
+        alternatives = _read_json(assumption_alternatives) if assumption_alternatives else None
         result = analyze_action(read_draft_snapshot(snapshot), rule_set, subject, action, object_name,
-                                customer_context, as_of, claim_assumptions)
+                                customer_context, as_of, claim_assumptions,
+                                favorable_open_exceptions=favorable_open_exceptions,
+                                required_exception_ids=required_ids,
+                                assume_exceptions_absent=absent_ids,
+                                assumption_alternatives=alternatives)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to analyze action: {error}", err=True)
         raise typer.Exit(2) from error
