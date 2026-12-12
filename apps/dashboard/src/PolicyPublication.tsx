@@ -20,6 +20,20 @@ type PolicyTestCandidates = {
   cases: { case_id: string; scenario: string; expected_diagnostic_verdict: string; claim: JsonObject; review_status: string }[];
   excluded_candidates: { case_id: string; reason: string }[];
 };
+type PolicyTestReviewDraft = {
+  reviewerOneId: string; reviewerOneVerdict: string;
+  reviewerTwoId: string; reviewerTwoVerdict: string;
+  adjudicatorId: string; adjudicatedVerdict: string; rationale: string;
+};
+type PolicyTestRun = {
+  suite_hash: string; status: 'PASS' | 'FAIL'; publication_gate_passed: boolean;
+  summary: { total: number; passed: number; failed: number };
+  reviewer_identities_authenticated: false; coverage_verified: false;
+  registry_review_verified: false; natural_language_coverage: false;
+  results: { case_id: string; expected_diagnostic_verdict: string; observed_diagnostic_verdict: string;
+    status: 'PASS' | 'FAIL'; adjudicated: boolean; adjudicator_id: string | null }[];
+};
+const POLICY_DIAGNOSTIC_VERDICTS = ['SUPPORTED', 'CONDITION_OMITTED', 'CONTRADICTED', 'ABSTAIN'];
 type StoreState = {
   valid: true; event_count: number; publication_count: number; current_publication_hash: string | null;
   current_bundle_hash: string | null; current_snapshot_id: string | null;
@@ -76,6 +90,9 @@ export default function PolicyPublication() {
   const [policyTests, setPolicyTests] = useState<PolicyTestCandidates | null>(null);
   const [policyTestsBusy, setPolicyTestsBusy] = useState(false);
   const [policyTestsError, setPolicyTestsError] = useState('');
+  const [policyTestReviews, setPolicyTestReviews] = useState<Record<string, PolicyTestReviewDraft>>({});
+  const [policyTestRun, setPolicyTestRun] = useState<PolicyTestRun | null>(null);
+  const [policyTestRunBusy, setPolicyTestRunBusy] = useState(false);
   const [testRegistry, setTestRegistry] = useState('{"conditions":[],"exception_ids":[]}');
   const [approvals, setApprovals] = useState<JsonObject | null>(null);
   const [keyring, setKeyring] = useState<JsonObject | null>(null);
@@ -102,6 +119,7 @@ export default function PolicyPublication() {
   const readIds = useRef(new Map<string, number>());
   const readinessRequestId = useRef(0);
   const policyTestsRequestId = useRef(0);
+  const policyTestRunRequestId = useRef(0);
   const idempotencyKeys = useRef(new Map<string, string>());
 
   async function readFile(file: File | undefined, field: string, setter: (value: JsonObject | null) => void, changesBundle = false) {
@@ -110,8 +128,10 @@ export default function PolicyPublication() {
     if (changesBundle) {
       readinessRequestId.current += 1;
       policyTestsRequestId.current += 1;
+      policyTestRunRequestId.current += 1;
       setReadiness(null); setReadinessBusy(false); setReadinessError(''); setPrepared(null); setApprovals(null); setKeyring(null);
       setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(false);
+      setPolicyTestReviews({}); setPolicyTestRun(null); setPolicyTestRunBusy(false);
       setClauseSpanBusy(false);
     }
     setPublication(null); setProof(null); setStatus(''); setError('');
@@ -147,8 +167,10 @@ export default function PolicyPublication() {
     readIds.current.set(kind, (readIds.current.get(kind) ?? 0) + 1);
     readinessRequestId.current += 1;
     policyTestsRequestId.current += 1;
+    policyTestRunRequestId.current += 1;
     setReadiness(null); setReadinessBusy(false); setReadinessError('');
     setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(false);
+    setPolicyTestReviews({}); setPolicyTestRun(null); setPolicyTestRunBusy(false);
     setClauseSpanDrafts({}); setClauseSpanDirty(false); setClauseSpanError('');
     setDirtyClauseId(''); setClauseSpanBusy(false);
     if (kind === 'snapshot') setSnapshotDraft(source); else setRulesDraft(source);
@@ -172,6 +194,7 @@ export default function PolicyPublication() {
     setClauseSpanDirty(true); setDirtyClauseId(clauseId); setClauseSpanBusy(false); setClauseSpanError('');
     readinessRequestId.current += 1; setReadiness(null); setReadinessBusy(false); setReadinessError('');
     policyTestsRequestId.current += 1; setPolicyTests(null); setPolicyTestsBusy(false); setPolicyTestsError('');
+    policyTestRunRequestId.current += 1; setPolicyTestReviews({}); setPolicyTestRun(null); setPolicyTestRunBusy(false);
     setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
   }
 
@@ -345,6 +368,8 @@ export default function PolicyPublication() {
   async function generatePolicyTests() {
     if (!snapshot || !rules || clauseSpanDirty) return;
     setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(true);
+    setPolicyTestReviews({}); setPolicyTestRun(null); setPrepared(null); setApprovals(null); setPublication(null);
+    policyTestRunRequestId.current += 1;
     const currentRequest = ++policyTestsRequestId.current;
     try {
       const registry: unknown = parseJsonStrict(testRegistry);
@@ -362,6 +387,79 @@ export default function PolicyPublication() {
     } catch (cause) {
       if (currentRequest === policyTestsRequestId.current) setPolicyTestsError(cause instanceof Error ? cause.message : 'Unable to generate policy test candidates.');
     } finally { if (currentRequest === policyTestsRequestId.current) setPolicyTestsBusy(false); }
+  }
+
+  function updatePolicyTestReview(caseId: string, field: keyof PolicyTestReviewDraft, value: string) {
+    setPolicyTestReviews(previous => {
+      const current = previous[caseId] ?? { reviewerOneId: '', reviewerOneVerdict: '', reviewerTwoId: '',
+        reviewerTwoVerdict: '', adjudicatorId: '', adjudicatedVerdict: '', rationale: '' };
+      return { ...previous, [caseId]: { ...current, [field]: value } };
+    });
+    policyTestRunRequestId.current += 1;
+    setPolicyTestRunBusy(false);
+    setPolicyTestRun(null); setPrepared(null); setApprovals(null); setPublication(null); setProof(null);
+    setStatus(''); setError('');
+  }
+
+  function reviewedPolicyTestInput(): { registry: JsonObject; candidate_suite: JsonObject } {
+    if (!policyTests) throw new Error('Generate policy test candidates before reviewing them.');
+    const registry: unknown = parseJsonStrict(testRegistry);
+    if (!isJsonObject(registry)) throw new Error('The required-facts registry must be a JSON object.');
+    const cases = policyTests.cases.map(item => {
+      const draft = policyTestReviews[item.case_id];
+      if (!draft?.reviewerOneId.trim() || !draft.reviewerOneVerdict || !draft.reviewerTwoId.trim() || !draft.reviewerTwoVerdict) {
+        throw new Error(`Complete two reviewer decisions for ${item.case_id}.`);
+      }
+      const disagree = draft.reviewerOneVerdict !== draft.reviewerTwoVerdict;
+      if (disagree && (!draft.adjudicatorId.trim() || !draft.adjudicatedVerdict || !draft.rationale.trim())) {
+        throw new Error(`Resolve the disagreement for ${item.case_id} with a distinct adjudicator, verdict, and rationale.`);
+      }
+      return { ...item, review: {
+        reviewer_decisions: [
+          { reviewer_id: draft.reviewerOneId.trim(), verdict: draft.reviewerOneVerdict },
+          { reviewer_id: draft.reviewerTwoId.trim(), verdict: draft.reviewerTwoVerdict },
+        ],
+        adjudication: disagree ? { reviewer_id: draft.adjudicatorId.trim(), verdict: draft.adjudicatedVerdict,
+          rationale: draft.rationale.trim() } : null,
+      } };
+    });
+    return { registry, candidate_suite: { ...policyTests, cases } };
+  }
+
+  async function runPolicyTests() {
+    if (!snapshot || !rules || !policyTests || !policyTests.cases.length) return;
+    const currentRequest = ++policyTestRunRequestId.current;
+    setPolicyTestRun(null); setPolicyTestRunBusy(true); setPolicyTestsError('');
+    try {
+      const reviewedSuite = reviewedPolicyTestInput();
+      const response = await apiFetch('/v1/policy-tests/run', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ snapshot, rules, ...reviewedSuite,
+          customer_context: {}, as_of: asOf || null }),
+      });
+      const body: unknown = await response.json();
+      if (!response.ok) throw new Error(apiErrorMessage(body, 'Reviewed policy tests could not run.'));
+      if (!isJsonObject(body) || typeof body.suite_hash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(body.suite_hash)
+        || (body.status !== 'PASS' && body.status !== 'FAIL') || typeof body.publication_gate_passed !== 'boolean'
+        || body.reviewer_identities_authenticated !== false || body.coverage_verified !== false
+        || body.registry_review_verified !== false || body.natural_language_coverage !== false
+        || !isJsonObject(body.summary) || !Number.isInteger(body.summary.total) || !Number.isInteger(body.summary.passed)
+        || !Number.isInteger(body.summary.failed) || !Array.isArray(body.results)
+        || body.results.some(result => !isJsonObject(result) || typeof result.case_id !== 'string'
+          || typeof result.expected_diagnostic_verdict !== 'string' || typeof result.observed_diagnostic_verdict !== 'string'
+          || (result.status !== 'PASS' && result.status !== 'FAIL') || typeof result.adjudicated !== 'boolean'
+          || (result.adjudicated ? typeof result.adjudicator_id !== 'string' : result.adjudicator_id !== null))) {
+        throw new Error('The policy test run response did not match its review and execution contract.');
+      }
+      if (currentRequest === policyTestRunRequestId.current) {
+        setPolicyTestRun(body as unknown as PolicyTestRun);
+        if (body.publication_gate_passed !== true) { setPrepared(null); setApprovals(null); setPublication(null); }
+      }
+    } catch (cause) {
+      if (currentRequest === policyTestRunRequestId.current) {
+        setPolicyTestsError(cause instanceof Error ? cause.message : 'Unable to run reviewed policy tests.');
+      }
+    } finally { if (currentRequest === policyTestRunRequestId.current) setPolicyTestRunBusy(false); }
   }
 
   function downloadPolicyTests() {
@@ -415,6 +513,9 @@ export default function PolicyPublication() {
   async function prepare(event: React.FormEvent) {
     event.preventDefault();
     if (!snapshot || !rules || clauseSpanDirty) return;
+    if (policyTests?.cases.length && !policyTestRun?.publication_gate_passed) {
+      setError('Run and pass every reviewed policy test before preparing approval bytes.'); return;
+    }
     setBusy(true); setError(''); setStatus(''); setPrepared(null); setPublication(null); setProof(null);
     try {
       const result = await request('/v1/approval-message', { snapshot, rules, ...(asOf ? { as_of: asOf } : {}) });
@@ -430,9 +531,15 @@ export default function PolicyPublication() {
   async function publish(event: React.FormEvent) {
     event.preventDefault();
     if (!snapshot || !rules || !approvals || !keyring) return;
+    if (policyTests?.cases.length && !policyTestRun?.publication_gate_passed) {
+      setError('Run and pass every reviewed policy test before creating a publication.'); return;
+    }
     setBusy(true); setError(''); setStatus(''); setPublication(null); setProof(null);
     try {
-      const artifact = await request('/v1/policy-publication', { snapshot, rules, approvals, keyring, ...(asOf ? { as_of: asOf } : {}) }) as Publication;
+      const testGate = policyTests?.cases.length ? reviewedPolicyTestInput() : {};
+      const artifact = await request('/v1/policy-publication', {
+        snapshot, rules, approvals, keyring, ...testGate, ...(asOf ? { as_of: asOf } : {}),
+      }) as Publication;
       const verified = await request('/v1/policy-publication/verify', { publication: artifact, keyring });
       if (verified.valid !== true || verified.publication_hash !== artifact.publication_hash) {
         throw new Error('The API returned a publication that did not pass independent verification.');
@@ -834,7 +941,8 @@ export default function PolicyPublication() {
         <label htmlFor="publication-as-of">POLICY EFFECTIVE DATE (OPTIONAL)</label>
         <input id="publication-as-of" type="date" value={asOf} onChange={event => {
           readinessRequestId.current += 1; setReadiness(null); setReadinessBusy(false); setReadinessError('');
-          policyTestsRequestId.current += 1; setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(false);
+          policyTestsRequestId.current += 1; policyTestRunRequestId.current += 1;
+          setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(false); setPolicyTestReviews({}); setPolicyTestRun(null); setPolicyTestRunBusy(false);
           setAsOf(event.target.value); setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
         }} />
         <section className="evidence policy-test-review" aria-label="Policy test candidates">
@@ -842,7 +950,10 @@ export default function PolicyPublication() {
           <p className="sub">Generate structured test candidates from these rules and a required-facts registry. They are review material, not policy-coverage or natural-language evaluation evidence.</p>
           <label htmlFor="publication-test-registry">REQUIRED-FACTS REGISTRY JSON</label>
           <textarea id="publication-test-registry" value={testRegistry} rows={4} spellCheck={false} onChange={event => {
-            policyTestsRequestId.current += 1; setTestRegistry(event.target.value); setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(false);
+            policyTestsRequestId.current += 1; policyTestRunRequestId.current += 1;
+            setTestRegistry(event.target.value); setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(false);
+            setPolicyTestReviews({}); setPolicyTestRun(null); setPolicyTestRunBusy(false);
+            setPrepared(null); setApprovals(null); setPublication(null); setProof(null);
           }} />
           <button type="button" disabled={!snapshot || !rules || clauseSpanDirty || policyTestsBusy || hasNestedEditorErrors} onClick={generatePolicyTests}>
             {policyTestsBusy ? 'Generating…' : 'Generate draft policy tests'}
@@ -855,8 +966,52 @@ export default function PolicyPublication() {
             {policyTests.cases.map(item => <div className="evidence" key={item.case_id}>
               <span>{item.scenario.replaceAll('_', ' ')} · expected {item.expected_diagnostic_verdict}</span>
               <pre>{JSON.stringify(item.claim, null, 2)}</pre>
+              <fieldset>
+                <legend>Independent structured verdict review · {item.case_id}</legend>
+                <label htmlFor={`policy-test-r1-${item.case_id}`}>REVIEWER 1 ID</label>
+                <input id={`policy-test-r1-${item.case_id}`} value={policyTestReviews[item.case_id]?.reviewerOneId ?? ''}
+                  onChange={event => updatePolicyTestReview(item.case_id, 'reviewerOneId', event.target.value)} />
+                <label htmlFor={`policy-test-v1-${item.case_id}`}>REVIEWER 1 VERDICT</label>
+                <select id={`policy-test-v1-${item.case_id}`} value={policyTestReviews[item.case_id]?.reviewerOneVerdict ?? ''}
+                  onChange={event => updatePolicyTestReview(item.case_id, 'reviewerOneVerdict', event.target.value)}>
+                  <option value="">Choose verdict</option>{POLICY_DIAGNOSTIC_VERDICTS.map(verdict => <option key={verdict}>{verdict}</option>)}
+                </select>
+                <label htmlFor={`policy-test-r2-${item.case_id}`}>REVIEWER 2 ID</label>
+                <input id={`policy-test-r2-${item.case_id}`} value={policyTestReviews[item.case_id]?.reviewerTwoId ?? ''}
+                  onChange={event => updatePolicyTestReview(item.case_id, 'reviewerTwoId', event.target.value)} />
+                <label htmlFor={`policy-test-v2-${item.case_id}`}>REVIEWER 2 VERDICT</label>
+                <select id={`policy-test-v2-${item.case_id}`} value={policyTestReviews[item.case_id]?.reviewerTwoVerdict ?? ''}
+                  onChange={event => updatePolicyTestReview(item.case_id, 'reviewerTwoVerdict', event.target.value)}>
+                  <option value="">Choose verdict</option>{POLICY_DIAGNOSTIC_VERDICTS.map(verdict => <option key={verdict}>{verdict}</option>)}
+                </select>
+                {policyTestReviews[item.case_id]?.reviewerOneVerdict && policyTestReviews[item.case_id]?.reviewerTwoVerdict
+                  && policyTestReviews[item.case_id].reviewerOneVerdict !== policyTestReviews[item.case_id].reviewerTwoVerdict && <>
+                  <p className="sub">Reviewers disagree. A third adjudicator must resolve this case before it can run.</p>
+                  <label htmlFor={`policy-test-adjudicator-${item.case_id}`}>ADJUDICATOR ID</label>
+                  <input id={`policy-test-adjudicator-${item.case_id}`} value={policyTestReviews[item.case_id]?.adjudicatorId ?? ''}
+                    onChange={event => updatePolicyTestReview(item.case_id, 'adjudicatorId', event.target.value)} />
+                  <label htmlFor={`policy-test-adjudicated-${item.case_id}`}>ADJUDICATED VERDICT</label>
+                  <select id={`policy-test-adjudicated-${item.case_id}`} value={policyTestReviews[item.case_id]?.adjudicatedVerdict ?? ''}
+                    onChange={event => updatePolicyTestReview(item.case_id, 'adjudicatedVerdict', event.target.value)}>
+                    <option value="">Choose verdict</option>{POLICY_DIAGNOSTIC_VERDICTS.map(verdict => <option key={verdict}>{verdict}</option>)}
+                  </select>
+                  <label htmlFor={`policy-test-rationale-${item.case_id}`}>ADJUDICATION RATIONALE</label>
+                  <textarea id={`policy-test-rationale-${item.case_id}`} value={policyTestReviews[item.case_id]?.rationale ?? ''}
+                    onChange={event => updatePolicyTestReview(item.case_id, 'rationale', event.target.value)} />
+                </>}
+              </fieldset>
             </div>)}
             {policyTests.excluded_candidates.map(item => <p className="sub" key={item.case_id}>{item.case_id}: {item.reason}</p>)}
+            {policyTests.cases.length > 0 && <>
+              <button type="button" disabled={policyTestRunBusy || clauseSpanDirty} onClick={runPolicyTests}>
+                {policyTestRunBusy ? 'Running reviewed tests…' : 'Run reviewed policy tests'}
+              </button>
+              {policyTestRun && <div role="status" aria-live="polite">
+                <strong>{policyTestRun.status} · {policyTestRun.summary.passed}/{policyTestRun.summary.total} structured tests passed</strong>
+                <p className="sub">Suite {policyTestRun.suite_hash}. Reviewer identities are caller supplied and unauthenticated. This run does not verify natural-language coverage, policy coverage, or registry quality.</p>
+                {policyTestRun.results.map(result => <p className="sub" key={result.case_id}>{result.status} · {result.case_id} · expected {result.expected_diagnostic_verdict}, observed {result.observed_diagnostic_verdict}{result.adjudicated ? ' · adjudicated' : ''}</p>)}
+              </div>}
+            </>}
           </div>}
         </section>
         <button type="button" disabled={!snapshot || !rules || clauseSpanDirty || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedEditorErrors || readinessBusy || busy} onClick={checkReadiness}>
@@ -868,7 +1023,7 @@ export default function PolicyPublication() {
           {readiness.issues.length > 0 && <ul>{readiness.issues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul>}
           <p className="sub">This check validates policy content and rule readiness. Reviewer identity is not authenticated, and no signed publication has been created.</p>
         </div>}
-        <button disabled={!snapshot || !rules || clauseSpanDirty || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedEditorErrors || busy}>{busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
+        <button disabled={!snapshot || !rules || clauseSpanDirty || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedEditorErrors || busy || policyTestRunBusy || Boolean(policyTests?.cases.length && !policyTestRun?.publication_gate_passed)}>{busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
       </form>
       {prepared && <div className="evidence" aria-live="polite"><span>SHA-256 POLICY BUNDLE · {prepared.bundle_hash}</span>
         <p className="sub">Signed Merkle root · {prepared.merkle_root}</p>

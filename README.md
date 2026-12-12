@@ -323,6 +323,10 @@ Optionally supply `--before-rules BEFORE_RULES.json --after-rules AFTER_RULES.js
 
 For alternative eligibility paths, the registry may include `alternatives`, a nonempty array of groups. Each group contains `conditions` and `segments` arrays with the same reference formats as the top-level registry, and must contain at least one reference. All references within a group are required together, while satisfying any one group satisfies the alternatives requirement. Top-level references remain required in every path; exception IDs are currently top-level only. The conditioned analysis reports the resolved alternative predicates used by the solver.
 
+## Review and run policy test candidates
+
+`grounded run-policy-tests candidates.json --snapshot SNAPSHOT.json --rules RULES.json --registry REGISTRY.json` reruns every generated candidate against the exact supplied bundle. Each case must contain two distinct caller-supplied reviewer decisions; disagreement requires a third adjudicator, a final verdict, and a rationale. The runner regenerates candidates and rejects changed, missing, extra, or stale cases. Exit code 10 means one or more reviewed cases failed. The API exposes the same operation at `POST /v1/policy-tests/run`. Policy Studio requires a passing run before preparing or creating a publication whenever the generated suite contains cases; the publication API repeats this gate when a suite is supplied. CLI `grounded publish` accepts `--reviewed-tests CANDIDATES.json --registry REGISTRY.json` to apply the same gate. Reviewer identities are not authenticated, and passing structured diagnostics does not prove natural-language coverage, registry quality, or policy coverage.
+
 ## Evaluate the verifier
 
 Run the synthetic canonical cases with `grounded eval eval/suites/refunds-canonical.yaml --format table`. Use `--format json` for machine-readable case outcomes and the confusion matrix, or `--format junit` for CI. The command exits with 10 when a case fails or is skipped, and 2 for an invalid suite or configuration. The replay case is skipped until a two-replica replay harness exists.

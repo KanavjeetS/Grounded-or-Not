@@ -110,6 +110,34 @@ export interface GroundedPolicyClauseSpanResult {
   rules: Record<string, unknown> & { rules: unknown[] };
 }
 
+export interface GroundedPolicyTestRun {
+  schema_version: '0.1';
+  snapshot_id: string;
+  suite_hash: string;
+  status: 'PASS' | 'FAIL';
+  publication_gate_passed: boolean;
+  summary: { total: number; passed: number; failed: number };
+  results: Array<{
+    case_id: string;
+    expected_diagnostic_verdict: string;
+    observed_diagnostic_verdict: string;
+    status: 'PASS' | 'FAIL';
+    reviewer_ids: string[];
+    adjudicated: boolean;
+    adjudicator_id: string | null;
+  }>;
+  reviewer_identities_authenticated: false;
+  coverage_verified: false;
+  registry_review_verified: false;
+  natural_language_coverage: false;
+}
+
+export interface GroundedReviewedPolicyTests {
+  registry: Record<string, unknown>;
+  candidateSuite: Record<string, unknown>;
+  customerContext?: Record<string, unknown>;
+}
+
 export interface GroundedPolicyPublication extends Record<string, unknown> {
   publication_hash: string;
   bundle_hash: string;
@@ -313,6 +341,67 @@ export class GroundedClient {
     return body as unknown as GroundedPolicyClauseSpanResult;
   }
 
+  async runPolicyTests(
+    snapshot: Record<string, unknown>,
+    rules: Record<string, unknown>,
+    registry: Record<string, unknown>,
+    candidateSuite: Record<string, unknown>,
+    customerContext?: Record<string, unknown>,
+    asOf?: string,
+    options: RequestOptions = {},
+  ): Promise<GroundedPolicyTestRun> {
+    if (typeof snapshot.snapshot_id !== 'string' || !snapshot.snapshot_id.trim()) {
+      throw new GroundedContractError('snapshot must contain a non-empty snapshot_id');
+    }
+    if (asOf !== undefined && !asOf.trim()) throw new GroundedContractError('asOf must be a non-empty date string');
+    const body = asRecord(await this.send('/v1/policy-tests/run', {
+      snapshot, rules, registry, candidate_suite: candidateSuite,
+      ...(customerContext === undefined ? {} : { customer_context: customerContext }),
+      ...(asOf === undefined ? {} : { as_of: asOf }),
+    }, options), 'Policy test run response');
+    const summary = body.summary;
+    const results = body.results;
+    if (body.schema_version !== '0.1' || body.snapshot_id !== snapshot.snapshot_id || !isSha256(body.suite_hash)
+      || (body.status !== 'PASS' && body.status !== 'FAIL')
+      || body.publication_gate_passed !== (body.status === 'PASS')
+      || body.reviewer_identities_authenticated !== false || body.coverage_verified !== false
+      || body.registry_review_verified !== false || body.natural_language_coverage !== false
+      || summary === null || typeof summary !== 'object' || Array.isArray(summary)
+      || !Number.isSafeInteger((summary as Record<string, unknown>).total)
+      || !Number.isSafeInteger((summary as Record<string, unknown>).passed)
+      || !Number.isSafeInteger((summary as Record<string, unknown>).failed)
+      || !Array.isArray(results)) {
+      throw new GroundedProtocolError('Policy test run response does not match its reviewed-suite contract');
+    }
+    const counts = summary as Record<string, number>;
+    if (counts.total < 0 || counts.passed < 0 || counts.failed < 0
+      || counts.total !== results.length || counts.passed + counts.failed !== counts.total
+      || body.status !== (counts.failed === 0 ? 'PASS' : 'FAIL')
+      || counts.failed !== results.filter(item => item !== null && typeof item === 'object'
+        && (item as Record<string, unknown>).status === 'FAIL').length) {
+      throw new GroundedProtocolError('Policy test run status and summary do not agree');
+    }
+    if (results.some(item => item === null || typeof item !== 'object' || Array.isArray(item)
+      || typeof (item as Record<string, unknown>).case_id !== 'string'
+      || typeof (item as Record<string, unknown>).expected_diagnostic_verdict !== 'string'
+      || typeof (item as Record<string, unknown>).observed_diagnostic_verdict !== 'string'
+      || ((item as Record<string, unknown>).status !== 'PASS' && (item as Record<string, unknown>).status !== 'FAIL')
+      || !Array.isArray((item as Record<string, unknown>).reviewer_ids)
+      || ((item as Record<string, unknown>).reviewer_ids as unknown[]).some(reviewer => typeof reviewer !== 'string' || !reviewer)
+      || ((item as Record<string, unknown>).reviewer_ids as unknown[]).length !== 2
+      || new Set((item as Record<string, unknown>).reviewer_ids as string[]).size !== 2
+      || (item as Record<string, unknown>).status !== ((item as Record<string, unknown>).expected_diagnostic_verdict
+        === (item as Record<string, unknown>).observed_diagnostic_verdict ? 'PASS' : 'FAIL')
+      || typeof (item as Record<string, unknown>).adjudicated !== 'boolean'
+      || ((item as Record<string, unknown>).adjudicated === true
+        ? typeof (item as Record<string, unknown>).adjudicator_id !== 'string'
+          || ((item as Record<string, unknown>).reviewer_ids as string[]).includes((item as Record<string, unknown>).adjudicator_id as string)
+        : (item as Record<string, unknown>).adjudicator_id !== null))) {
+      throw new GroundedProtocolError('Policy test run contains an invalid case result');
+    }
+    return body as unknown as GroundedPolicyTestRun;
+  }
+
   async verifyPublication(
     publication: Record<string, unknown>,
     keyring: Record<string, unknown>,
@@ -376,11 +465,17 @@ export class GroundedClient {
     approvals: Record<string, unknown>,
     keyring: Record<string, unknown>,
     asOf?: string,
-    options: RequestOptions = {},
+    options: RequestOptions & { reviewedPolicyTests?: GroundedReviewedPolicyTests } = {},
   ): Promise<GroundedPolicyPublication> {
     if (asOf !== undefined && !asOf.trim()) throw new GroundedContractError('asOf must be a non-empty date string');
+    const reviewedPolicyTests = options.reviewedPolicyTests;
     const body = asRecord(await this.send('/v1/policy-publication', {
       snapshot, rules, approvals, keyring, ...(asOf ? { as_of: asOf } : {}),
+      ...(reviewedPolicyTests === undefined ? {} : {
+        registry: reviewedPolicyTests.registry,
+        candidate_suite: reviewedPolicyTests.candidateSuite,
+        ...(reviewedPolicyTests.customerContext === undefined ? {} : { customer_context: reviewedPolicyTests.customerContext }),
+      }),
     }, options), 'Policy publication');
     if (!isSha256(body.publication_hash) || !isSha256(body.bundle_hash) || !isSha256(body.merkle_root)) {
       throw new GroundedProtocolError('Policy publication does not contain canonical hashes');

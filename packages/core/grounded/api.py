@@ -19,7 +19,7 @@ from grounded.evaluation import evaluate_gates, evaluate_suite
 from grounded.retrieval import search_index
 from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
-from grounded.policy_test_generation import generate_policy_test_candidates
+from grounded.policy_test_generation import generate_policy_test_candidates, run_reviewed_policy_tests
 from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
@@ -149,6 +149,17 @@ class ApprovalMessageRequest(BaseModel):
 class PolicyPublicationRequest(ApprovalMessageRequest):
     approvals: dict[str, Any]
     keyring: dict[str, Any]
+    registry: dict[str, Any] | None = None
+    candidate_suite: dict[str, Any] | None = None
+    customer_context: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def reviewed_test_inputs_are_paired(self) -> "PolicyPublicationRequest":
+        if (self.registry is None) != (self.candidate_suite is None):
+            raise ValueError("registry and candidate_suite must be supplied together for the reviewed test gate.")
+        if self.customer_context is not None and self.candidate_suite is None:
+            raise ValueError("customer_context for policy tests requires registry and candidate_suite.")
+        return self
 
 
 class VerifyPublicationRequest(BaseModel):
@@ -310,6 +321,16 @@ class PolicyTestGenerationRequest(BaseModel):
     snapshot: dict[str, Any]
     rules: dict[str, Any]
     registry: dict[str, Any]
+    customer_context: dict[str, Any] | None = None
+    as_of: str | None = Field(default=None, max_length=10)
+
+
+class ReviewedPolicyTestRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    snapshot: dict[str, Any]
+    rules: dict[str, Any]
+    registry: dict[str, Any]
+    candidate_suite: dict[str, Any]
     customer_context: dict[str, Any] | None = None
     as_of: str | None = Field(default=None, max_length=10)
 
@@ -616,6 +637,18 @@ def policy_approval_message(request: ApprovalMessageRequest) -> dict[str, str]:
 def create_policy_publication(request: PolicyPublicationRequest) -> dict[str, Any]:
     """Create a verifiable envelope; this endpoint does not persist or deploy it."""
     try:
+        if (request.registry is None) != (request.candidate_suite is None):
+            raise ValueError("registry and candidate_suite must be supplied together for the reviewed test gate.")
+        if request.registry is not None and request.candidate_suite is not None:
+            test_run = run_reviewed_policy_tests(
+                request.snapshot, request.rules, request.registry, request.candidate_suite,
+                request.customer_context, request.as_of,
+            )
+            if not test_run["publication_gate_passed"]:
+                raise HTTPException(status_code=409, detail={
+                    "message": "Reviewed policy tests failed; publication was not created.",
+                    "policy_test_run": test_run,
+                })
         return create_publication(request.snapshot, request.rules, request.approvals, request.keyring, request.as_of)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -877,6 +910,17 @@ def policy_test_candidates(request: PolicyTestGenerationRequest) -> dict[str, An
     try:
         return generate_policy_test_candidates(request.snapshot, request.rules, request.registry,
                                                request.customer_context, request.as_of)
+    except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-tests/run")
+def run_policy_tests(request: ReviewedPolicyTestRunRequest) -> dict[str, Any]:
+    try:
+        return run_reviewed_policy_tests(
+            request.snapshot, request.rules, request.registry, request.candidate_suite,
+            request.customer_context, request.as_of,
+        )
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

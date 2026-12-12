@@ -291,6 +291,47 @@ def _parse_clause_span_response(response: Any) -> dict[str, Any]:
     return {"snapshot": snapshot, "rules": rules}
 
 
+def _parse_policy_test_run_response(response: Any, snapshot_id: str) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/policy-tests/run")
+    summary, cases = result.get("summary"), result.get("results")
+    if (result.get("schema_version") != "0.1" or result.get("snapshot_id") != snapshot_id
+            or not isinstance(result.get("suite_hash"), str)
+            or fullmatch(r"sha256:[0-9a-f]{64}", result["suite_hash"]) is None
+            or not isinstance(result.get("status"), str) or result["status"] not in {"PASS", "FAIL"}
+            or type(result.get("publication_gate_passed")) is not bool
+            or result.get("reviewer_identities_authenticated") is not False
+            or result.get("coverage_verified") is not False
+            or result.get("registry_review_verified") is not False
+            or result.get("natural_language_coverage") is not False
+            or not isinstance(summary, dict) or not isinstance(cases, list)):
+        raise GroundedProtocolError("Policy test run response does not match its contract")
+    if any(type(summary.get(field)) is not int for field in ("total", "passed", "failed")):
+        raise GroundedProtocolError("Policy test run summary contains invalid counts")
+    if any(summary[field] < 0 for field in ("total", "passed", "failed")):
+        raise GroundedProtocolError("Policy test run summary contains negative counts")
+    if (summary["total"] != len(cases) or summary["passed"] + summary["failed"] != summary["total"]
+            or summary["failed"] != sum(isinstance(item, dict) and item.get("status") == "FAIL" for item in cases)
+            or result["status"] != ("PASS" if summary["failed"] == 0 else "FAIL")
+            or result["publication_gate_passed"] is not (summary["failed"] == 0)):
+        raise GroundedProtocolError("Policy test run status and summary do not agree")
+    for item in cases:
+        if (not isinstance(item, dict) or not isinstance(item.get("case_id"), str)
+                or not isinstance(item.get("expected_diagnostic_verdict"), str)
+                or not isinstance(item.get("observed_diagnostic_verdict"), str)
+                or not isinstance(item.get("status"), str) or item["status"] not in {"PASS", "FAIL"}
+                or item["status"] != ("PASS" if item["expected_diagnostic_verdict"] == item["observed_diagnostic_verdict"] else "FAIL")
+                or not isinstance(item.get("reviewer_ids"), list)
+                or any(not isinstance(reviewer, str) or not reviewer for reviewer in item["reviewer_ids"])
+                or len(item["reviewer_ids"]) != 2 or len(set(item["reviewer_ids"])) != 2
+                or (item.get("adjudicated") is True and (not isinstance(item.get("adjudicator_id"), str)
+                                                          or not item["adjudicator_id"]
+                                                          or item["adjudicator_id"] in item["reviewer_ids"]))
+                or (item.get("adjudicated") is False and item.get("adjudicator_id") is not None)
+                or type(item.get("adjudicated")) is not bool):
+            raise GroundedProtocolError("Policy test run contains an invalid case result")
+    return result
+
+
 def _parse_object_response(response: Any, endpoint: str) -> dict[str, Any]:
     _raise_for_status(response)
     try:
@@ -487,6 +528,31 @@ class GroundedClient:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_clause_span_response(response)
 
+    def run_policy_tests(
+        self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], registry: Mapping[str, Any],
+        candidate_suite: Mapping[str, Any], *, customer_context: Mapping[str, Any] | None = None,
+        as_of: str | None = None,
+    ) -> dict[str, Any]:
+        """Run a two-reviewer structured policy test suite; reviewer identities are not authenticated."""
+        if not all(isinstance(item, Mapping) for item in (snapshot, rules, registry, candidate_suite)):
+            raise ValueError("Snapshot, rules, registry, and candidate suite must be JSON objects.")
+        payload: dict[str, Any] = {
+            "snapshot": dict(snapshot), "rules": dict(rules), "registry": dict(registry),
+            "candidate_suite": dict(candidate_suite),
+            "customer_context": dict(customer_context) if customer_context is not None else {},
+            "as_of": as_of,
+        }
+        if as_of is not None and (not isinstance(as_of, str) or not as_of.strip()):
+            raise ValueError("as_of must be a non-empty date string when supplied.")
+        snapshot_id = snapshot.get("snapshot_id")
+        if not isinstance(snapshot_id, str):
+            raise ValueError("Snapshot must contain a string snapshot_id.")
+        try:
+            response = self._http.post("v1/policy-tests/run", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_policy_test_run_response(response, snapshot_id)
+
     def verify_publication(
         self, publication: Mapping[str, Any], keyring: Mapping[str, Any],
     ) -> dict[str, Any]:
@@ -552,12 +618,24 @@ class GroundedClient:
         keyring: Mapping[str, Any],
         *,
         as_of: str | None = None,
+        registry: Mapping[str, Any] | None = None,
+        candidate_suite: Mapping[str, Any] | None = None,
+        customer_context: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Create a signed publication and independently verify its returned envelope."""
         if not isinstance(approvals, Mapping) or not isinstance(keyring, Mapping):
             raise ValueError("Approvals and keyring must be JSON objects.")
         payload = _policy_bundle_payload(snapshot, rules, as_of)
         payload.update({"approvals": dict(approvals), "keyring": dict(keyring)})
+        if (registry is None) != (candidate_suite is None):
+            raise ValueError("registry and candidate_suite must be supplied together for the reviewed test gate.")
+        if customer_context is not None and registry is None:
+            raise ValueError("customer_context for policy tests requires registry and candidate_suite.")
+        if registry is not None and candidate_suite is not None:
+            payload["registry"] = _policy_store_object(registry, "Registry")
+            payload["candidate_suite"] = _policy_store_object(candidate_suite, "Reviewed candidate suite")
+            if customer_context is not None:
+                payload["customer_context"] = _policy_store_object(customer_context, "Customer context")
         try:
             response = self._http.post("v1/policy-publication", json=payload)
         except self._http_error_type() as error:
@@ -874,6 +952,31 @@ class AsyncGroundedClient:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_clause_span_response(response)
 
+    async def run_policy_tests(
+        self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], registry: Mapping[str, Any],
+        candidate_suite: Mapping[str, Any], *, customer_context: Mapping[str, Any] | None = None,
+        as_of: str | None = None,
+    ) -> dict[str, Any]:
+        """Run a two-reviewer structured policy test suite; reviewer identities are not authenticated."""
+        if not all(isinstance(item, Mapping) for item in (snapshot, rules, registry, candidate_suite)):
+            raise ValueError("Snapshot, rules, registry, and candidate suite must be JSON objects.")
+        payload: dict[str, Any] = {
+            "snapshot": dict(snapshot), "rules": dict(rules), "registry": dict(registry),
+            "candidate_suite": dict(candidate_suite),
+            "customer_context": dict(customer_context) if customer_context is not None else {},
+            "as_of": as_of,
+        }
+        if as_of is not None and (not isinstance(as_of, str) or not as_of.strip()):
+            raise ValueError("as_of must be a non-empty date string when supplied.")
+        snapshot_id = snapshot.get("snapshot_id")
+        if not isinstance(snapshot_id, str):
+            raise ValueError("Snapshot must contain a string snapshot_id.")
+        try:
+            response = await self._http.post("v1/policy-tests/run", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_policy_test_run_response(response, snapshot_id)
+
     async def verify_publication(
         self, publication: Mapping[str, Any], keyring: Mapping[str, Any],
     ) -> dict[str, Any]:
@@ -939,12 +1042,24 @@ class AsyncGroundedClient:
         keyring: Mapping[str, Any],
         *,
         as_of: str | None = None,
+        registry: Mapping[str, Any] | None = None,
+        candidate_suite: Mapping[str, Any] | None = None,
+        customer_context: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Create a signed publication and independently verify its returned envelope."""
         if not isinstance(approvals, Mapping) or not isinstance(keyring, Mapping):
             raise ValueError("Approvals and keyring must be JSON objects.")
         payload = _policy_bundle_payload(snapshot, rules, as_of)
         payload.update({"approvals": dict(approvals), "keyring": dict(keyring)})
+        if (registry is None) != (candidate_suite is None):
+            raise ValueError("registry and candidate_suite must be supplied together for the reviewed test gate.")
+        if customer_context is not None and registry is None:
+            raise ValueError("customer_context for policy tests requires registry and candidate_suite.")
+        if registry is not None and candidate_suite is not None:
+            payload["registry"] = _policy_store_object(registry, "Registry")
+            payload["candidate_suite"] = _policy_store_object(candidate_suite, "Reviewed candidate suite")
+            if customer_context is not None:
+                payload["customer_context"] = _policy_store_object(customer_context, "Customer context")
         try:
             response = await self._http.post("v1/policy-publication", json=payload)
         except self._http_error_type() as error:

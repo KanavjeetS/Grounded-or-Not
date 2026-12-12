@@ -1321,7 +1321,7 @@
     },
     {
       "name": "publish",
-      "help": "Publish a policy bundle after readiness and trusted signatures verify.",
+      "help": "Publish after readiness and trusted signatures verify, optionally gating on reviewed tests.",
       "parameters": [
         {
           "name": "rules",
@@ -1451,10 +1451,80 @@
           "multiple": false,
           "help": "Policy date in YYYY-MM-DD format.",
           "default": null
+        },
+        {
+          "name": "reviewed_tests",
+          "kind": "option",
+          "flags": [
+            "--reviewed-tests"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Reviewed policy test candidates JSON to run before publication.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "registry",
+          "kind": "option",
+          "flags": [
+            "--registry"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Required-facts registry used to regenerate the candidate suite.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "context",
+          "kind": "option",
+          "flags": [
+            "--context"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Customer context used to run reviewed policy tests.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
         }
       ],
       "exit_codes": {
         "success": 0,
+        "failed_tests": 10,
         "invalid_input": 2
       }
     },
@@ -3308,6 +3378,146 @@
       ],
       "exit_codes": {
         "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "run-policy-tests",
+      "help": "Run a two-reviewer policy test suite against the supplied draft bundle.",
+      "parameters": [
+        {
+          "name": "suite",
+          "kind": "argument",
+          "flags": [
+            "suite"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "rules",
+          "kind": "option",
+          "flags": [
+            "--rules"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "snapshot",
+          "kind": "option",
+          "flags": [
+            "--snapshot"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "registry",
+          "kind": "option",
+          "flags": [
+            "--registry"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "context",
+          "kind": "option",
+          "flags": [
+            "--context"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "as_of",
+          "kind": "option",
+          "flags": [
+            "--as-of"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Policy date in YYYY-MM-DD format.",
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "failed_tests": 10,
         "invalid_input": 2
       }
     },

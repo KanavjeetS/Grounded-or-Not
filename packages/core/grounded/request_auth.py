@@ -57,6 +57,7 @@ _ROUTE_SCOPES: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/v1/action-analysis"): ("verification:run",),
     ("POST", "/v1/claim-diagnostic"): ("verification:run",),
     ("POST", "/v1/policy-test-candidates"): ("policy:prepare",),
+    ("POST", "/v1/policy-tests/run"): ("policy:prepare",),
     ("POST", "/v1/policy-clause-span"): ("policy:prepare",),
 }
 

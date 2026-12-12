@@ -31,7 +31,7 @@ from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
 from grounded.retrieval import build_index, search_index
 from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
-from grounded.policy_test_generation import generate_policy_test_candidates
+from grounded.policy_test_generation import generate_policy_test_candidates, run_reviewed_policy_tests
 from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
@@ -493,13 +493,31 @@ def publish_policy(
     snapshot: Path = typer.Option(..., "--snapshot", exists=True, dir_okay=False, readable=True),
     out: Path = typer.Option(..., "--out", help="New immutable publication JSON file."),
     as_of: str = typer.Option(None, "--as-of", help="Policy date in YYYY-MM-DD format."),
+    reviewed_tests: Path = typer.Option(None, "--reviewed-tests", exists=True, dir_okay=False, readable=True,
+                                        help="Reviewed policy test candidates JSON to run before publication."),
+    registry: Path = typer.Option(None, "--registry", exists=True, dir_okay=False, readable=True,
+                                  help="Required-facts registry used to regenerate the candidate suite."),
+    context: Path = typer.Option(None, "--context", exists=True, dir_okay=False, readable=True,
+                                 help="Customer context used to run reviewed policy tests."),
 ) -> None:
-    """Publish a policy bundle after readiness and trusted signatures verify."""
+    """Publish after readiness and trusted signatures verify, optionally gating on reviewed tests."""
     try:
         rule_set = _read_json(rules)
         draft = read_draft_snapshot(snapshot)
         signature_document = _read_json(approvals)
         trusted_keys = _read_json(keyring)
+        if (reviewed_tests is None) != (registry is None):
+            raise ValueError("--reviewed-tests and --registry must be supplied together.")
+        if context is not None and reviewed_tests is None:
+            raise ValueError("--context for reviewed policy tests requires --reviewed-tests and --registry.")
+        if reviewed_tests is not None and registry is not None:
+            test_run = run_reviewed_policy_tests(
+                draft, rule_set, _read_json(registry), _read_json(reviewed_tests),
+                _read_json(context) if context else {}, as_of,
+            )
+            typer.echo(json.dumps({"policy_test_run": test_run}, indent=2, ensure_ascii=False))
+            if not test_run["publication_gate_passed"]:
+                raise typer.Exit(10)
         artifact = create_publication(draft, rule_set, signature_document, trusted_keys, as_of)
         output = (json.dumps(artifact, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         create_new_file_atomic(out, output)
@@ -893,6 +911,29 @@ def generate_policy_tests(
         typer.echo(f"Unable to generate policy test candidates: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("run-policy-tests")
+def run_policy_test_suite(
+    suite: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    rules: Path = typer.Option(..., "--rules", exists=True, dir_okay=False, readable=True),
+    snapshot: Path = typer.Option(..., "--snapshot", exists=True, dir_okay=False, readable=True),
+    registry: Path = typer.Option(..., "--registry", exists=True, dir_okay=False, readable=True),
+    context: Path = typer.Option(None, "--context", exists=True, dir_okay=False, readable=True),
+    as_of: str = typer.Option(None, "--as-of", help="Policy date in YYYY-MM-DD format."),
+) -> None:
+    """Run a two-reviewer policy test suite against the supplied draft bundle."""
+    try:
+        result = run_reviewed_policy_tests(
+            read_draft_snapshot(snapshot), _read_json(rules), _read_json(registry), _read_json(suite),
+            _read_json(context) if context else {}, as_of,
+        )
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        typer.echo(f"Unable to run reviewed policy tests: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    if result["status"] != "PASS":
+        raise typer.Exit(10)
 
 
 @app.command("score-ensemble")
