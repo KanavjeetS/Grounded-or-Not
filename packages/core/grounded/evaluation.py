@@ -27,7 +27,11 @@ def _evaluation_response_validator() -> Draft202012Validator:
 
 def validate_evaluation_response(result: dict[str, Any]) -> None:
     """Enforce the shared wire contract before returning CLI or API results."""
-    errors = sorted(_evaluation_response_validator().iter_errors(result),
+    try:
+        wire_value = json.loads(json.dumps(result, allow_nan=False))
+    except (TypeError, ValueError) as json_error:
+        raise RuntimeError(f"Generated evaluation response is not valid JSON: {json_error}") from json_error
+    errors = sorted(_evaluation_response_validator().iter_errors(wire_value),
                     key=lambda error: list(map(str, error.absolute_path)))
     if errors:
         error = errors[0]
