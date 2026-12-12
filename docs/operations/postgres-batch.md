@@ -22,6 +22,12 @@ CREATE DATABASE grounded_batches OWNER grounded_batch_migrator;
 GRANT CONNECT ON DATABASE grounded_batches TO grounded_batch_runtime, grounded_batch_worker;
 ```
 
+Connect to `grounded_batches` as the administrator and assign the dedicated schema to the migration role:
+
+```sql
+ALTER SCHEMA public OWNER TO grounded_batch_migrator;
+```
+
 Use a dedicated PostgreSQL database/schema for this feature. Do not point the migration command at a database where the migration role has ownership of unrelated application tables: it applies the batch schema and policies in `public`. Supply connection URLs through a protected secret manager, with TLS verification enabled for remote databases.
 
 Run the migration as a one-off deployment step, before enabling API batch jobs or workers:
