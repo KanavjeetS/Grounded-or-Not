@@ -232,15 +232,23 @@ def _connect() -> sqlite3.Connection:
         connection.execute("PRAGMA secure_delete = ON")
         connection.execute("PRAGMA journal_mode = WAL")
         connection.executescript(_SCHEMA)
-        columns = {str(row["name"]) for row in connection.execute("PRAGMA table_info(verification_batches)")}
-        if "idempotency_key_hash" not in columns:
-            connection.execute("ALTER TABLE verification_batches ADD COLUMN idempotency_key_hash TEXT")
-        if "request_hash" not in columns:
-            connection.execute("ALTER TABLE verification_batches ADD COLUMN request_hash TEXT")
-        connection.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS verification_batches_idempotency "
-            "ON verification_batches(tenant_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL",
-        )
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            columns = {
+                str(row["name"]) for row in connection.execute("PRAGMA table_info(verification_batches)")
+            }
+            if "idempotency_key_hash" not in columns:
+                connection.execute("ALTER TABLE verification_batches ADD COLUMN idempotency_key_hash TEXT")
+            if "request_hash" not in columns:
+                connection.execute("ALTER TABLE verification_batches ADD COLUMN request_hash TEXT")
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS verification_batches_idempotency "
+                "ON verification_batches(tenant_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL",
+            )
+            connection.commit()
+        except sqlite3.Error:
+            connection.rollback()
+            raise
         if os.name != "nt":
             os.chmod(database, 0o600)
         return connection
