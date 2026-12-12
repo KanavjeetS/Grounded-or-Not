@@ -495,8 +495,11 @@ def verify_adjudication_artifact(artifact: object) -> dict[str, Any]:
         raise ValueError("Adjudication artifact cannot be represented as canonical JSON.") from error
     if actual_hash != claimed_hash:
         raise ValueError("Adjudication artifact integrity check failed.")
-    return {"schema_version": checked["schema_version"], "valid": True, "artifact_sha256": actual_hash,
-            "reviewed_claims": len(checked["final_labels"]),
-            "adjudicated_claims": len(checked["adjudications"]),
-            "reviewed_answers": len(final_answers), "adjudicated_answers": len(answer_decisions),
-            "authenticity_verified": False}
+    result = {"schema_version": checked["schema_version"], "valid": True, "artifact_sha256": actual_hash,
+              "reviewed_claims": len(checked["final_labels"]),
+              "adjudicated_claims": len(checked["adjudications"]),
+              "authenticity_verified": False}
+    if checked["schema_version"] == "1.1":
+        result["reviewed_answers"] = len(final_answers)
+        result["adjudicated_answers"] = len(answer_decisions)
+    return result

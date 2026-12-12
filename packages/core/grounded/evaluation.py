@@ -64,12 +64,12 @@ SUITE_SCHEMA = {
         }}
     },
     "allOf": [
-        {"if": {"properties": {"label_provenance": {"properties": {"answer_labels_included": {"const": True}}}}},
+        {"if": {"required": ["label_provenance"], "properties": {"label_provenance": {"required": ["answer_labels_included"], "properties": {"answer_labels_included": {"const": True}}}}},
          "then": {"properties": {
              "label_provenance": {"required": ["reviewed_answers"]},
              "cases": {"items": {"required": ["expected_answer", "material_violation"]}},
          }}},
-        {"if": {"properties": {"label_provenance": {"properties": {"answer_labels_included": {"const": False}}}}},
+        {"if": {"required": ["label_provenance"], "properties": {"label_provenance": {"required": ["answer_labels_included"], "properties": {"answer_labels_included": {"const": False}}}}},
          "then": {"properties": {"label_provenance": {"not": {"required": ["reviewed_answers"]}}}}},
     ]
 }
