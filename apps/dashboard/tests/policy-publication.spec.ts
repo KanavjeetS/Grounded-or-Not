@@ -70,7 +70,7 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   history.splice(0, history.length,
     { sequence: 1, action: 'publish', publication_hash: 'sha256:old', recorded_at: '2026-12-09T12:00:00Z', event_hash: 'sha256:event1' });
   await page.route('**/v1/approval-message', async route => {
-    expect(route.request().postDataJSON()).toEqual({ snapshot, rules });
+    expect(route.request().postDataJSON()).toEqual({ snapshot, rules, require_source_coverage_review: true });
     await route.fulfill({ json: { bundle_hash: 'sha256:abc', merkle_root: 'sha256:123', message_base64: 'eyJwdXJwb3NlIjoidGVzdCJ9' } });
   });
   await page.route('**/v1/auth/identity', async route => {
@@ -83,7 +83,7 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
     await route.fulfill({ json: { valid: true, publication_hash: publication.publication_hash, reviewers: ['reviewer-a', 'reviewer-b'] } });
   });
   await page.route('**/v1/policy-publication', async route => {
-    expect(route.request().postDataJSON()).toEqual({ snapshot, rules, approvals, keyring });
+    expect(route.request().postDataJSON()).toEqual({ snapshot, rules, approvals, keyring, require_source_coverage_review: true });
     await route.fulfill({ json: publication });
   });
   await page.route('**/v1/policy-publication/proof', async route => {
