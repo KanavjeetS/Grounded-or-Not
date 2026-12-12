@@ -4,6 +4,12 @@ import { parseJsonStrict } from './contracts/json';
 type JsonObject = Record<string, unknown>;
 type PreparedApproval = { bundle_hash: string; merkle_root: string; message_base64: string };
 type Publication = JsonObject & { publication_hash: string; bundle_hash: string; merkle_root: string };
+type PublicationReadiness = {
+  ready: boolean;
+  issues: string[];
+  reviewer_identities_authenticated: false;
+  signed_snapshot_published: false;
+};
 type StoreState = {
   valid: true; event_count: number; publication_count: number; current_publication_hash: string | null;
   current_bundle_hash: string | null; current_snapshot_id: string | null;
@@ -21,6 +27,9 @@ export default function PolicyPublication() {
   const [snapshotDraft, setSnapshotDraft] = useState('');
   const [rulesDraft, setRulesDraft] = useState('');
   const [draftErrors, setDraftErrors] = useState<{ snapshot: string; rules: string }>({ snapshot: '', rules: '' });
+  const [readiness, setReadiness] = useState<PublicationReadiness | null>(null);
+  const [readinessBusy, setReadinessBusy] = useState(false);
+  const [readinessError, setReadinessError] = useState('');
   const [approvals, setApprovals] = useState<JsonObject | null>(null);
   const [keyring, setKeyring] = useState<JsonObject | null>(null);
   const [asOf, setAsOf] = useState('');
@@ -41,11 +50,15 @@ export default function PolicyPublication() {
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const readIds = useRef(new Map<string, number>());
+  const readinessRequestId = useRef(0);
 
   async function readFile(file: File | undefined, field: string, setter: (value: JsonObject | null) => void, changesBundle = false) {
     const current = (readIds.current.get(field) ?? 0) + 1;
     readIds.current.set(field, current);
-    if (changesBundle) { setPrepared(null); setApprovals(null); setKeyring(null); }
+    if (changesBundle) {
+      readinessRequestId.current += 1;
+      setReadiness(null); setReadinessBusy(false); setReadinessError(''); setPrepared(null); setApprovals(null); setKeyring(null);
+    }
     setPublication(null); setProof(null); setStatus(''); setError('');
     setter(null);
     if (!file) return;
@@ -70,6 +83,8 @@ export default function PolicyPublication() {
 
   function updateDraft(kind: 'snapshot' | 'rules', source: string) {
     readIds.current.set(kind, (readIds.current.get(kind) ?? 0) + 1);
+    readinessRequestId.current += 1;
+    setReadiness(null); setReadinessBusy(false); setReadinessError('');
     if (kind === 'snapshot') setSnapshotDraft(source); else setRulesDraft(source);
     setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
     try {
@@ -80,6 +95,25 @@ export default function PolicyPublication() {
       if (kind === 'snapshot') setSnapshot(null); else setRules(null);
       const message = cause instanceof Error ? cause.message : 'Expected a valid JSON object.';
       setDraftErrors(previous => ({ ...previous, [kind]: message }));
+    }
+  }
+
+  async function checkReadiness() {
+    if (!snapshot || !rules || draftErrors.snapshot || draftErrors.rules) return;
+    const current = ++readinessRequestId.current;
+    setReadiness(null); setReadinessError(''); setReadinessBusy(true);
+    try {
+      const result = await request('/v1/publication-readiness', { snapshot, rules, ...(asOf ? { as_of: asOf } : {}) });
+      if (typeof result.ready !== 'boolean' || !Array.isArray(result.issues)
+        || result.issues.some(issue => typeof issue !== 'string')
+        || result.reviewer_identities_authenticated !== false || result.signed_snapshot_published !== false) {
+        throw new Error('The API returned a readiness response that did not match the publication contract.');
+      }
+      if (current === readinessRequestId.current) setReadiness(result as PublicationReadiness);
+    } catch (cause) {
+      if (current === readinessRequestId.current) setReadinessError(cause instanceof Error ? cause.message : 'Unable to check publication readiness.');
+    } finally {
+      if (current === readinessRequestId.current) setReadinessBusy(false);
     }
   }
 
@@ -287,8 +321,18 @@ export default function PolicyPublication() {
         </div>
         <label htmlFor="publication-as-of">POLICY EFFECTIVE DATE (OPTIONAL)</label>
         <input id="publication-as-of" type="date" value={asOf} onChange={event => {
+          readinessRequestId.current += 1; setReadiness(null); setReadinessBusy(false); setReadinessError('');
           setAsOf(event.target.value); setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
         }} />
+        <button type="button" disabled={!snapshot || !rules || Boolean(draftErrors.snapshot || draftErrors.rules) || readinessBusy || busy} onClick={checkReadiness}>
+          {readinessBusy ? 'Checking readiness…' : 'Check publication readiness'}
+        </button>
+        {readinessError && <p className="error" role="alert">{readinessError}</p>}
+        {readiness && <div className="evidence" role="status" aria-live="polite">
+          <strong>{readiness.ready ? 'Policy content is ready for reviewer approval' : 'Policy content is not ready for publication'}</strong>
+          {readiness.issues.length > 0 && <ul>{readiness.issues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul>}
+          <p className="sub">This check validates policy content and rule readiness. Reviewer identity is not authenticated, and no signed publication has been created.</p>
+        </div>}
         <button disabled={!snapshot || !rules || Boolean(draftErrors.snapshot || draftErrors.rules) || busy}>{busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
       </form>
       {prepared && <div className="evidence" aria-live="polite"><span>SHA-256 POLICY BUNDLE · {prepared.bundle_hash}</span>
