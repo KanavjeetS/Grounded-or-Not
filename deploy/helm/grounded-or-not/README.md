@@ -35,6 +35,20 @@ dashboard:
     tag: 0.1.0
 ```
 
+To enable shared API quotas, also set `api.quota.maxRequestsPerWindow` and `api.quota.windowSeconds`, then reference an existing Kubernetes Secret containing a Redis- or Valkey-compatible URL:
+
+```yaml
+api:
+  quota:
+    maxRequestsPerWindow: 300
+    windowSeconds: 60
+    existingRedisSecret:
+      name: grounded-quota-backend
+      key: redis-url
+```
+
+When quotas are enabled, the chart requires the named Secret. API requests receive `503` with `Retry-After` while the quota service is unavailable. Use a TLS URL and externally managed Redis/Valkey in deployed environments.
+
 Install the release:
 
 ```powershell

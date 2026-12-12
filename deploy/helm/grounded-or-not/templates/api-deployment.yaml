@@ -1,3 +1,12 @@
+{{- if and (gt (int .Values.api.quota.maxRequestsPerWindow) 0) (empty .Values.api.quota.existingRedisSecret.name) -}}
+{{- fail "api.quota.existingRedisSecret.name is required when api.quota.maxRequestsPerWindow is enabled" -}}
+{{- end -}}
+{{- if or (lt (int .Values.api.quota.maxRequestsPerWindow) 0) (gt (int .Values.api.quota.maxRequestsPerWindow) 1000000) -}}
+{{- fail "api.quota.maxRequestsPerWindow must be between 0 and 1000000" -}}
+{{- end -}}
+{{- if or (lt (int .Values.api.quota.windowSeconds) 1) (gt (int .Values.api.quota.windowSeconds) 86400) -}}
+{{- fail "api.quota.windowSeconds must be between 1 and 86400" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -56,6 +65,20 @@ spec:
               value: {{ .Values.api.maxRequestBytes | quote }}
             - name: GROUNDED_POLICY_STORE_LOCK_TIMEOUT_SECONDS
               value: {{ .Values.api.policyStoreLockTimeoutSeconds | quote }}
+            {{- if gt (int .Values.api.quota.maxRequestsPerWindow) 0 }}
+            - name: GROUNDED_API_QUOTA_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.quota.existingRedisSecret.name | quote }}
+                  key: {{ .Values.api.quota.existingRedisSecret.key | quote }}
+                  optional: false
+            - name: GROUNDED_API_QUOTA_MAX_REQUESTS
+              value: {{ .Values.api.quota.maxRequestsPerWindow | quote }}
+            - name: GROUNDED_API_QUOTA_WINDOW_SECONDS
+              value: {{ .Values.api.quota.windowSeconds | quote }}
+            - name: GROUNDED_API_QUOTA_KEY_PREFIX
+              value: {{ .Values.api.quota.keyPrefix | quote }}
+            {{- end }}
             {{- if .Values.api.existingApiKeySecret.name }}
             - name: GROUNDED_API_KEY
               valueFrom:

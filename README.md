@@ -84,6 +84,18 @@ The API emits no telemetry by default. To export privacy-minimized traces over O
 
 Every API response, including errors and health probes, carries `Cache-Control: no-store` so browsers and HTTP intermediaries are instructed not to retain response bodies that may contain answers, policies, or evidence. This header does not replace access controls or server-side log and storage retention policies.
 
+### Shared API quotas
+
+For quotas shared across API workers, configure a Redis- or Valkey-compatible service. Limits are fixed-window request counts shared by all keys for the same tenant; the window starts at that tenant's first request after the prior window expires. Unauthenticated failures and public health probes are not counted. Requests above the limit receive `429` and `Retry-After`. The API fails closed with `503` if the configured quota service is unavailable. Leave both settings empty to disable quotas for local development.
+
+```text
+GROUNDED_API_QUOTA_REDIS_URL=rediss://quota-user:password@redis.example.net:6379/0
+GROUNDED_API_QUOTA_MAX_REQUESTS=300
+GROUNDED_API_QUOTA_WINDOW_SECONDS=60
+```
+
+Use TLS and an externally managed Secret for deployed environments. In Helm, set `api.quota.maxRequestsPerWindow` and `api.quota.windowSeconds`, and point `api.quota.existingRedisSecret.name` and `.key` to a Secret entry containing the Redis URL. Compose can take the same variables from its ignored `.env` file.
+
 #### Local tenant-key mode
 
 The optional `GROUNDED_API_TENANT_KEYS_FILE` mode authenticates distinct bearer keys and scopes the local policy history to `<GROUNDED_POLICY_STORE_DIR>/<tenant_id>`. Its strict JSON format is defined by [`tenant-api-keys.schema.json`](schemas/tenant-api-keys.schema.json); store only SHA-256 token digests in this file, never plaintext tokens. Generate a token and its digest with `python -c "import hashlib,secrets; token=secrets.token_urlsafe(36); print('token='+token); print('sha256='+hashlib.sha256(token.encode('ascii')).hexdigest())"`, then deliver the token to its caller through a secret channel and put only the digest in the protected key file. Every entry needs a unique key ID, a unique token digest, and a nonempty `scopes` array. An optional RFC 3339 UTC `expires_at` disables that key at the specified time, checked on each request without a restart; provision clocks with time synchronization. Multiple entries may share one tenant ID, allowing key rotation with an overlap period; remove the old entry after its token is retired. Supported scopes are `api:admin`, `api:discover`, `evaluation:run`, `policy:activate`, `policy:install`, `policy:prepare`, `policy:publish`, `policy:read`, `review:adjudicate`, `review:read`, and `verification:run`. Grant `api:admin` by itself only to local administrators. The dashboard identity endpoint needs no functional scope; an endpoint with an unclassified route is denied unless the key has `api:admin`. A 403 response lists the scopes required by the requested route. Set `GROUNDED_API_TENANT_KEYS_FILE` to the absolute path and do not set `GROUNDED_API_KEY` or `GROUNDED_API_KEY_FILE` at the same time. Updating the file requires an API restart to load the new key set.

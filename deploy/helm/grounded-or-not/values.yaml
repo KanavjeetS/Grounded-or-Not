@@ -11,6 +11,13 @@ api:
   port: 18091
   maxRequestBytes: 16777216
   policyStoreLockTimeoutSeconds: 5
+  quota:
+    existingRedisSecret:
+      name: ""
+      key: redis-url
+    maxRequestsPerWindow: 0
+    windowSeconds: 60
+    keyPrefix: grounded:api:quota
   existingApiKeySecret:
     name: ""
     key: api-key
