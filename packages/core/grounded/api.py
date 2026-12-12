@@ -442,15 +442,7 @@ def _batch_task_finished(task: asyncio.Task[None]) -> None:
 
 def _verify_batch_item(request_json: str) -> dict[str, Any]:
     request = _validated_request(GroundedVerificationRequest.model_validate_json(request_json))
-    return verify(
-        request.answer,
-        request.policy_text(),
-        request.question,
-        customer_context=request.customer_context,
-        conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
-        use_tier_a=(request.use_tier_a_decomposer if request.use_tier_a_decomposer is not None
-                    else os.environ.get("GROUNDED_TIER_A_DECOMPOSER") == "1"),
-    )
+    return _run_request_verification(request)
 
 
 async def _run_verification_batch(batch_id: str, tenant_id: str) -> None:
@@ -680,11 +672,7 @@ def _tenant_index_path(request: Request, index_path: str) -> Path:
 def verify_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
     request = _validated_request(request)
     try:
-        return verify(request.answer, request.policy_text(), request.question,
-                      customer_context=request.customer_context,
-                      conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
-                      use_tier_a=(request.use_tier_a_decomposer if request.use_tier_a_decomposer is not None
-                                   else os.environ.get("GROUNDED_TIER_A_DECOMPOSER") == "1"))
+        return _run_request_verification(request)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except RuntimeError as error:
@@ -698,11 +686,7 @@ def guardrail_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="The guardrail endpoint requires mode='inline'.")
     request = _validated_request(request, allow_inline=True)
     try:
-        report = verify(request.answer, request.policy_text(), request.question,
-                        customer_context=request.customer_context,
-                        conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
-                        use_tier_a=(request.use_tier_a_decomposer if request.use_tier_a_decomposer is not None
-                                    else os.environ.get("GROUNDED_TIER_A_DECOMPOSER") == "1"))
+        report = _run_request_verification(request)
         return {"schema_version": "0.1", "report": report,
                 "delivery": decide_delivery(report)}
     except ValueError as error:
@@ -863,6 +847,17 @@ def _validated_request(
     if request.bot_context:
         raise HTTPException(status_code=501, detail="Bot-context comparison is not available in the local verifier.")
     return request
+
+
+def _run_request_verification(request: GroundedVerificationRequest) -> dict[str, Any]:
+    """Run the shared verifier with the same runtime options across API entry points."""
+    return verify(
+        request.answer, request.policy_text(), request.question,
+        customer_context=request.customer_context,
+        conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
+        use_tier_a=(request.use_tier_a_decomposer if request.use_tier_a_decomposer is not None
+                    else os.environ.get("GROUNDED_TIER_A_DECOMPOSER") == "1"),
+    )
 
 
 @app.post("/v1/duration-comparison", response_model=DurationComparisonResponse, response_model_exclude_unset=True)
