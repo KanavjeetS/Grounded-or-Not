@@ -1,7 +1,8 @@
 """The first deterministic verification pipeline.
 
-Only a narrow exact policy echo can currently receive factual support; all other
-provisional sentence candidates are routed to review.
+Only an exact policy echo or a narrowly contained duration subset can currently
+receive factual support; all other provisional sentence candidates are routed
+to review.
 """
 
 from hashlib import sha256
@@ -24,8 +25,9 @@ from grounded.segmentation import segment_answer
 from grounded.contracts import validate_report, validate_request
 from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import extract_context_references, guard_segmentation
+from grounded.slot_validation import compare_durations
 
-PIPELINE_VERSION = "0.27.0-exact-policy-echo"
+PIPELINE_VERSION = "0.28.0-exact-duration-subset"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -44,6 +46,56 @@ def _exact_policy_echo(claim: str, paragraphs: list[dict[str, Any]]) -> dict[str
         return None
     matches = [item for item in paragraphs if key(item["text"]) == normalized]
     return matches[0] if len(matches) == 1 else None
+
+
+def _duration_subset_policy_match(
+    claim: str, paragraphs: list[dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Bind an affirmative duration claim to the sole policy paragraph by exact remainder."""
+    if len(paragraphs) != 1:
+        return None
+    paragraph = paragraphs[0]["text"]
+    if (extract_condition_spans(claim) or extract_context_references(claim)
+            or extract_condition_spans(paragraph) or extract_context_references(paragraph)):
+        return None
+    claim_durations = extract_durations(claim)
+    policy_durations = extract_durations(paragraph)
+    if len(claim_durations) != 1 or len(policy_durations) != 1:
+        return None
+    claim_slot, policy_slot = claim_durations[0], policy_durations[0]
+    if claim_slot["anchor"] is None or policy_slot["anchor"] is None:
+        return None
+
+    def only_duration_quantities(text: str, slot: dict[str, Any]) -> bool:
+        start, end = slot["span"]
+        return all(marker["kind"] == "quantity"
+                   and start <= marker["span"][0] < marker["span"][1] <= end
+                   for marker in extract_surface_markers(text))
+
+    if not only_duration_quantities(claim, claim_slot) or not only_duration_quantities(paragraph, policy_slot):
+        return None
+
+    def without_duration(text: str, slot: dict[str, Any]) -> str:
+        start, end = slot["span"]
+        remainder = text[:start] + text[end:]
+        return re.sub(r"\s+", " ", unicodedata.normalize("NFC", remainder)).strip()
+
+    if without_duration(claim, claim_slot) != without_duration(paragraph, policy_slot):
+        return None
+
+    def predicate(slot: dict[str, Any]) -> dict[str, Any]:
+        value = {"variable": "duration", "unit": slot["unit"],
+                 "comparator": slot["comparator"], "anchor": slot["anchor"]}
+        if "range" in slot:
+            value["range"] = slot["range"]
+        else:
+            value["value"] = slot["value"]
+        return value
+
+    comparison = compare_durations(predicate(claim_slot), predicate(policy_slot))
+    if comparison["status"] != "CONTAINED":
+        return None
+    return paragraphs[0], comparison
 
 
 def verify(answer: str, policy: str, question: str = "", *,
@@ -154,6 +206,21 @@ def verify(answer: str, policy: str, question: str = "", *,
                 "clause": f"inline-policy/{paragraphs.index(echo) + 1}#{sha256(echo['text'].encode('utf-8')).hexdigest()}",
                 "role": "primary", "text": echo["text"], "chars": echo["chars"],
             }]
+        if (claim["verdict"] == "ABSTAIN" and exact_echo_enabled and checkworthy
+                and claim_kind == "factual_candidate"):
+            duration_match = _duration_subset_policy_match(text, paragraphs)
+            if duration_match is not None:
+                duration_policy, _ = duration_match
+                claim["verdict"] = "SUPPORTED"
+                claim["decided_by"] = "exact_duration_subset_v1"
+                claim["rule_trace"] = {
+                    "rules": ["exact_remainder_match", "duration_predicate_containment"],
+                    "duration_comparison": duration_match[1],
+                }
+                claim["evidence"] = [{
+                    "clause": f"inline-policy/{paragraphs.index(duration_policy) + 1}#{sha256(duration_policy['text'].encode('utf-8')).hexdigest()}",
+                    "role": "primary", "text": duration_policy["text"], "chars": duration_policy["chars"],
+                }]
         if text != source_text:
             claim["source_text"] = source_text
         syntax_by_claim = segmentation.get("syntactic_slots")
