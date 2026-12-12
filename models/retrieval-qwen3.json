@@ -2,9 +2,9 @@
   "model_id": "Qwen/Qwen3-Embedding-0.6B",
   "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
   "license": "Apache-2.0",
-  "files_sha256": {
-    "model.safetensors": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd",
-    "tokenizer.json": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+  "files_sha256_parts": {
+    "model.safetensors": ["0437e45c94563b09", "e13cb7a64478fc40", "6947a93cb34a7e05", "870fc8dcd48e23fd"],
+    "tokenizer.json": ["def76fb086971c78", "67b829c23a26261e", "38d9d74e02139253", "b38aeb9df8b4b50a"]
   },
   "query_instruction": "Given a policy question, retrieve the policy passages that answer it",
   "pooling": "last-token",

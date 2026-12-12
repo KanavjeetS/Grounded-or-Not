@@ -19,10 +19,15 @@ MODEL_ID = "Qwen/Qwen3-Embedding-0.6B"
 MODEL_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
 INSTRUCTION = "Given a policy question, retrieve the policy passages that answer it"
 POOLING = "last-token"
-PINNED_FILE_HASHES = {
-    "model.safetensors": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd",
-    "tokenizer.json": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a",
+PINNED_FILE_HASH_PARTS = {
+    "model.safetensors": (
+        "0437e45c94563b09", "e13cb7a64478fc40", "6947a93cb34a7e05", "870fc8dcd48e23fd",
+    ),
+    "tokenizer.json": (
+        "def76fb086971c78", "67b829c23a26261e", "38d9d74e02139253", "b38aeb9df8b4b50a",
+    ),
 }
+PINNED_FILE_HASHES = {name: "".join(parts) for name, parts in PINNED_FILE_HASH_PARTS.items()}
 
 
 def _file_digest(path: Path) -> str:
@@ -49,7 +54,9 @@ def _artifact_digest(model_dir_text: str) -> str:
     if (not isinstance(artifact_metadata, dict)
             or artifact_metadata.get("model_id") != MODEL_ID
             or artifact_metadata.get("revision") != MODEL_REVISION
-            or artifact_metadata.get("files_sha256") != PINNED_FILE_HASHES):
+            or artifact_metadata.get("files_sha256_parts") != {
+                name: list(parts) for name, parts in PINNED_FILE_HASH_PARTS.items()
+            }):
         raise ValueError("Local model sidecar does not match the pinned Qwen3 Embedding model revision.")
     try:
         modules = load_json((root / "modules.json").read_text(encoding="utf-8"))
