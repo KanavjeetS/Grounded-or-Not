@@ -16,7 +16,7 @@ from jsonschema import Draft202012Validator
 
 from grounded.verifier import verify
 from grounded.atomic_io import create_new_file_atomic
-from grounded.policy import compile_text_policies, read_draft_snapshot
+from grounded.policy import adjust_draft_clause_span, compile_text_policies, read_draft_snapshot
 from grounded.rule_validation import validate_rule_set
 from grounded.policy_signing import create_publication, prepare_approval, verify_publication
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
@@ -378,6 +378,25 @@ def compile_policy(
         typer.echo(str(error), err=True)
         raise typer.Exit(2) from error
     typer.echo(f"Created draft snapshot {snapshot['snapshot_id']} at {out}")
+
+
+@app.command("adjust-clause-span")
+def adjust_clause_span(
+    snapshot: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    rules: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    clause_id: str = typer.Argument(),
+    start: int = typer.Argument(),
+    end: int = typer.Argument(),
+) -> None:
+    """Revise a clause's source span and print the integrity-checked snapshot/rule pair."""
+    try:
+        updated_snapshot, updated_rules = adjust_draft_clause_span(
+            read_draft_snapshot(snapshot), _read_json(rules), clause_id, start, end,
+        )
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        typer.echo(f"Unable to adjust clause span: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps({"snapshot": updated_snapshot, "rules": updated_rules}, ensure_ascii=False, indent=2))
 
 
 @app.command("diff")

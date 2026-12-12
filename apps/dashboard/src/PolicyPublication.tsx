@@ -60,6 +60,12 @@ export default function PolicyPublication() {
   const [rules, setRules] = useState<JsonObject | null>(null);
   const [snapshotDraft, setSnapshotDraft] = useState('');
   const [rulesDraft, setRulesDraft] = useState('');
+  const [snapshotEditorMode, setSnapshotEditorMode] = useState<'guided' | 'json'>('guided');
+  const [clauseSpanDrafts, setClauseSpanDrafts] = useState<Record<string, { start: string; end: string }>>({});
+  const [clauseSpanDirty, setClauseSpanDirty] = useState(false);
+  const [dirtyClauseId, setDirtyClauseId] = useState('');
+  const [clauseSpanBusy, setClauseSpanBusy] = useState(false);
+  const [clauseSpanError, setClauseSpanError] = useState('');
   const [ruleEditorMode, setRuleEditorMode] = useState<'guided' | 'json'>('guided');
   const [ruleNestedDrafts, setRuleNestedDrafts] = useState<Record<string, string>>({});
   const [ruleNestedErrors, setRuleNestedErrors] = useState<Record<string, string>>({});
@@ -106,6 +112,7 @@ export default function PolicyPublication() {
       policyTestsRequestId.current += 1;
       setReadiness(null); setReadinessBusy(false); setReadinessError(''); setPrepared(null); setApprovals(null); setKeyring(null);
       setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(false);
+      setClauseSpanBusy(false);
     }
     setPublication(null); setProof(null); setStatus(''); setError('');
     setter(null);
@@ -115,7 +122,11 @@ export default function PolicyPublication() {
       const value = asObject(parseJsonStrict(source));
       if (current === readIds.current.get(field)) {
         setter(value);
-        if (field === 'snapshot') { setSnapshotDraft(JSON.stringify(value, null, 2)); setDraftErrors(previous => ({ ...previous, snapshot: '' })); }
+        if (field === 'snapshot') {
+          setSnapshotDraft(JSON.stringify(value, null, 2)); setDraftErrors(previous => ({ ...previous, snapshot: '' }));
+          setSnapshotEditorMode('guided'); setClauseSpanDrafts({}); setClauseSpanDirty(false); setClauseSpanError('');
+          setDirtyClauseId(''); setClauseSpanBusy(false);
+        }
         if (field === 'rules') {
           setRulesDraft(JSON.stringify(value, null, 2)); setDraftErrors(previous => ({ ...previous, rules: '' }));
           setRuleNestedDrafts({}); setRuleNestedErrors({}); setRuleEditorMode('guided');
@@ -138,6 +149,8 @@ export default function PolicyPublication() {
     policyTestsRequestId.current += 1;
     setReadiness(null); setReadinessBusy(false); setReadinessError('');
     setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(false);
+    setClauseSpanDrafts({}); setClauseSpanDirty(false); setClauseSpanError('');
+    setDirtyClauseId(''); setClauseSpanBusy(false);
     if (kind === 'snapshot') setSnapshotDraft(source); else setRulesDraft(source);
     setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
     try {
@@ -148,6 +161,53 @@ export default function PolicyPublication() {
       if (kind === 'snapshot') setSnapshot(null); else setRules(null);
       const message = cause instanceof Error ? cause.message : 'Expected a valid JSON object.';
       setDraftErrors(previous => ({ ...previous, [kind]: message }));
+    }
+  }
+
+  function editClauseSpanDraft(clauseId: string, field: 'start' | 'end', value: string, span: [number, number]) {
+    setClauseSpanDrafts(previous => ({
+      ...previous,
+      [clauseId]: { start: previous[clauseId]?.start ?? String(span[0]), end: previous[clauseId]?.end ?? String(span[1]), [field]: value },
+    }));
+    setClauseSpanDirty(true); setDirtyClauseId(clauseId); setClauseSpanBusy(false); setClauseSpanError('');
+    readinessRequestId.current += 1; setReadiness(null); setReadinessBusy(false); setReadinessError('');
+    policyTestsRequestId.current += 1; setPolicyTests(null); setPolicyTestsBusy(false); setPolicyTestsError('');
+    setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
+  }
+
+  async function saveClauseSpan(clauseId: string, startText: string, endText: string) {
+    if (!snapshot || !rules) return;
+    if (!startText.trim() || !endText.trim()) {
+      setClauseSpanError('Enter both source offsets before saving.'); return;
+    }
+    const start = Number(startText); const end = Number(endText);
+    if (!Number.isInteger(start) || !Number.isInteger(end)) {
+      setClauseSpanError('Source offsets must be whole numbers.'); return;
+    }
+    const snapshotRevision = readIds.current.get('snapshot') ?? 0;
+    const rulesRevision = readIds.current.get('rules') ?? 0;
+    setClauseSpanBusy(true); setClauseSpanError('');
+    try {
+      const response = await apiFetch('/v1/policy-clause-span', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ snapshot, rules, clause_id: clauseId, start, end }),
+      });
+      const body: unknown = await response.json();
+      if (!response.ok) throw new Error(isJsonObject(body) && typeof body.detail === 'string' ? body.detail : 'Clause span could not be saved.');
+      if (!isJsonObject(body) || !isJsonObject(body.snapshot) || !isJsonObject(body.rules) || !Array.isArray(body.snapshot.clauses)) {
+        throw new Error('The clause-edit response did not match the expected format.');
+      }
+      if (snapshotRevision !== (readIds.current.get('snapshot') ?? 0) || rulesRevision !== (readIds.current.get('rules') ?? 0)) return;
+      updateDraft('snapshot', JSON.stringify(body.snapshot, null, 2));
+      updateDraft('rules', JSON.stringify(body.rules, null, 2));
+      setClauseSpanBusy(false);
+      setStatus('Clause span saved. Snapshot integrity and rule source references were rebuilt.');
+    } catch (cause) {
+      if (snapshotRevision === (readIds.current.get('snapshot') ?? 0) && rulesRevision === (readIds.current.get('rules') ?? 0)) {
+        setClauseSpanError(cause instanceof Error ? cause.message : 'Clause span could not be saved.');
+      }
+    } finally {
+      if (snapshotRevision === (readIds.current.get('snapshot') ?? 0) && rulesRevision === (readIds.current.get('rules') ?? 0)) setClauseSpanBusy(false);
     }
   }
 
@@ -264,7 +324,7 @@ export default function PolicyPublication() {
   }
 
   async function checkReadiness() {
-    if (!snapshot || !rules || draftErrors.snapshot || draftErrors.rules || hasNestedEditorErrors) return;
+    if (!snapshot || !rules || clauseSpanDirty || draftErrors.snapshot || draftErrors.rules || hasNestedEditorErrors) return;
     const current = ++readinessRequestId.current;
     setReadiness(null); setReadinessError(''); setReadinessBusy(true);
     try {
@@ -283,7 +343,7 @@ export default function PolicyPublication() {
   }
 
   async function generatePolicyTests() {
-    if (!snapshot || !rules) return;
+    if (!snapshot || !rules || clauseSpanDirty) return;
     setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(true);
     const currentRequest = ++policyTestsRequestId.current;
     try {
@@ -354,7 +414,7 @@ export default function PolicyPublication() {
 
   async function prepare(event: React.FormEvent) {
     event.preventDefault();
-    if (!snapshot || !rules) return;
+    if (!snapshot || !rules || clauseSpanDirty) return;
     setBusy(true); setError(''); setStatus(''); setPrepared(null); setPublication(null); setProof(null);
     try {
       const result = await request('/v1/approval-message', { snapshot, rules, ...(asOf ? { as_of: asOf } : {}) });
@@ -578,6 +638,7 @@ export default function PolicyPublication() {
 
   const editableRules = Array.isArray(rules?.rules) ? rules.rules : null;
   const editableBindings = Array.isArray(rules?.claim_bindings) ? rules.claim_bindings : [];
+  const editableClauses = Array.isArray(snapshot?.clauses) ? snapshot.clauses : null;
   const hasNestedEditorErrors = Object.values(ruleNestedErrors).some(Boolean);
 
   return <section className="card explorer policy-publication">
@@ -590,10 +651,51 @@ export default function PolicyPublication() {
             <h3>Draft snapshot</h3>
             <label htmlFor="publication-snapshot">LOAD SNAPSHOT JSON</label>
             <input id="publication-snapshot" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], 'snapshot', setSnapshot, true)} />
-            <label htmlFor="publication-snapshot-editor">EDIT SNAPSHOT JSON</label>
-            <textarea id="publication-snapshot-editor" value={snapshotDraft} onChange={event => updateDraft('snapshot', event.target.value)} rows={12} spellCheck={false} aria-invalid={Boolean(draftErrors.snapshot)} aria-describedby={draftErrors.snapshot ? 'publication-snapshot-error' : undefined} placeholder="Load a snapshot JSON file or paste a draft snapshot here." />
+            <div className="rule-editor-toolbar">
+              <button type="button" disabled={!snapshot} aria-pressed={snapshotEditorMode === 'guided'} onClick={() => setSnapshotEditorMode(mode => mode === 'guided' ? 'json' : 'guided')}>
+                {snapshotEditorMode === 'guided' ? 'Edit raw snapshot JSON' : 'Use guided clause fields'}
+              </button>
+            </div>
+            {snapshotEditorMode === 'json' || !snapshot ? <>
+              <label htmlFor="publication-snapshot-editor">EDIT SNAPSHOT JSON</label>
+              <textarea id="publication-snapshot-editor" value={snapshotDraft} onChange={event => updateDraft('snapshot', event.target.value)} rows={12} spellCheck={false} aria-invalid={Boolean(draftErrors.snapshot)} aria-describedby={draftErrors.snapshot ? 'publication-snapshot-error' : undefined} placeholder="Load a snapshot JSON file or paste a draft snapshot here." />
+            </> : editableClauses ? <div className="guided-clause-list" aria-label="Guided source clause editor">
+              <p className="sub">Adjust each clause’s source boundaries using zero-based Unicode character offsets. Source document text stays unchanged; edits are rejected if they overlap another clause, cross a PDF page or structural block, or invalidate a rule citation.</p>
+              {editableClauses.map((item, index) => {
+                const clause = isJsonObject(item) ? item : {};
+                const clauseId = typeof clause.clause_id === 'string' ? clause.clause_id : `Clause ${index + 1}`;
+                const span = Array.isArray(clause.chars) && clause.chars.length === 2 && clause.chars.every(Number.isInteger)
+                  ? clause.chars as [number, number] : null;
+                const text = typeof clause.text === 'string' ? clause.text : '';
+                const draft = clauseSpanDrafts[clauseId] ?? (span ? { start: String(span[0]), end: String(span[1]) } : { start: '', end: '' });
+                const documentText = Array.isArray(snapshot?.documents)
+                  ? snapshot.documents.map(value => isJsonObject(value) && value.document_id === clause.document_id ? value.text : null).find(value => typeof value === 'string')
+                  : null;
+                const previewStart = Number(draft.start); const previewEnd = Number(draft.end);
+                const preview = typeof documentText === 'string' && Number.isInteger(previewStart) && Number.isInteger(previewEnd)
+                  ? documentText.slice(previewStart, previewEnd) : '';
+                return <fieldset className="guided-rule guided-clause" key={`${index}-${clauseId}`}>
+                  <legend>{clauseId}</legend>
+                  <p className="sub">{typeof clause.document_id === 'string' ? clause.document_id : 'Source document unavailable'}{typeof clause.page === 'number' ? ` · page ${clause.page}` : ''}{Array.isArray(clause.source_path) ? ` · structural path ${(clause.source_path as unknown[]).join('/')}` : ''}</p>
+                  <label htmlFor={`clause-${index}-text`}>SOURCE TEXT · READ ONLY</label>
+                  <textarea id={`clause-${index}-text`} value={text} readOnly rows={Math.min(8, Math.max(2, text.split('\n').length))} />
+                  <div className="guided-rule-fields">
+                    <div className="guided-rule-field"><label htmlFor={`clause-${index}-start`}>SOURCE START OFFSET</label>
+                      <input id={`clause-${index}-start`} type="number" min={0} value={draft.start} disabled={!span || clauseSpanBusy} onChange={event => span && editClauseSpanDraft(clauseId, 'start', event.target.value, span)} /></div>
+                    <div className="guided-rule-field"><label htmlFor={`clause-${index}-end`}>SOURCE END OFFSET</label>
+                      <input id={`clause-${index}-end`} type="number" min={1} value={draft.end} disabled={!span || clauseSpanBusy} onChange={event => span && editClauseSpanDraft(clauseId, 'end', event.target.value, span)} /></div>
+                  </div>
+                  <p className="sub" aria-live="polite"><strong>Revised source excerpt preview:</strong> {preview || 'The current offsets do not select non-empty text.'}</p>
+                  <button type="button" disabled={!span || !rules || dirtyClauseId !== clauseId || !clauseSpanDirty || clauseSpanBusy} onClick={() => saveClauseSpan(clauseId, draft.start, draft.end)}>
+                    {clauseSpanBusy ? 'Saving clause…' : 'Save revised source span'}
+                  </button>
+                </fieldset>;
+              })}
+              {clauseSpanError && <p className="error" role="alert">{clauseSpanError}</p>}
+              {clauseSpanDirty && <p className="sub" role="status">Unsaved clause offsets invalidate readiness, tests, and publication artifacts. Save this span before continuing.</p>}
+            </div> : <p className="error" role="alert">The snapshot must contain a clauses array. Switch to raw JSON to correct the draft.</p>}
             {draftErrors.snapshot && <p id="publication-snapshot-error" className="error" role="alert">Snapshot JSON: {draftErrors.snapshot}</p>}
-            <button type="button" disabled={!snapshot} onClick={() => downloadDraft('snapshot')}>Download snapshot draft</button>
+            <button type="button" disabled={!snapshot || clauseSpanDirty} onClick={() => downloadDraft('snapshot')}>Download snapshot draft</button>
           </div>
           <div>
             <h3>Rules</h3>
@@ -742,7 +844,7 @@ export default function PolicyPublication() {
           <textarea id="publication-test-registry" value={testRegistry} rows={4} spellCheck={false} onChange={event => {
             policyTestsRequestId.current += 1; setTestRegistry(event.target.value); setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(false);
           }} />
-          <button type="button" disabled={!snapshot || !rules || policyTestsBusy || hasNestedEditorErrors} onClick={generatePolicyTests}>
+          <button type="button" disabled={!snapshot || !rules || clauseSpanDirty || policyTestsBusy || hasNestedEditorErrors} onClick={generatePolicyTests}>
             {policyTestsBusy ? 'Generating…' : 'Generate draft policy tests'}
           </button>
           {policyTestsError && <p className="error" role="alert">{policyTestsError}</p>}
@@ -757,7 +859,7 @@ export default function PolicyPublication() {
             {policyTests.excluded_candidates.map(item => <p className="sub" key={item.case_id}>{item.case_id}: {item.reason}</p>)}
           </div>}
         </section>
-        <button type="button" disabled={!snapshot || !rules || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedEditorErrors || readinessBusy || busy} onClick={checkReadiness}>
+        <button type="button" disabled={!snapshot || !rules || clauseSpanDirty || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedEditorErrors || readinessBusy || busy} onClick={checkReadiness}>
           {readinessBusy ? 'Checking readiness…' : 'Check publication readiness'}
         </button>
         {readinessError && <p className="error" role="alert">{readinessError}</p>}
@@ -766,7 +868,7 @@ export default function PolicyPublication() {
           {readiness.issues.length > 0 && <ul>{readiness.issues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul>}
           <p className="sub">This check validates policy content and rule readiness. Reviewer identity is not authenticated, and no signed publication has been created.</p>
         </div>}
-        <button disabled={!snapshot || !rules || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedEditorErrors || busy}>{busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
+        <button disabled={!snapshot || !rules || clauseSpanDirty || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedEditorErrors || busy}>{busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
       </form>
       {prepared && <div className="evidence" aria-live="polite"><span>SHA-256 POLICY BUNDLE · {prepared.bundle_hash}</span>
         <p className="sub">Signed Merkle root · {prepared.merkle_root}</p>

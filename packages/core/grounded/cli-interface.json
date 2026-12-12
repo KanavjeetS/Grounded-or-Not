@@ -923,6 +923,104 @@
       }
     },
     {
+      "name": "adjust-clause-span",
+      "help": "Revise a clause's source span and print the integrity-checked snapshot/rule pair.",
+      "parameters": [
+        {
+          "name": "snapshot",
+          "kind": "argument",
+          "flags": [
+            "snapshot"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "rules",
+          "kind": "argument",
+          "flags": [
+            "rules"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "clause_id",
+          "kind": "argument",
+          "flags": [
+            "clause_id"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "default": null
+        },
+        {
+          "name": "start",
+          "kind": "argument",
+          "flags": [
+            "start"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "default": null
+        },
+        {
+          "name": "end",
+          "kind": "argument",
+          "flags": [
+            "end"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
       "name": "diff",
       "help": "Compare draft snapshots and optionally find candidate dependency intersections.",
       "parameters": [

@@ -252,6 +252,7 @@ test('discards policy test results when the draft changes during generation', as
   const candidateRequest = page.waitForRequest(request => request.url().includes('/v1/policy-test-candidates'));
   await panel.getByRole('button', { name: 'Generate draft policy tests' }).click();
   await candidateRequest;
+  await page.getByRole('button', { name: 'Edit raw snapshot JSON' }).click();
   await page.locator('#publication-snapshot-editor').fill('{"snapshot_id":"new-draft"}');
   releaseResponse();
   await expect(panel.getByText('Draft policy tests · 1 generated · 0 excluded')).toHaveCount(0);
@@ -271,4 +272,31 @@ test('rejects malformed policy test candidate responses', async ({ page }) => {
   await panel.getByRole('button', { name: 'Generate draft policy tests' }).click();
   await expect(panel.getByRole('alert')).toHaveText('The policy test response did not match the expected format.');
   await expect(panel.getByText(/generated · \d+ excluded/)).toHaveCount(0);
+});
+
+test('edits clause source spans without changing source document text', async ({ page }) => {
+  const sourceText = 'Refunds within 14 days of delivery.';
+  const snapshot = { snapshot_id: 'before', snapshot_hash_format: 'RFC8785', status: 'draft',
+    documents: [{ document_id: 'refunds.txt', text: sourceText }],
+    clauses: [{ clause_id: 'refunds.txt/1#before', document_id: 'refunds.txt', text: sourceText,
+      chars: [0, sourceText.length], content_hash: 'before' }] };
+  const rules = { rules: [] };
+  await page.route('**/v1/policy-clause-span', async route => {
+    expect(route.request().postDataJSON()).toMatchObject({ clause_id: 'refunds.txt/1#before', start: 1, end: sourceText.length });
+    await route.fulfill({ json: { snapshot: { ...snapshot, snapshot_id: 'after',
+      clauses: [{ ...snapshot.clauses[0], clause_id: 'refunds.txt/1#after', text: sourceText.slice(1), chars: [1, sourceText.length], content_hash: 'after' }] }, rules } });
+  });
+  await page.goto('/');
+  await page.locator('#publication-snapshot').setInputFiles({ name: 'snapshot.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(snapshot)) });
+  await page.locator('#publication-rules').setInputFiles({ name: 'rules.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(rules)) });
+  await page.locator('#clause-0-start').fill('1');
+  await expect(page.locator('.guided-clause p.sub').filter({ hasText: 'Revised source excerpt preview:' })).toContainText(sourceText.slice(1));
+  await expect(page.locator('.policy-publication').getByRole('button', { name: 'Check publication readiness' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Save revised source span' }).click();
+  await expect(page.getByText('Clause span saved. Snapshot integrity and rule source references were rebuilt.')).toBeVisible();
+  await expect(page.locator('#clause-0-text')).toHaveValue(sourceText.slice(1));
+  await page.getByRole('button', { name: 'Edit raw snapshot JSON' }).click();
+  const updated = JSON.parse(await page.locator('#publication-snapshot-editor').inputValue()) as typeof snapshot;
+  expect(updated.documents[0].text).toBe(sourceText);
+  expect(updated.clauses[0].chars).toEqual([1, sourceText.length]);
 });

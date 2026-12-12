@@ -56,6 +56,7 @@ def test_health_probe_remains_public_when_api_key_is_configured() -> None:
 
 def test_policy_store_restore_requires_dedicated_scope() -> None:
     assert _required_scopes("POST", "/v1/policy-store/restore") == ("policy:restore",)
+    assert _required_scopes("POST", "/v1/policy-clause-span") == ("policy:prepare",)
 
 
 def test_tenant_restore_route_requires_policy_restore_scope(tmp_path, monkeypatch) -> None:

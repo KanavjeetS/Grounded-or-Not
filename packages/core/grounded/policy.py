@@ -633,6 +633,103 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     return snapshot
 
 
+def adjust_draft_clause_span(
+    snapshot: dict[str, Any], rule_set: dict[str, Any], clause_id: str,
+    start: int, end: int,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Adjust a clause's source span while preserving source and snapshot integrity.
+
+    The extracted document text is immutable. The new clause must remain inside
+    one PDF page or structural block and may not overlap another clause. All
+    content hashes and IDs are rebuilt, and rule citations are remapped only
+    when their exact source spans remain covered by the revised clause.
+    """
+    validate_draft_snapshot(snapshot)
+    if not isinstance(rule_set, dict) or not isinstance(rule_set.get("rules"), list):
+        raise ValueError("Expected a rule set with a rules array.")
+    if not isinstance(clause_id, str) or not clause_id:
+        raise ValueError("Clause ID must be a non-empty string.")
+    if type(start) is not int or type(end) is not int:
+        raise ValueError("Clause source offsets must be integers.")
+
+    updated_snapshot = deepcopy(snapshot)
+    clauses = updated_snapshot["clauses"]
+    index = next((position for position, item in enumerate(clauses) if item.get("clause_id") == clause_id), None)
+    if index is None:
+        raise ValueError("Clause ID was not found in the draft snapshot.")
+    clause = clauses[index]
+    document = next(item for item in updated_snapshot["documents"] if item["document_id"] == clause["document_id"])
+    source_text = document["text"]
+    if not 0 <= start < end <= len(source_text) or not source_text[start:end].strip():
+        raise ValueError("Clause span must select non-empty source text within the document.")
+    for other_index, other in enumerate(clauses):
+        if other_index != index and other["document_id"] == clause["document_id"]:
+            other_start, other_end = other["chars"]
+            if start < other_end and other_start < end:
+                raise ValueError("Clause span overlaps another clause in the same document.")
+
+    page = None
+    if "pages" in document:
+        page = next((item for item in document["pages"] if item["chars"][0] <= start < end <= item["chars"][1]), None)
+        if page is None:
+            raise ValueError("Clause span must remain within a single source page.")
+    block = None
+    if "blocks" in document:
+        block = next((item for item in document["blocks"] if item["chars"][0] <= start < end <= item["chars"][1]), None)
+        if block is None:
+            raise ValueError("Clause span must remain within a single structural source block.")
+
+    old_id = clause["clause_id"]
+    text = source_text[start:end]
+    content_hash = _hash(text)
+    clause["text"] = text
+    clause["chars"] = [start, end]
+    clause["content_hash"] = content_hash
+    clause["clause_id"] = f"{clause['document_id']}/{index + 1}#{content_hash}"
+    if page is not None:
+        clause["page"] = page["page"]
+        regions = [
+            {key: value for key, value in region.items() if key != "page"}
+            for region in page.get("regions", [])
+            if region["chars"][0] < end and start < region["chars"][1]
+        ]
+        if regions:
+            clause["source_regions"] = regions
+        else:
+            clause.pop("source_regions", None)
+    else:
+        clause.pop("page", None)
+        clause.pop("source_regions", None)
+    if block is not None:
+        clause["source_path"] = block["path"]
+    else:
+        clause.pop("source_path", None)
+
+    updated_rules = deepcopy(rule_set)
+    for rule in updated_rules["rules"]:
+        if not isinstance(rule, dict) or not isinstance(rule.get("source"), list):
+            continue
+        for source in rule["source"]:
+            if not isinstance(source, dict) or source.get("clause") != old_id:
+                continue
+            span = source.get("chars")
+            if (not isinstance(span, list) or len(span) != 2 or type(span[0]) is not int or
+                    type(span[1]) is not int or not start <= span[0] < span[1] <= end):
+                raise ValueError("A rule citation falls outside the revised clause span.")
+            source["clause"] = clause["clause_id"]
+
+    updated_snapshot.pop("snapshot_id", None)
+    try:
+        encoded = (rfc8785.dumps(updated_snapshot) if snapshot.get("snapshot_hash_format") == "RFC8785" else
+                   json.dumps(updated_snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                              allow_nan=False).encode("utf-8"))
+    except (rfc8785.CanonicalizationError, TypeError, ValueError) as error:
+        raise ValueError("Edited snapshot cannot be represented as canonical JSON.") from error
+    updated_snapshot["snapshot_id"] = f"sha256:{sha256(encoded).hexdigest()}"
+    validate_draft_snapshot(updated_snapshot)
+    return updated_snapshot, updated_rules
+
+
 def read_draft_snapshot(path: Path) -> dict[str, Any]:
     """Read a local draft snapshot and check integrity."""
     value = load_json(path.read_text(encoding="utf-8"))

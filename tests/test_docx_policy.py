@@ -12,7 +12,7 @@ from typer.testing import CliRunner
 from grounded.action_reasoning import analyze_action
 from grounded.cli import app
 from grounded.evidence import close_evidence
-from grounded.policy import compile_text_policies, validate_draft_snapshot
+from grounded.policy import adjust_draft_clause_span, compile_text_policies, validate_draft_snapshot
 from grounded.policy_diff import compare_snapshots
 from grounded.retrieval import build_index, search_index
 
@@ -106,6 +106,22 @@ def test_docx_rule_source_reports_structural_path(tmp_path):
             "source": [{"clause": clause["clause_id"], "chars": clause["chars"]}], "review": {"status": "proposed", "by": []}}
     result = analyze_action(snapshot, {"schema_version": "0.1", "ontology": {}, "rules": [rule]}, "customer", "refund", "item")
     assert result["sources"][0]["source_path"] == [0]
+
+
+def test_docx_clause_span_edit_preserves_structural_path_and_rejects_cross_block(tmp_path):
+    doc = Document()
+    doc.add_paragraph("Refunds are available within 14 days.")
+    doc.add_paragraph("Clearance items are final sale.")
+    doc.save(tmp_path / "policy.docx")
+    snapshot = compile_text_policies(tmp_path, include_pdf=True)
+    first, second = snapshot["clauses"]
+    start, end = first["chars"]
+    edited, _ = adjust_draft_clause_span(snapshot, {"rules": []}, first["clause_id"], start + 1, end)
+    revised = edited["clauses"][0]
+    assert revised["source_path"] == first["source_path"]
+    assert validate_draft_snapshot(edited) == edited
+    with pytest.raises(ValueError, match="within a single structural source block"):
+        adjust_draft_clause_span(snapshot, {"rules": []}, first["clause_id"], start, second["chars"][0])
 
 
 def test_nested_table_paragraphs_preserve_structural_path(tmp_path):

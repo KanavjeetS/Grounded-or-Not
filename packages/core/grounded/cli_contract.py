@@ -30,6 +30,7 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "review-models": {"needs_review": 30, "invalid_input": 2},
     "replay": {"matched": 0, "mismatch": 10, "invalid_input": 2, "runtime_failure": 3},
     "compile": {"success": 0, "invalid_input": 2},
+    "adjust-clause-span": {"success": 0, "invalid_input": 2},
     "diff": {"success": 0, "invalid_input": 2},
     "validate-rules": {"valid": 0, "invalid": 2},
     "approval-message": {"success": 0, "invalid_input": 2},

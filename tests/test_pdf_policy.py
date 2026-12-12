@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 from grounded.cli import app
 from grounded.action_reasoning import analyze_action
 from grounded.evidence import close_evidence
-from grounded.policy import compile_text_policies, validate_draft_snapshot
+from grounded.policy import adjust_draft_clause_span, compile_text_policies, validate_draft_snapshot
 from grounded.policy_diff import compare_snapshots
 from grounded.retrieval import build_index, search_index
 from grounded.snapshot_review import review_snapshot
@@ -42,6 +42,20 @@ def test_pdf_compiles_with_page_mapped_evidence_and_stable_identity(tmp_path):
     assert result["evidence"][0]["page"] == 2
     reviewed = review_snapshot(snapshot, empty_rules, "I want a refund.")
     assert [item["page"] for item in reviewed["claims"][0]["evidence"] if item["document"] == "policy.pdf"] == [1, 2]
+
+
+def test_pdf_clause_span_edit_preserves_page_mapping_and_rejects_page_crossing(tmp_path):
+    make_pdf(tmp_path / "policy.pdf", ["Refunds within 14 days.", "Clearance is final sale."])
+    snapshot = compile_text_policies(tmp_path, include_pdf=True)
+    first, second = [clause for clause in snapshot["clauses"] if clause["document_id"] == "policy.pdf"]
+    start, end = first["chars"]
+    edited, _ = adjust_draft_clause_span(snapshot, {"rules": []}, first["clause_id"], start + 1, end)
+    revised = next(clause for clause in edited["clauses"] if clause["document_id"] == "policy.pdf")
+    assert revised["page"] == 1
+    assert edited["documents"][0]["source_sha256"] == snapshot["documents"][0]["source_sha256"]
+    assert validate_draft_snapshot(edited) == edited
+    with pytest.raises(ValueError, match="within a single source page"):
+        adjust_draft_clause_span(snapshot, {"rules": []}, first["clause_id"], start, second["chars"][0])
 
 
 def test_pdf_page_number_survives_index_search(tmp_path):

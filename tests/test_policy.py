@@ -3,10 +3,15 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
+from grounded.api import app as api
 from grounded.cli import app
-from grounded.policy import compile_text_policies, policy_clauses, read_draft_snapshot, validate_rules
+from grounded.policy import (
+    adjust_draft_clause_span, compile_text_policies, policy_clauses, read_draft_snapshot,
+    validate_draft_snapshot, validate_rules,
+)
 from grounded.evidence import close_evidence
 
 
@@ -25,6 +30,68 @@ def test_snapshot_preserves_source_spans_and_is_stable(tmp_path):
     changed = compile_text_policies(tmp_path)
     assert snapshot["snapshot_id"] != changed["snapshot_id"]
     assert snapshot["clauses"][1]["content_hash"] == changed["clauses"][1]["content_hash"]
+
+
+def test_clause_span_edit_rebuilds_integrity_and_remaps_citations(tmp_path):
+    (tmp_path / "refunds.txt").write_text("Refunds within 14 days of delivery.", encoding="utf-8")
+    snapshot = compile_text_policies(tmp_path)
+    clause = snapshot["clauses"][0]
+    start, end = clause["chars"]
+    rules = {"rules": [{"source": [{"clause": clause["clause_id"], "chars": [start + 1, end - 1]}]}]}
+
+    edited, updated_rules = adjust_draft_clause_span(snapshot, rules, clause["clause_id"], start + 1, end - 1)
+
+    revised = edited["clauses"][0]
+    assert revised["text"] == "Refunds within 14 days of delivery."[start + 1:end - 1]
+    assert revised["content_hash"] == sha256(revised["text"].encode()).hexdigest()
+    assert revised["clause_id"] != clause["clause_id"]
+    assert updated_rules["rules"][0]["source"][0] == {
+        "clause": revised["clause_id"], "chars": [start + 1, end - 1],
+    }
+    assert validate_draft_snapshot(edited) == edited
+
+
+def test_clause_span_edit_rejects_overlap_and_dangling_rule_citations(tmp_path):
+    (tmp_path / "refunds.txt").write_text("Refunds within 14 days.\n\nClearance is final sale.", encoding="utf-8")
+    snapshot = compile_text_policies(tmp_path)
+    first, second = snapshot["clauses"]
+    start, end = first["chars"]
+    with pytest.raises(ValueError, match="overlaps another clause"):
+        adjust_draft_clause_span(snapshot, {"rules": []}, first["clause_id"], start, second["chars"][1])
+
+    rules = {"rules": [{"source": [{"clause": first["clause_id"], "chars": first["chars"]}]}]}
+    with pytest.raises(ValueError, match="citation falls outside"):
+        adjust_draft_clause_span(snapshot, rules, first["clause_id"], start + 1, end)
+
+
+def test_policy_clause_span_api_rebuilds_snapshot_and_rule_citations(tmp_path):
+    (tmp_path / "refunds.txt").write_text("Refunds within 14 days of delivery.", encoding="utf-8")
+    snapshot = compile_text_policies(tmp_path)
+    clause = snapshot["clauses"][0]
+    start, end = clause["chars"]
+    rules = {"rules": [{"source": [{"clause": clause["clause_id"], "chars": [start + 1, end - 1]}]}]}
+    response = TestClient(api).post("/v1/policy-clause-span", json={
+        "snapshot": snapshot, "rules": rules, "clause_id": clause["clause_id"],
+        "start": start + 1, "end": end - 1,
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert body["snapshot"]["clauses"][0]["chars"] == [start + 1, end - 1]
+    assert body["rules"]["rules"][0]["source"][0]["clause"] == body["snapshot"]["clauses"][0]["clause_id"]
+    assert TestClient(api).post("/v1/policy-clause-span", json={
+        "snapshot": snapshot, "rules": rules, "clause_id": clause["clause_id"],
+        "start": True, "end": end,
+    }).status_code == 422
+
+    snapshot_path, rules_path = tmp_path / "snapshot.json", tmp_path / "rules.json"
+    snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
+    rules_path.write_text(json.dumps(rules), encoding="utf-8")
+    result = CliRunner().invoke(app, ["adjust-clause-span", str(snapshot_path), str(rules_path), clause["clause_id"],
+                                      str(start + 1), str(end - 1)])
+    assert result.exit_code == 0, result.output
+    cli_body = json.loads(result.output)
+    assert cli_body["snapshot"]["snapshot_id"] == body["snapshot"]["snapshot_id"]
+    assert cli_body["rules"] == body["rules"]
 
 
 def test_numbered_single_line_sections_retain_exact_spans_and_crossrefs(tmp_path):

@@ -13,7 +13,7 @@ import yaml
 
 from grounded.verifier import verify
 from grounded.evidence import close_evidence
-from grounded.policy import validate_draft_snapshot
+from grounded.policy import adjust_draft_clause_span, validate_draft_snapshot
 from grounded.rule_validation import validate_rule_set
 from grounded.evaluation import evaluate_gates, evaluate_suite
 from grounded.retrieval import search_index
@@ -312,6 +312,15 @@ class PolicyTestGenerationRequest(BaseModel):
     registry: dict[str, Any]
     customer_context: dict[str, Any] | None = None
     as_of: str | None = Field(default=None, max_length=10)
+
+
+class PolicyClauseSpanEditRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    snapshot: dict[str, Any]
+    rules: dict[str, Any]
+    clause_id: str = Field(min_length=1, max_length=4096)
+    start: StrictInt
+    end: StrictInt
 
 
 class StrictJSONRoute(APIRoute):
@@ -868,5 +877,16 @@ def policy_test_candidates(request: PolicyTestGenerationRequest) -> dict[str, An
     try:
         return generate_policy_test_candidates(request.snapshot, request.rules, request.registry,
                                                request.customer_context, request.as_of)
+    except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-clause-span")
+def edit_policy_clause_span(request: PolicyClauseSpanEditRequest) -> dict[str, Any]:
+    try:
+        snapshot, rules = adjust_draft_clause_span(
+            request.snapshot, request.rules, request.clause_id, request.start, request.end,
+        )
+        return {"snapshot": snapshot, "rules": rules}
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
