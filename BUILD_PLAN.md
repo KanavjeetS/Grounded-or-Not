@@ -83,7 +83,7 @@ Post-pilot work covers the signed offline bundle with local compile models and a
 
 ## Evaluation and release evidence
 
-The opt-in OTLP path now reports batch item outcomes and processing latency, terminal job states, and worker lease events alongside HTTP counts and durations. Labels are fixed low-cardinality values; API and external-worker deployments have distinct service identities and can share protected collector configuration through Compose or Helm. This supplies raw operational signals; dashboards, alert thresholds, and sustained-load SLO evidence remain release work.
+The opt-in OTLP path now reports batch item outcomes and processing latency, terminal job states, worker queue claim outcomes, and lease events alongside HTTP counts and durations. Labels are fixed low-cardinality values; API and external-worker deployments have distinct service identities and can share protected collector configuration through Compose or Helm. This supplies raw operational signals; dashboards, alert thresholds, and sustained-load SLO evidence remain release work.
 
 | Area | Acceptance evidence |
 | --- | --- |

@@ -96,6 +96,9 @@ def configure_telemetry(app: Any, *, exporter: Any | None = None, metric_reader:
         app.state.grounded_batch_lease_counter = meter.create_counter(
             "grounded.batch.worker.lease.events", unit="{event}", description="Batch worker lease events."
         )
+        app.state.grounded_batch_claim_counter = meter.create_counter(
+            "grounded.batch.worker.claims", unit="{claim}", description="External batch worker queue claim outcomes."
+        )
         app.state.grounded_metric_provider = metric_provider
         app.router.on_shutdown.append(metric_provider.shutdown)
     return trace_provider or metric_provider
@@ -212,3 +215,10 @@ def record_batch_lease_metric(counter: Any | None, outcome: str) -> None:
     if outcome not in {"renewed", "lost", "error"} or counter is None:
         return
     counter.add(1, {"grounded.batch.lease.outcome": outcome})
+
+
+def record_batch_claim_metric(counter: Any | None, outcome: str) -> None:
+    """Record external-worker poll outcomes using a fixed label set."""
+    if outcome not in {"claimed", "empty", "error"} or counter is None:
+        return
+    counter.add(1, {"grounded.batch.claim.outcome": outcome})

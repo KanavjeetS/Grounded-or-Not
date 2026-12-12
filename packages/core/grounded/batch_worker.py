@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from grounded import api, batch_webhooks
 from grounded.batch_jobs import BatchStoreError, claim_queued_batch, recover_pending_batches, set_webhook_tenants
+from grounded.telemetry import record_batch_claim_metric
 
 
 logger = logging.getLogger("grounded.batch_worker")
@@ -34,12 +35,15 @@ async def run() -> None:
             try:
                 claimed = await asyncio.to_thread(claim_queued_batch, worker_id)
             except BatchStoreError as error:
+                record_batch_claim_metric(getattr(api.app.state, "grounded_batch_claim_counter", None), "error")
                 logger.error("Could not claim a durable batch (%s).", type(error).__name__)
                 await asyncio.sleep(5)
                 continue
             if claimed is None:
+                record_batch_claim_metric(getattr(api.app.state, "grounded_batch_claim_counter", None), "empty")
                 await asyncio.sleep(1)
                 continue
+            record_batch_claim_metric(getattr(api.app.state, "grounded_batch_claim_counter", None), "claimed")
             batch_id, tenant_id = claimed
             await api._run_verification_batch(
                 batch_id, tenant_id, worker_id=worker_id, already_claimed=True,

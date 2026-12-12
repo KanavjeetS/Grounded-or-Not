@@ -7,7 +7,12 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 import pytest
 
 import grounded.telemetry as telemetry
-from grounded.telemetry import record_batch_item_metrics, record_batch_job_metric, record_batch_lease_metric
+from grounded.telemetry import (
+    record_batch_claim_metric,
+    record_batch_item_metrics,
+    record_batch_job_metric,
+    record_batch_lease_metric,
+)
 from grounded.api import StrictJSONRoute
 from grounded.request_ids import RequestIDMiddleware
 
@@ -164,6 +169,8 @@ def test_batch_metrics_use_only_bounded_outcome_attributes() -> None:
     record_batch_job_metric(app.state.grounded_batch_job_counter, "succeeded")
     record_batch_job_metric(app.state.grounded_batch_job_counter, "batch-id-secret")
     record_batch_lease_metric(app.state.grounded_batch_lease_counter, "lost")
+    record_batch_claim_metric(app.state.grounded_batch_claim_counter, "claimed")
+    record_batch_claim_metric(app.state.grounded_batch_claim_counter, "worker-id-secret")
     data = reader.get_metrics_data()
 
     assert data is not None
@@ -176,9 +183,11 @@ def test_batch_metrics_use_only_bounded_outcome_attributes() -> None:
     items = metrics["grounded.batch.items.processed"].data.data_points
     jobs = metrics["grounded.batch.jobs.completed"].data.data_points
     leases = metrics["grounded.batch.worker.lease.events"].data.data_points
+    claims = metrics["grounded.batch.worker.claims"].data.data_points
     assert len(items) == 1
     assert items[0].value == 1
     assert items[0].attributes == {"grounded.batch.item.outcome": "processed"}
     assert metrics["grounded.batch.items.duration"].data.data_points[0].count == 1
     assert len(jobs) == 1 and jobs[0].attributes == {"grounded.batch.job.status": "succeeded"}
     assert len(leases) == 1 and leases[0].attributes == {"grounded.batch.lease.outcome": "lost"}
+    assert len(claims) == 1 and claims[0].attributes == {"grounded.batch.claim.outcome": "claimed"}
