@@ -172,3 +172,52 @@ def test_index_and_search_cli(indexed_refunds, tmp_path):
                                  "--query", "unused", "--rules", str(rules_file)])
     assert result.exit_code == 0, result.output
     assert len(json.loads(result.stdout)["closure"]["evidence"]) == 2
+
+
+@pytest.mark.parametrize(("mutation", "expected_error"), [
+    ("missing_version", "schema_version"),
+    ("unknown_dataset_field", "Additional properties are not allowed"),
+    ("missing_query_id", "'id' is a required property"),
+    ("duplicate_query_id", "query IDs must be unique"),
+    ("duplicate_relevant_clause", "non-unique elements"),
+    ("unknown_clause_id", "references clause IDs absent from the snapshot"),
+])
+def test_eval_retrieval_cli_rejects_malformed_label_datasets(indexed_refunds, tmp_path, mutation, expected_error):
+    snapshot, _, _ = indexed_refunds
+    snapshot_file = tmp_path / "snapshot.json"
+    snapshot_file.write_text(json.dumps(snapshot), encoding="utf-8")
+    dataset = {
+        "schema_version": "0.1",
+        "name": "retrieval-labels",
+        "queries": [{
+            "id": "query-1",
+            "query": "refund deadline",
+            "relevant_clause_ids": [snapshot["clauses"][0]["clause_id"]],
+        }],
+    }
+    if mutation == "missing_version":
+        del dataset["schema_version"]
+    elif mutation == "unknown_dataset_field":
+        dataset["unexpected"] = True
+    elif mutation == "missing_query_id":
+        del dataset["queries"][0]["id"]
+    elif mutation == "duplicate_query_id":
+        dataset["queries"].append({**dataset["queries"][0]})
+    elif mutation == "duplicate_relevant_clause":
+        dataset["queries"][0]["relevant_clause_ids"].append(snapshot["clauses"][0]["clause_id"])
+    elif mutation == "unknown_clause_id":
+        dataset["queries"][0]["relevant_clause_ids"] = ["clause-does-not-exist"]
+    else:
+        raise AssertionError(f"Unhandled mutation: {mutation}")
+
+    dataset_file = tmp_path / "retrieval-labels.json"
+    dataset_file.write_text(json.dumps(dataset), encoding="utf-8")
+    index = tmp_path / "empty-index"
+    index.mkdir()
+    result = CliRunner().invoke(app, [
+        "eval-retrieval", str(snapshot_file), "--dataset", str(dataset_file), "--index-dir", str(index),
+    ])
+
+    assert result.exit_code == 2
+    assert expected_error in result.stderr
+    assert "Traceback" not in result.stderr
