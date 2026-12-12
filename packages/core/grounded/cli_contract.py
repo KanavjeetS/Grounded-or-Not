@@ -31,6 +31,7 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "replay": {"matched": 0, "mismatch": 10, "invalid_input": 2, "runtime_failure": 3},
     "compile": {"success": 0, "invalid_input": 2},
     "compile-s3": {"success": 0, "invalid_input": 2},
+    "compile-zendesk": {"success": 0, "invalid_input": 2},
     "adjust-clause-span": {"success": 0, "invalid_input": 2},
     "diff": {"success": 0, "invalid_input": 2},
     "validate-rules": {"valid": 0, "invalid": 2},

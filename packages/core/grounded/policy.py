@@ -591,9 +591,20 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
             document_records[document_id] = document
         if "source_connector" in snapshot:
             connector = snapshot["source_connector"]
-            if (not isinstance(connector, dict) or connector.get("type") != "s3" or
+            connector_type = connector.get("type") if isinstance(connector, dict) else None
+            s3_source_invalid = connector_type == "s3" and (
                 not isinstance(connector.get("bucket"), str) or not connector["bucket"] or
-                not isinstance(connector.get("prefix"), str) or not connector["prefix"].endswith("/") or
+                not isinstance(connector.get("prefix"), str) or not connector["prefix"].endswith("/")
+            )
+            zendesk_source_invalid = connector_type == "zendesk" and (
+                not isinstance(connector.get("subdomain"), str) or
+                re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", connector["subdomain"]) is None or
+                (connector.get("locale") is not None and (
+                    not isinstance(connector.get("locale"), str) or
+                    re.fullmatch(r"[a-z]{2,3}(?:-[a-z0-9]{2,8})*", connector["locale"]) is None
+                ))
+            )
+            if (connector_type not in {"s3", "zendesk"} or s3_source_invalid or zendesk_source_invalid or
                 not isinstance(connector.get("objects"), list)):
                 raise ValueError("Invalid source connector provenance.")
             source_objects: dict[str, dict[str, Any]] = {}
@@ -604,7 +615,12 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                     not isinstance(source_object.get("source_sha256"), str) or
                     not re.fullmatch(r"[0-9a-f]{64}", source_object["source_sha256"]) or
                     type(source_object.get("size_bytes")) is not int or source_object["size_bytes"] <= 0 or
-                    (source_object.get("etag") is not None and not isinstance(source_object.get("etag"), str))):
+                    (source_object.get("etag") is not None and not isinstance(source_object.get("etag"), str)) or
+                    (connector_type == "zendesk" and (
+                        not isinstance(source_object.get("external_id"), str) or
+                        not source_object["external_id"].isdecimal() or
+                        not isinstance(source_object.get("updated_at"), str) or not source_object["updated_at"]
+                    ))):
                     raise ValueError("Invalid source connector object provenance.")
                 source_objects[source_object["document_id"]] = source_object
             if set(source_objects) != set(documents):
