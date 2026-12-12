@@ -8,10 +8,14 @@ const webServer = [
     reuseExistingServer: !process.env.CI,
   },
   {
-    command: 'npm run dev -- --port 4173 --strictPort',
-    url: 'http://127.0.0.1:4173',
-    env: { GROUNDED_API_KEY: 'x'.repeat(40) },
-    reuseExistingServer: !process.env.CI,
+    command: 'npm run dev -- --port 4175 --strictPort --bypass-lock',
+    url: 'http://127.0.0.1:4175',
+    env: {
+      GROUNDED_API_KEY: 'x'.repeat(40),
+      VITE_OIDC_ISSUER: 'https://issuer.test',
+      VITE_OIDC_CLIENT_ID: 'grounded-dashboard-e2e',
+    },
+    reuseExistingServer: false,
   },
 ];
 
@@ -40,7 +44,7 @@ if (process.env.GROUNDED_E2E_TENANT_KEYS_FILE && process.env.GROUNDED_E2E_POLICY
 export default defineConfig({
   testDir: './tests',
   use: {
-    baseURL: 'http://127.0.0.1:4173',
+    baseURL: 'http://127.0.0.1:4175',
     browserName: 'chromium',
     ...(process.env.GROUNDED_BROWSER_PATH ? { launchOptions: { executablePath: process.env.GROUNDED_BROWSER_PATH } } : {}),
   },

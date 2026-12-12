@@ -110,7 +110,7 @@ npm run dev
 
 Open <http://127.0.0.1:5173>.
 
-To run the dashboard browser regression suite, use `npx playwright install chromium` once in `apps/dashboard`, then run `npm run test:e2e`. The runner creates an isolated signed refund publication with ephemeral signers and a short-lived tenant bearer, starts the local services, and deletes the generated credentials and policy files when the suite exits. Browser tests cover the active-policy tenant sign-in, verdict rendering, evidence and signed-policy replay through the live API. Other cases use isolated mocked responses and synthetic PDFs, and axe-core checks WCAG 2.2 AA on the dashboard and claim review queue. Automated checks do not replace manual keyboard, screen-reader, zoom, and contrast review.
+To run the dashboard browser regression suite, use `npx playwright install chromium` once in `apps/dashboard`, then run `npm run test:e2e`. The runner creates an isolated signed refund publication with ephemeral signers and a short-lived tenant bearer, starts the local services, and deletes the generated credentials and policy files when the suite exits. Browser tests cover the active-policy tenant sign-in, verdict rendering, evidence and signed-policy replay through the live API. A mocked OIDC provider exercises authorization code with S256 PKCE, signed ID-token validation, state and nonce rejection, and in-memory-only bearer handling. Other cases use isolated mocked responses and synthetic PDFs, and axe-core checks WCAG 2.2 AA on the dashboard and claim review queue. Automated checks do not replace manual keyboard, screen-reader, zoom, and contrast review.
 
 ### API telemetry
 
