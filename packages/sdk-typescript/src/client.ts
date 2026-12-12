@@ -293,6 +293,9 @@ export class GroundedClient {
       delivery === null || typeof delivery !== 'object' || Array.isArray(delivery)) {
       throw new GroundedProtocolError('Active guardrail response is missing valid publication metadata or report');
     }
+    if (request.resolved_at !== undefined && Date.parse(body.resolved_at as string) !== Date.parse(request.resolved_at)) {
+      throw new GroundedProtocolError('Active guardrail response does not match the requested policy activation instant');
+    }
     const decision = delivery as Record<string, unknown>;
     const typedReport = report as GroundedVerificationReport;
     if (decision.schema_version !== '0.1' || !['allow', 'block', 'handoff'].includes(String(decision.action))

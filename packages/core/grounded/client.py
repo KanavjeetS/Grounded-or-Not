@@ -567,7 +567,7 @@ class GroundedClient:
             response = self._http.post("v1/guardrail/active", json=payload)
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
-        return _parse_active_guardrail_response(response)
+        return _parse_active_guardrail_response(response, expected_resolved_at=resolved_at)
 
     def submit_batch(self, path: str | Path) -> dict[str, Any]:
         """Submit a bounded JSON Lines file and return its initial durable status."""
@@ -1096,7 +1096,7 @@ class AsyncGroundedClient:
             response = await self._http.post("v1/guardrail/active", json=payload)
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
-        return _parse_active_guardrail_response(response)
+        return _parse_active_guardrail_response(response, expected_resolved_at=resolved_at)
 
     async def analyze_action(
         self, request: GroundedActionAnalysisRequest | Mapping[str, Any]
@@ -1541,7 +1541,9 @@ def _parse_guardrail_response(response: Any) -> dict[str, Any]:
         raise GroundedProtocolError(f"Grounded API returned an invalid guardrail response: {error}") from error
 
 
-def _parse_active_guardrail_response(response: Any) -> dict[str, Any]:
+def _parse_active_guardrail_response(
+    response: Any, *, expected_resolved_at: str | None = None,
+) -> dict[str, Any]:
     """Validate a signed-policy guardrail response and its publication identity."""
     _raise_for_status(response)
     try:
@@ -1550,6 +1552,10 @@ def _parse_active_guardrail_response(response: Any) -> dict[str, Any]:
         if (parsed.delivery.answer_verdict != parsed.report.answer_verdict
                 or parsed.delivery.report_id != parsed.report.report_id):
             raise ValueError("delivery decision does not match the report contract")
+        if expected_resolved_at is not None:
+            expected_time = datetime.fromisoformat(expected_resolved_at.replace("Z", "+00:00"))
+            if expected_time.tzinfo is None or parsed.resolved_at != expected_time:
+                raise ValueError("resolved_at does not match the requested policy activation instant")
         return parsed.model_dump(mode="json")
     except (ValueError, TypeError) as error:
         raise GroundedProtocolError(f"Grounded API returned an invalid active-policy guardrail response: {error}") from error
