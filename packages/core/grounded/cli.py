@@ -29,6 +29,7 @@ from grounded.rule_analysis import analyze_rules
 from grounded.evidence import close_evidence
 from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
 from grounded.retrieval import build_index, search_index
+from grounded.retrieval_evaluation import evaluate_retrieval
 from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
 from grounded.policy_test_generation import generate_policy_test_candidates, run_reviewed_policy_tests
@@ -1351,6 +1352,31 @@ def evaluate(
         typer.echo(f"Metrics: {json.dumps(result['metrics'])}")
     if any(case["status"] != "passed" for case in result["cases"]) or any(not gate["passed"] for gate in result.get("gates", [])):
         raise typer.Exit(10)
+
+
+@app.command("eval-retrieval")
+def evaluate_retrieval_command(
+    snapshot: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True),
+    dataset: Path = typer.Option(..., "--dataset", exists=True, dir_okay=False, readable=True,
+                                 help="JSON query set with adjudicated relevant clause IDs."),
+    index_dir: Path = typer.Option(..., "--index-dir", exists=True, file_okay=False, readable=True),
+    k: list[int] = typer.Option([5, 10, 20], "--k", min=1, max=1000,
+                                help="Ranking cutoff; repeat to report multiple cutoffs."),
+) -> None:
+    """Measure candidate retrieval against relevant clauses; this does not score answers."""
+    try:
+        snapshot_data = _read_json(snapshot)
+        dataset_data = _read_json(dataset)
+        if not isinstance(snapshot_data, dict):
+            raise ValueError("Snapshot must be a JSON object.")
+        result = evaluate_retrieval(snapshot_data, index_dir, dataset_data, k)
+    except (OSError, UnicodeError, ValueError, TypeError, KeyError) as error:
+        typer.echo(f"Unable to evaluate retrieval: {error}", err=True)
+        raise typer.Exit(2) from error
+    except RuntimeError as error:
+        typer.echo(f"Retrieval evaluation failed: {error}", err=True)
+        raise typer.Exit(3) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 
 @app.command()
