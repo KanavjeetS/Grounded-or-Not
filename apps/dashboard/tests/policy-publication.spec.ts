@@ -204,3 +204,30 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   await page.getByRole('button', { name: 'Diagnose at this historical policy' }).click();
   await expect(page.getByText('Diagnostic candidate · supported')).toBeVisible();
 });
+
+test('generates review-only policy test candidates inside Policy Studio', async ({ page }) => {
+  await page.route('**/v1/policy-test-candidates', async route => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      registry: { conditions: [], exception_ids: [] }, customer_context: {}, as_of: null,
+    });
+    await route.fulfill({ json: {
+      generation_status: 'DRAFT_REQUIRES_POLICY_OWNER_REVIEW', coverage_verified: false,
+      registry_review_verified: false, natural_language_coverage: false,
+      summary: { generated: 1, excluded: 1 },
+      cases: [{ case_id: 'refunds/R-4.2:support', scenario: 'support', expected_diagnostic_verdict: 'SUPPORTED',
+        claim: { subject: 'customer', action: 'receive_refund', object: 'item', conditions: [] }, review_status: 'DRAFT_REQUIRES_POLICY_OWNER_REVIEW' }],
+      excluded_candidates: [{ case_id: 'refunds/R-4.2:contradict:0', reason: 'Diagnostic returned ABSTAIN.' }],
+    } });
+  });
+  await page.goto('/');
+  await page.locator('#publication-snapshot').setInputFiles({ name: 'snapshot.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+  await page.locator('#publication-rules').setInputFiles({ name: 'rules.json', mimeType: 'application/json', buffer: Buffer.from('{"rules":[]}') });
+  const panel = page.locator('.policy-test-review');
+  await panel.getByRole('button', { name: 'Generate draft policy tests' }).click();
+  await expect(panel.getByText('Draft policy tests · 1 generated · 1 excluded')).toBeVisible();
+  await expect(panel.getByText(/Natural-language coverage, policy coverage, and registry review remain unverified/)).toBeVisible();
+  await expect(panel.getByText('refunds/R-4.2:contradict:0: Diagnostic returned ABSTAIN.')).toBeVisible();
+  const downloadPromise = page.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Download candidate JSON' }).click();
+  expect((await downloadPromise).suggestedFilename()).toBe('grounded-policy-test-candidates.json');
+});

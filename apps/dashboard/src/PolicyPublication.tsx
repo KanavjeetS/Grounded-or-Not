@@ -11,6 +11,15 @@ type PublicationReadiness = {
   reviewer_identities_authenticated: false;
   signed_snapshot_published: false;
 };
+type PolicyTestCandidates = {
+  generation_status: string;
+  coverage_verified: false;
+  registry_review_verified: false;
+  natural_language_coverage: false;
+  summary: { generated: number; excluded: number };
+  cases: { case_id: string; scenario: string; expected_diagnostic_verdict: string; claim: JsonObject; review_status: string }[];
+  excluded_candidates: { case_id: string; reason: string }[];
+};
 type StoreState = {
   valid: true; event_count: number; publication_count: number; current_publication_hash: string | null;
   current_bundle_hash: string | null; current_snapshot_id: string | null;
@@ -43,6 +52,10 @@ export default function PolicyPublication() {
   const [readiness, setReadiness] = useState<PublicationReadiness | null>(null);
   const [readinessBusy, setReadinessBusy] = useState(false);
   const [readinessError, setReadinessError] = useState('');
+  const [policyTests, setPolicyTests] = useState<PolicyTestCandidates | null>(null);
+  const [policyTestsBusy, setPolicyTestsBusy] = useState(false);
+  const [policyTestsError, setPolicyTestsError] = useState('');
+  const [testRegistry, setTestRegistry] = useState('{"conditions":[],"exception_ids":[]}');
   const [approvals, setApprovals] = useState<JsonObject | null>(null);
   const [keyring, setKeyring] = useState<JsonObject | null>(null);
   const [asOf, setAsOf] = useState('');
@@ -75,6 +88,7 @@ export default function PolicyPublication() {
     if (changesBundle) {
       readinessRequestId.current += 1;
       setReadiness(null); setReadinessBusy(false); setReadinessError(''); setPrepared(null); setApprovals(null); setKeyring(null);
+      setPolicyTests(null); setPolicyTestsError('');
     }
     setPublication(null); setProof(null); setStatus(''); setError('');
     setter(null);
@@ -105,6 +119,7 @@ export default function PolicyPublication() {
     readIds.current.set(kind, (readIds.current.get(kind) ?? 0) + 1);
     readinessRequestId.current += 1;
     setReadiness(null); setReadinessBusy(false); setReadinessError('');
+    setPolicyTests(null); setPolicyTestsError('');
     if (kind === 'snapshot') setSnapshotDraft(source); else setRulesDraft(source);
     setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
     try {
@@ -247,6 +262,34 @@ export default function PolicyPublication() {
     } finally {
       if (current === readinessRequestId.current) setReadinessBusy(false);
     }
+  }
+
+  async function generatePolicyTests() {
+    if (!snapshot || !rules) return;
+    setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(true);
+    try {
+      const registry: unknown = parseJsonStrict(testRegistry);
+      if (!isJsonObject(registry)) throw new Error('The required-facts registry must be a JSON object.');
+      const response = await apiFetch('/v1/policy-test-candidates', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ snapshot, rules, registry, customer_context: {}, as_of: asOf || null }),
+      });
+      const body: unknown = await response.json();
+      if (!response.ok) throw new Error(isJsonObject(body) && typeof body.detail === 'string' ? body.detail : 'Policy test candidate generation failed.');
+      if (!isJsonObject(body) || !isJsonObject(body.summary) || !Array.isArray(body.cases) || !Array.isArray(body.excluded_candidates)) {
+        throw new Error('The policy test response did not match the expected format.');
+      }
+      setPolicyTests(body as unknown as PolicyTestCandidates);
+    } catch (cause) {
+      setPolicyTestsError(cause instanceof Error ? cause.message : 'Unable to generate policy test candidates.');
+    } finally { setPolicyTestsBusy(false); }
+  }
+
+  function downloadPolicyTests() {
+    if (!policyTests) return;
+    const url = URL.createObjectURL(new Blob([`${JSON.stringify(policyTests, null, 2)}\n`], { type: 'application/json' }));
+    const link = document.createElement('a'); link.href = url; link.download = 'grounded-policy-test-candidates.json'; link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
   async function request(path: string, body: JsonObject) {
@@ -670,8 +713,31 @@ export default function PolicyPublication() {
         <label htmlFor="publication-as-of">POLICY EFFECTIVE DATE (OPTIONAL)</label>
         <input id="publication-as-of" type="date" value={asOf} onChange={event => {
           readinessRequestId.current += 1; setReadiness(null); setReadinessBusy(false); setReadinessError('');
+          setPolicyTests(null); setPolicyTestsError('');
           setAsOf(event.target.value); setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
         }} />
+        <section className="evidence policy-test-review" aria-label="Policy test candidates">
+          <p className="label">DRAFT POLICY TESTS</p>
+          <p className="sub">Generate structured test candidates from these rules and a required-facts registry. They are review material, not policy-coverage or natural-language evaluation evidence.</p>
+          <label htmlFor="publication-test-registry">REQUIRED-FACTS REGISTRY JSON</label>
+          <textarea id="publication-test-registry" value={testRegistry} rows={4} spellCheck={false} onChange={event => {
+            setTestRegistry(event.target.value); setPolicyTests(null); setPolicyTestsError('');
+          }} />
+          <button type="button" disabled={!snapshot || !rules || policyTestsBusy || hasNestedEditorErrors} onClick={generatePolicyTests}>
+            {policyTestsBusy ? 'Generating…' : 'Generate draft policy tests'}
+          </button>
+          {policyTestsError && <p className="error" role="alert">{policyTestsError}</p>}
+          {policyTests && <div role="status" aria-live="polite">
+            <strong>Draft policy tests · {policyTests.summary.generated} generated · {policyTests.summary.excluded} excluded</strong>
+            <p className="sub">Natural-language coverage, policy coverage, and registry review remain unverified. Every case requires policy-owner review.</p>
+            <button type="button" onClick={downloadPolicyTests}>Download candidate JSON</button>
+            {policyTests.cases.map(item => <div className="evidence" key={item.case_id}>
+              <span>{item.scenario.replaceAll('_', ' ')} · expected {item.expected_diagnostic_verdict}</span>
+              <pre>{JSON.stringify(item.claim, null, 2)}</pre>
+            </div>)}
+            {policyTests.excluded_candidates.map(item => <p className="sub" key={item.case_id}>{item.case_id}: {item.reason}</p>)}
+          </div>}
+        </section>
         <button type="button" disabled={!snapshot || !rules || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedEditorErrors || readinessBusy || busy} onClick={checkReadiness}>
           {readinessBusy ? 'Checking readiness…' : 'Check publication readiness'}
         </button>

@@ -17,7 +17,7 @@ test('generates and labels draft policy test candidates', async ({ page }) => {
   await page.goto('/');
   await page.locator('#snapshot-file').setInputFiles({ name: 'snapshot.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
   await page.locator('#rules-file').setInputFiles({ name: 'rules.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
-  await page.getByRole('button', { name: 'Generate draft policy tests' }).click();
+  await page.getByRole('button', { name: 'Generate draft policy tests' }).first().click();
   await expect(page.getByText('Draft policy tests · 1 generated · 2 excluded')).toBeVisible();
   await expect(page.getByText(/Natural language coverage, policy coverage, and registry review remain unverified/)).toBeVisible();
   await expect(page.getByText('case-2: Diagnostic returned ABSTAIN.')).toBeVisible();
