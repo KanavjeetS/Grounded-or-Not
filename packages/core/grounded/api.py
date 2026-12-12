@@ -40,6 +40,7 @@ from grounded.policy_store import (
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
 from grounded.contracts import (
     ActiveGuardrailRequest, ActiveGuardrailResponse, ConversationTurn, GroundedVerificationRequest, GuardrailResponse,
+    GroundedReplayResponse,
     validate_action_analysis_request, validate_action_analysis_response, validate_request,
 )
 from grounded.serialization import load_json, load_yaml
@@ -742,7 +743,7 @@ def guardrail_active_policy(request: ActiveGuardrailRequest, http_request: Reque
         raise HTTPException(status_code=503, detail="A verified active tenant policy is unavailable.") from error
 
 
-@app.post("/v1/replay/active")
+@app.post("/v1/replay/active", response_model=GroundedReplayResponse, response_model_exclude_unset=True)
 def replay_active_policy(request: ActivePolicyReplayRequest, http_request: Request) -> dict[str, Any]:
     """Replay against the authenticated tenant's signed publication active at the recorded time."""
     if not getattr(http_request.state, "tenant_scoped", False):
@@ -980,7 +981,7 @@ def grounding_diagnostic(request: GroundingDiagnosticRequest) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail="Local grounding inference failed.") from error
 
 
-@app.post("/v1/replay")
+@app.post("/v1/replay", response_model=GroundedReplayResponse, response_model_exclude_unset=True)
 def replay(request: ReplayRequest) -> dict[str, Any]:
     try:
         return replay_report(request.report, request.request)

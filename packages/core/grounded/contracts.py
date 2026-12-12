@@ -365,6 +365,34 @@ class GuardrailResponse(ContractModel):
     delivery: GuardrailDelivery
 
 
+class GroundedReplayResponse(ContractModel):
+    """Integrity result for local or historical signed-policy replay."""
+
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    expected_hash: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    actual_hash: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    matched: bool
+    pipeline: str = Field(min_length=1)
+    scope: Literal["local_current_pipeline", "historical_signed_publication"]
+    degraded: bool
+    replica_guarantee_verified: Literal[False]
+    resolved_at: AwareDatetime | None = None
+    publication_hash: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+    snapshot_id: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def identity_matches_replay_scope(self) -> "GroundedReplayResponse":
+        if self.matched != (self.expected_hash == self.actual_hash):
+            raise ValueError("Replay matched status must agree with the report hashes.")
+        identity_present = self.resolved_at is not None and self.publication_hash is not None and self.snapshot_id is not None
+        identity_absent = self.resolved_at is None and self.publication_hash is None and self.snapshot_id is None
+        if (self.scope == "historical_signed_publication" and not identity_present
+                or self.scope == "local_current_pipeline" and not identity_absent):
+            raise ValueError("Replay identity fields must match the declared replay scope.")
+        return self
+
+
 class InlinePolicyDocument(ContractModel):
     name: str = Field(min_length=1, max_length=500)
     text: str = Field(min_length=1, max_length=1_000_000)
