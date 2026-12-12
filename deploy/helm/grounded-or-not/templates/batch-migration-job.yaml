@@ -1,4 +1,13 @@
 {{- if .Values.api.batchJobs.database.migration.enabled }}
+{{- if not .Values.api.batchJobs.enabled }}
+{{- fail "api.batchJobs.enabled is required when the PostgreSQL migration hook is enabled" }}
+{{- end }}
+{{- if empty .Values.api.batchJobs.database.existingSecret.name }}
+{{- fail "api.batchJobs.database.existingSecret.name is required for the PostgreSQL migration hook" }}
+{{- end }}
+{{- if empty .Values.api.batchJobs.database.migration.existingSecretName }}
+{{- fail "api.batchJobs.database.migration.existingSecretName is required when the migration hook is enabled" }}
+{{- end }}
 apiVersion: batch/v1
 kind: Job
 metadata:
