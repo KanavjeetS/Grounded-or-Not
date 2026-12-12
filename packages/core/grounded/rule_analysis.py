@@ -89,7 +89,7 @@ def analyze_rules(
         opposite = {left["kind"], right["kind"]} == {"PERMISSION", "PROHIBITION"}
         if not (same_action and opposite):
             continue
-        result, _ = symbolic.check(*context_terms, left_expr, right_expr)
+        result, model = symbolic.check(*context_terms, left_expr, right_expr)
         if result == z3.unsat:
             continue
         left_segment = symbolic.predicate({"conditions": [], "applies_to": left.get("applies_to", {})})
@@ -99,8 +99,32 @@ def analyze_rules(
             for relation in ("exceptions", "overridden_by"):
                 if target["rule_id"] in source[relation]:
                     links.append({"source": source["rule_id"], "relation": relation, "target": target["rule_id"]})
-        overlap = {"rules": [left["rule_id"], right["rule_id"]],
-                   "status": "OVERLAP" if result == z3.sat else "UNKNOWN", "links": links}
+        overlap: dict[str, Any] = {
+            "rules": [left["rule_id"], right["rule_id"]],
+            "status": "OVERLAP" if result == z3.sat else "UNKNOWN", "links": links,
+        }
+        if result == z3.sat and model is not None:
+            # A pair is minimal here: each rule is independently required for
+            # this specific permission/prohibition overlap.
+            overlap["minimal_conflicting_rule_set"] = [left["rule_id"], right["rule_id"]]
+            relevant_variables = set(context)
+            for rule in (left, right):
+                relevant_variables.update(rule.get("applies_to", {}))
+                relevant_variables.update(condition["var"] for condition in rule["conditions"])
+            facts: dict[str, Any] = {}
+            for name in sorted(relevant_variables):
+                value = model.eval(symbolic.variables[name], model_completion=True)
+                kind = ontology[name]["type"]
+                if kind == "boolean":
+                    facts[name] = z3.is_true(value)
+                elif kind == "integer":
+                    facts[name] = value.as_long()
+                elif kind == "number":
+                    fraction = value.as_fraction()
+                    facts[name] = fraction.numerator if fraction.denominator == 1 else str(fraction)
+                else:
+                    facts[name] = value.as_string()
+            overlap["overlap_witness"] = {"facts": facts}
         left_metadata, right_metadata = metadata_by_rule.get(left["rule_id"]), metadata_by_rule.get(right["rule_id"])
         left_overridden = right["rule_id"] in left["overridden_by"]
         right_overridden = left["rule_id"] in right["overridden_by"]
