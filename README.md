@@ -337,7 +337,7 @@ Run it with the optional Compose profile and OIDC egress overlay:
 docker compose --profile mcp --env-file .env -f compose.yaml -f compose.oidc.yaml up --build -d mcp
 ```
 
-Set `GROUNDED_MCP_RESOURCE_URL` to the exact public `/mcp` URL. For the loopback Compose setup, use `http://127.0.0.1:18092/mcp`; external deployment requires HTTPS. Mount a read-only keyring directory through `GROUNDED_POLICY_KEYRINGS_DIR` with one `keyring.json` under each tenant ID directory, for example `policy-keyrings/acme/keyring.json`. The keyring verifies publication signatures; the tenant ID comes only from the validated OIDC token. The MCP service has no write, activation, or publish tools. The Helm chart can deploy MCP with projected tenant keyring Secrets and a dedicated TLS Ingress. Durable batch jobs, Tasks, MCP tracing, and gateway guardrails remain open roadmap work.
+Set `GROUNDED_MCP_RESOURCE_URL` to the exact public `/mcp` URL. For the loopback Compose setup, use `http://127.0.0.1:18092/mcp`; external deployment requires HTTPS. Mount a read-only keyring directory through `GROUNDED_POLICY_KEYRINGS_DIR` with one `keyring.json` under each tenant ID directory, for example `policy-keyrings/acme/keyring.json`. The keyring verifies publication signatures; the tenant ID comes only from the validated OIDC token. The MCP service has no write, activation, or publish tools. The Helm chart can deploy MCP with projected tenant keyring Secrets and a dedicated TLS Ingress. When an OTLP endpoint is configured, the MCP service accepts W3C `traceparent` and exports low-cardinality HTTP spans without request content; leave endpoints unset to disable telemetry. Durable batch jobs, Tasks, and gateway guardrails remain open roadmap work.
 
 ## Evaluate the verifier
 

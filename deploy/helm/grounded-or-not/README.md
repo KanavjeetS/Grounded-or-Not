@@ -110,6 +110,8 @@ mcp:
 
 MCP is ClusterIP-only by default. For external clients, enable its dedicated TLS Ingress and point `mcp.resourceUrl` to the same host and `/mcp` path. This Ingress has no external-auth proxy annotation: MCP performs OAuth bearer-token validation itself. Keep it on a dedicated host and allow only the required routes at the cluster gateway. The existing dashboard Ingress continues to use its separate external-auth configuration.
 
+MCP telemetry is opt-in. Set `mcp.telemetry.otlpEndpoint` or `mcp.telemetry.tracesEndpoint` to a reachable OTLP collector to export request spans. Spans contain only the normalized HTTP method, `/mcp` route, response status, and valid W3C parent context; tool arguments, answers, policy text, tenant IDs, and report contents are not recorded.
+
 ## External access
 
 The dashboard Service is cluster-internal by default. To use this chart's NGINX Ingress, configure all of the following:

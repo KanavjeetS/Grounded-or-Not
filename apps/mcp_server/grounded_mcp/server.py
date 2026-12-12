@@ -7,6 +7,7 @@ import logging
 import os
 from pathlib import Path
 import re
+from time import perf_counter
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -21,11 +22,52 @@ from grounded.claim_reasoning import diagnose_claim
 from grounded.oidc_auth import InvalidOIDCToken, OIDCProviderUnavailable, configured_oidc_authenticator
 from grounded.policy_store import resolve_publication_at
 from grounded.serialization import load_json
+from grounded.telemetry import configure_telemetry, end_request_span, record_http_metrics, start_request_span
 from grounded.verifier import verify
 
 logger = logging.getLogger("grounded_mcp")
 _TENANT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+class MCPRequestTelemetryMiddleware:
+    """Trace MCP HTTP requests without recording paths, arguments, or policy content."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        raw_method = scope.get("method", "GET")
+        method = raw_method if raw_method in {"GET", "POST", "DELETE", "OPTIONS"} else "OTHER"
+        headers = scope.get("headers", [])
+        traceparent = next((value.decode("ascii", "ignore") for key, value in headers if key.lower() == b"traceparent"), None)
+        application = scope.get("app")
+        state = getattr(application, "state", None)
+        tracer = getattr(state, "grounded_tracer", None)
+        span, token = start_request_span(tracer, method, "/mcp", None, traceparent)
+        counter = getattr(state, "grounded_request_counter", None)
+        duration = getattr(state, "grounded_request_duration", None)
+        status_code: int | None = None
+        started_at = perf_counter()
+
+        async def send_with_status(message: dict[str, Any]) -> None:
+            nonlocal status_code
+            if message.get("type") == "http.response.start":
+                status_code = int(message.get("status", 500))
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_status)
+        except Exception:
+            status_code = 500
+            raise
+        finally:
+            end_request_span(span, token, status_code)
+            record_http_metrics(counter, duration, method, "/mcp", status_code, perf_counter() - started_at)
 
 
 class VerificationInput(BaseModel):
@@ -333,6 +375,9 @@ def main() -> None:
         json_response=True,
         max_request_body_size=1_048_576,
     )
+    os.environ.setdefault("OTEL_SERVICE_NAME", "grounded-mcp")
+    configure_telemetry(app)
+    app.add_middleware(MCPRequestTelemetryMiddleware)
     uvicorn.run(app, host=host, port=port, proxy_headers=False, server_header=False)
 
 

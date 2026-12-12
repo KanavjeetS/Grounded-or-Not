@@ -88,6 +88,24 @@ spec:
               value: {{ .Values.api.oidc.algorithms | quote }}
             - name: GROUNDED_OIDC_JWKS_CACHE_SECONDS
               value: {{ .Values.api.oidc.jwksCacheSeconds | quote }}
+            - name: OTEL_SERVICE_NAME
+              value: grounded-mcp
+            - name: OTEL_TRACES_EXPORTER
+              value: {{ .Values.mcp.telemetry.tracesExporter | quote }}
+            - name: OTEL_METRICS_EXPORTER
+              value: {{ .Values.mcp.telemetry.metricsExporter | quote }}
+            - name: OTEL_TRACES_SAMPLER
+              value: {{ .Values.mcp.telemetry.tracesSampler | quote }}
+            - name: OTEL_TRACES_SAMPLER_ARG
+              value: {{ .Values.mcp.telemetry.tracesSamplerArg | quote }}
+            {{- with .Values.mcp.telemetry.otlpEndpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.mcp.telemetry.tracesEndpoint }}
+            - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
           startupProbe:
             tcpSocket:
               port: mcp

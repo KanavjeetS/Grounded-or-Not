@@ -91,6 +91,13 @@ mcp:
   resourceUrl: ""
   audience: ""
   tenantKeyrings: []
+  telemetry:
+    otlpEndpoint: ""
+    tracesEndpoint: ""
+    tracesExporter: otlp
+    metricsExporter: none
+    tracesSampler: parentbased_always_on
+    tracesSamplerArg: "1.0"
   resources:
     requests:
       cpu: 250m
