@@ -535,8 +535,8 @@ async def _run_verification_batch(batch_id: str, tenant_id: str) -> None:
                     )
         except asyncio.CancelledError:
             raise
-        except batch_jobs.BatchStoreError:
-            logger.exception("Durable verification batch storage failed.")
+        except batch_jobs.BatchStoreError as error:
+            logger.error("Durable verification batch storage failed (%s).", type(error).__name__)
 
 
 async def _recover_verification_batches() -> None:

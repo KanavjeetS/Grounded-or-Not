@@ -1,9 +1,12 @@
+import asyncio
+import logging
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pathlib import Path
 import json
 import pytest
 
+from grounded import api as grounded_api
 from grounded.api import app
 from grounded.verifier import verify
 from grounded.evidence import close_evidence
@@ -13,6 +16,20 @@ from grounded.retrieval import build_index, search_index
 from grounded.runtime_health import runtime_health
 from grounded.request_limits import RequestBodyLimitMiddleware, configured_max_request_bytes
 import yaml
+
+
+def test_batch_worker_logs_storage_error_type_without_exception_text(monkeypatch, caplog):
+    secret_text = "customer@example.com"
+
+    def fail_to_start(batch_id: str, tenant_id: str) -> bool:
+        raise grounded_api.batch_jobs.BatchStoreError(secret_text)
+
+    monkeypatch.setattr(grounded_api.batch_jobs, "start_batch", fail_to_start)
+    with caplog.at_level(logging.ERROR, logger="grounded.api"):
+        asyncio.run(grounded_api._run_verification_batch("a" * 32, "tenant-a"))
+
+    assert "BatchStoreError" in caplog.text
+    assert secret_text not in caplog.text
 
 
 def test_api_uses_same_core_and_validates_input():
