@@ -17,7 +17,7 @@ Add an optional, versioned set of **exact phrase bindings** to the policy rule-s
 - a structured claim and required-facts registry, validated by the same schemas and rule-reference checks used by structured diagnostics;
 - a two-person review record whose reviewers are among the signers of the enclosing policy publication.
 
-Because the rule set is part of the canonical publication bundle and Merkle root, publication signatures authenticate the phrase, structure, registry, and review record together. A phrase cannot be changed, added, or removed without creating a different publication requiring new signatures.
+Because the rule set is part of the canonical publication bundle, publication signatures authenticate the phrase, structure, registry, and review record together. A phrase cannot be changed, added, or removed without creating a different bundle requiring new signatures. The Merkle tree currently covers clauses and rules; binding-specific Merkle proofs must be added before the dashboard treats an individual binding as independently provable.
 
 Initial bindings are literal and whole-claim only. Do not add regexes, wildcards, fuzzy matching, model-selected templates, implicit context, or parameter extraction in the first version. Multiple matches, no match, invalid references, incomplete context, or an unreviewed binding result in abstention.
 
