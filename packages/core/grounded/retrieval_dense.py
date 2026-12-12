@@ -19,6 +19,10 @@ MODEL_ID = "Qwen/Qwen3-Embedding-0.6B"
 MODEL_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
 INSTRUCTION = "Given a policy question, retrieve the policy passages that answer it"
 POOLING = "last-token"
+PINNED_FILE_HASHES = {
+    "model.safetensors": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd",
+    "tokenizer.json": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a",
+}
 
 
 def _file_digest(path: Path) -> str:
@@ -42,7 +46,10 @@ def _artifact_digest(model_dir_text: str) -> str:
         raise ValueError("Embedding model directory must contain Qwen3 config.json and grounded-model.json.") from error
     if not isinstance(model_config, dict) or model_config.get("model_type") != "qwen3":
         raise ValueError("Dense retrieval requires a local Qwen3 Embedding model artifact.")
-    if artifact_metadata != {"model_id": MODEL_ID, "revision": MODEL_REVISION}:
+    if (not isinstance(artifact_metadata, dict)
+            or artifact_metadata.get("model_id") != MODEL_ID
+            or artifact_metadata.get("revision") != MODEL_REVISION
+            or artifact_metadata.get("files_sha256") != PINNED_FILE_HASHES):
         raise ValueError("Local model sidecar does not match the pinned Qwen3 Embedding model revision.")
     try:
         modules = load_json((root / "modules.json").read_text(encoding="utf-8"))
@@ -54,6 +61,7 @@ def _artifact_digest(model_dir_text: str) -> str:
         raise ValueError("Qwen3 artifact must use Sentence Transformers last-token pooling.")
     digest = sha256()
     files = 0
+    verified_files: set[str] = set()
     for path in sorted(root.rglob("*")):
         if path.is_symlink():
             raise ValueError("Embedding model artifacts must not contain symbolic links.")
@@ -62,12 +70,21 @@ def _artifact_digest(model_dir_text: str) -> str:
         relative = path.relative_to(root).as_posix().encode("utf-8")
         digest.update(len(relative).to_bytes(4, "big"))
         digest.update(relative)
+        file_digest = sha256()
         with path.open("rb") as artifact:
             for block in iter(lambda: artifact.read(1024 * 1024), b""):
                 digest.update(block)
+                file_digest.update(block)
+        expected_file_digest = PINNED_FILE_HASHES.get(path.relative_to(root).as_posix())
+        if expected_file_digest is not None and file_digest.hexdigest() != expected_file_digest:
+            raise ValueError(f"Model file {path.name} does not match the pinned upstream revision.")
+        if expected_file_digest is not None:
+            verified_files.add(path.relative_to(root).as_posix())
         files += 1
     if not files:
         raise ValueError("Embedding model directory contains no files.")
+    if verified_files != set(PINNED_FILE_HASHES):
+        raise ValueError("Model directory is missing files required by the pinned Qwen3 revision.")
     return "sha256:" + digest.hexdigest()
 
 
