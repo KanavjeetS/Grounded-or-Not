@@ -62,7 +62,9 @@ class PostgresConnection:
 
     def executemany(self, statement: str, parameters: Iterable[Sequence[Any]]) -> Any:
         try:
-            return self._connection.executemany(statement.replace("?", "%s"), parameters)
+            with self._connection.cursor() as cursor:
+                cursor.executemany(statement.replace("?", "%s"), parameters)
+            return None
         except Exception as error:
             if error.__class__.__module__.startswith("psycopg"):
                 raise _database_error(error) from error
