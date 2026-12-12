@@ -83,6 +83,30 @@ export interface GroundedLiveness {
   service: string;
 }
 
+export type GroundedBatchStatus = 'queued' | 'running' | 'succeeded' | 'completed_with_errors' | 'cancelled';
+
+export interface GroundedBatch {
+  batch_id: string;
+  status: GroundedBatchStatus;
+  total: number;
+  succeeded: number;
+  failed: number;
+  pending: number;
+  running: number;
+  cancel_requested: boolean;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+}
+
+export interface GroundedBatchItem {
+  ordinal: number;
+  status: 'queued' | 'running' | 'succeeded' | 'failed';
+  report: Record<string, unknown> | null;
+  error_code: string | null;
+  updated_at: string;
+}
+
 export interface GroundedReplayInputs {
   answer: string;
   policy: string;
@@ -584,6 +608,54 @@ export class GroundedClient {
     return body as Record<string, unknown>;
   }
 
+  async submitBatch(file: Blob, filename: string, options: RequestOptions = {}): Promise<GroundedBatch> {
+    if (!(file instanceof Blob) || file.size > 8 * 1024 * 1024) {
+      throw new GroundedContractError('Batch file must be a Blob of at most 8 MiB');
+    }
+    if (!filename.trim() || !/\.(?:jsonl|ndjson)$/i.test(filename)) {
+      throw new GroundedContractError('Batch filename must end with .jsonl or .ndjson');
+    }
+    const form = new FormData();
+    form.append('file', file, filename);
+    return parseBatch(await this.send('/v1/batches', form, options), 'Batch submission response');
+  }
+
+  async listBatches(limit = 50, offset = 0, options: RequestOptions = {}): Promise<{ items: GroundedBatch[] }> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100
+      || !Number.isInteger(offset) || offset < 0 || offset > 100_000) {
+      throw new GroundedContractError('Batch list limit must be 1–100 and offset must be 0–100000');
+    }
+    const body = asRecord(await this.send(`/v1/batches?limit=${limit}&offset=${offset}`, undefined, options), 'Batch list response');
+    if (!Array.isArray(body.items)) throw new GroundedProtocolError('Batch list response must contain an items array');
+    return { items: body.items.map((item, index) => parseBatch(item, `Batch list item ${index + 1}`)) };
+  }
+
+  async getBatch(batchId: string, options: RequestOptions = {}): Promise<GroundedBatch> {
+    return parseBatch(await this.send(`/v1/batches/${validateBatchId(batchId)}`, undefined, options), 'Batch status response');
+  }
+
+  async getBatchItems(
+    batchId: string, limit = 10, offset = 0, options: RequestOptions = {},
+  ): Promise<{ items: GroundedBatchItem[]; limit: number; offset: number }> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 10
+      || !Number.isInteger(offset) || offset < 0 || offset > 500) {
+      throw new GroundedContractError('Batch item limit must be 1–10 and offset must be 0–500');
+    }
+    const body = asRecord(await this.send(
+      `/v1/batches/${validateBatchId(batchId)}/items?limit=${limit}&offset=${offset}`, undefined, options,
+    ), 'Batch results response');
+    if (!Array.isArray(body.items)) throw new GroundedProtocolError('Batch results response must contain an items array');
+    return { items: body.items.map((item, index) => parseBatchItem(item, index)), limit, offset };
+  }
+
+  async cancelBatch(batchId: string, options: RequestOptions = {}): Promise<GroundedBatch> {
+    return parseBatch(await this.send(`/v1/batches/${validateBatchId(batchId)}/cancel`, {}, options), 'Batch cancellation response');
+  }
+
+  async deleteBatch(batchId: string, options: RequestOptions = {}): Promise<void> {
+    await this.send(`/v1/batches/${validateBatchId(batchId)}`, undefined, options, 'DELETE');
+  }
+
   async healthLive(options: RequestOptions = {}): Promise<GroundedLiveness> {
     const body = await this.send('/health/live', undefined, options);
     if (body === null || typeof body !== 'object' || Array.isArray(body)
@@ -594,7 +666,9 @@ export class GroundedClient {
     return body as GroundedLiveness;
   }
 
-  private async send(path: string, body: unknown, options: RequestOptions): Promise<unknown> {
+  private async send(
+    path: string, body: unknown, options: RequestOptions, method?: 'GET' | 'POST' | 'DELETE',
+  ): Promise<unknown> {
     if (options.idempotencyKey !== undefined && !/^[A-Za-z0-9._~-]{1,128}$/.test(options.idempotencyKey)) {
       throw new GroundedContractError('idempotencyKey must contain 1–128 URL-safe characters');
     }
@@ -603,14 +677,15 @@ export class GroundedClient {
       const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
       const signal = options.signal ? AbortSignal.any([timeoutSignal, options.signal]) : timeoutSignal;
       const headers = new Headers(this.headers);
-      if (body !== undefined) headers.set('content-type', 'application/json');
+      const multipart = typeof FormData !== 'undefined' && body instanceof FormData;
+      if (body !== undefined && !multipart) headers.set('content-type', 'application/json');
       if (options.idempotencyKey !== undefined) {
         headers.set('idempotency-key', options.idempotencyKey);
       }
       response = await this.fetchImpl(`${this.baseUrl}${path}`, {
-        method: body === undefined ? 'GET' : 'POST',
+        method: method ?? (body === undefined ? 'GET' : 'POST'),
         headers,
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(body === undefined ? {} : { body: multipart ? body : JSON.stringify(body) }),
         signal,
       });
     } catch (error) {
@@ -633,6 +708,7 @@ export class GroundedClient {
         : payload;
       throw new GroundedAPIError(response.status, detail, response.headers.get('x-request-id'), response.headers.get('retry-after'));
     }
+    if (payload === undefined && response.status === 204) return undefined;
     if (payload === undefined) throw new GroundedProtocolError('Grounded API returned an empty response');
     return payload;
   }
@@ -643,6 +719,40 @@ function asRecord(value: unknown, label: string): Record<string, unknown> {
     throw new GroundedProtocolError(`${label} must be a JSON object`);
   }
   return value as Record<string, unknown>;
+}
+
+function validateBatchId(batchId: string): string {
+  if (!/^[0-9a-f]{32}$/.test(batchId)) throw new GroundedContractError('batchId must be a 32-character lowercase hexadecimal ID');
+  return batchId;
+}
+
+function parseBatch(value: unknown, label: string): GroundedBatch {
+  const body = asRecord(value, label);
+  const statuses: GroundedBatchStatus[] = ['queued', 'running', 'succeeded', 'completed_with_errors', 'cancelled'];
+  const counts = ['total', 'succeeded', 'failed', 'pending', 'running'];
+  if (typeof body.batch_id !== 'string' || !/^[0-9a-f]{32}$/.test(body.batch_id)
+    || typeof body.status !== 'string' || !statuses.includes(body.status as GroundedBatchStatus)
+    || counts.some(name => !Number.isSafeInteger(body[name]) || Number(body[name]) < 0)
+    || Number(body.total) < 1 || typeof body.cancel_requested !== 'boolean'
+    || typeof body.created_at !== 'string' || typeof body.updated_at !== 'string'
+    || (body.completed_at !== null && typeof body.completed_at !== 'string')) {
+    throw new GroundedProtocolError(`${label} does not match the durable batch status contract`);
+  }
+  return body as unknown as GroundedBatch;
+}
+
+function parseBatchItem(value: unknown, index: number): GroundedBatchItem {
+  const label = `Batch item ${index + 1}`;
+  const body = asRecord(value, label);
+  const statuses = ['queued', 'running', 'succeeded', 'failed'];
+  if (!Number.isSafeInteger(body.ordinal) || Number(body.ordinal) < 1
+    || typeof body.status !== 'string' || !statuses.includes(body.status)
+    || (body.report !== null && (typeof body.report !== 'object' || Array.isArray(body.report)))
+    || (body.error_code !== null && typeof body.error_code !== 'string')
+    || typeof body.updated_at !== 'string') {
+    throw new GroundedProtocolError(`${label} does not match the batch result contract`);
+  }
+  return body as unknown as GroundedBatchItem;
 }
 
 function isSha256(value: unknown): value is string {

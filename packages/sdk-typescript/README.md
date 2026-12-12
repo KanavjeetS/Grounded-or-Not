@@ -25,6 +25,8 @@ const replay = await client.replay(report, {
 console.log(replay.matched);
 ```
 
+Durable JSONL verification batches are available through `submitBatch(blob, filename)`, `listBatches()`, `getBatch(id)`, `getBatchItems(id)`, `cancelBatch(id)`, and `deleteBatch(id)`. The SDK checks filename, upload size, pagination bounds, status values, and result shapes. Batch storage must be enabled on the API; each credential only sees its own tenant's jobs and needs `verification:run`.
+
 `GroundedClient` validates requests and successful reports against the checked-in shared JSON Schemas. `replay()` validates the report and exact original inputs, then validates the replay result against the submitted report's canonical hash, pipeline version, and degraded status. Replay covers the current local pipeline only; it does not promise historical artifacts or replica identity. `GroundedAPIError` exposes `statusCode`, `detail`, optional `requestId`, and an optional `retryAfter` response header; `GroundedContractError` identifies local or server contract violations; `GroundedTransportError` represents network and timeout failures. `healthLive()` validates the process liveness document. `healthReady()` returns service readiness, which is distinct from production readiness.
 
 `analyzeAction()` sends a structured subject, action, object, context, and optional exception/scenario assumptions to `/v1/action-analysis`. It validates the request's top-level shape and checks the response's draft-analysis marker, but the returned result is not a verdict on natural-language text and does not verify policy coverage.
