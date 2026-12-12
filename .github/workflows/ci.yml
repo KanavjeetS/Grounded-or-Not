@@ -133,12 +133,31 @@ jobs:
           --set api.batchJobs.enabled=true
           --set api.batchJobs.database.existingSecret.name=grounded-batch-database
       - name: Render external verification batch workers
-        run: >-
-          helm template grounded deploy/helm/grounded-or-not --namespace grounded
-          --set api.batchJobs.enabled=true
-          --set api.batchJobs.database.existingSecret.name=grounded-batch-database
-          --set api.batchJobs.worker.enabled=true
-          --set api.persistence.accessModes[0]=ReadWriteMany
+        run: |
+          set -euo pipefail
+          rendered="$(helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.batchJobs.enabled=true \
+            --set api.batchJobs.database.existingSecret.name=grounded-batch-database \
+            --set api.batchJobs.worker.enabled=true \
+            --set api.persistence.accessModes[0]=ReadWriteMany)"
+          grep -Fq 'app.kubernetes.io/component: batch-worker' <<< "$rendered"
+          grep -Fq 'command: ["grounded-batch-worker"]' <<< "$rendered"
+          grep -Fq 'name: GROUNDED_BATCH_WORKER_MODE' <<< "$rendered"
+          grep -Fq 'value: external' <<< "$rendered"
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.batchJobs.enabled=true \
+            --set api.batchJobs.worker.enabled=true \
+            --set api.persistence.accessModes[0]=ReadWriteMany; then
+            echo 'External workers must require PostgreSQL credentials.' >&2
+            exit 1
+          fi
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.batchJobs.enabled=true \
+            --set api.batchJobs.database.existingSecret.name=grounded-batch-database \
+            --set api.batchJobs.worker.enabled=true; then
+            echo 'External workers must require shared ReadWriteMany policy storage.' >&2
+            exit 1
+          fi
       - name: Render OAuth-protected MCP deployment
         run: >-
           helm template grounded deploy/helm/grounded-or-not --namespace grounded
