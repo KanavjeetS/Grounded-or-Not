@@ -43,20 +43,29 @@ class RequestBodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        for name, value in scope.get("headers", []):
-            if name.lower() == b"content-length":
-                try:
-                    declared_size = int(value)
-                except ValueError:
-                    break
-                if declared_size > self.max_body_bytes:
-                    response = JSONResponse(
-                        status_code=413,
-                        content={"detail": f"Request body exceeds the configured {self.max_body_bytes}-byte limit."},
-                    )
-                    await response(scope, receive, send)
-                    return
-                break
+        headers = scope.get("headers", [])
+        content_lengths = [value for name, value in headers if name.lower() == b"content-length"]
+        has_transfer_encoding = any(name.lower() == b"transfer-encoding" for name, _ in headers)
+        if len(content_lengths) > 1 or content_lengths and has_transfer_encoding:
+            await JSONResponse(status_code=400, content={"detail": "Invalid HTTP request framing."})(
+                scope, receive, send,
+            )
+            return
+        if content_lengths:
+            declared = content_lengths[0]
+            if not declared.isdigit():
+                await JSONResponse(status_code=400, content={"detail": "Invalid HTTP request framing."})(
+                    scope, receive, send,
+                )
+                return
+            declared_size = int(declared)
+            if declared_size > self.max_body_bytes:
+                response = JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Request body exceeds the configured {self.max_body_bytes}-byte limit."},
+                )
+                await response(scope, receive, send)
+                return
 
         observed_size = 0
 
