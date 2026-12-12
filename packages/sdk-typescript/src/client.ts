@@ -275,6 +275,10 @@ export class GroundedClient {
     policy_diagnostics_truncated: boolean;
   }> {
     if (!request.answer.trim()) throw new GroundedContractError('answer must not be empty');
+    if (request.resolved_at !== undefined &&
+      (!/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(request.resolved_at) || Number.isNaN(Date.parse(request.resolved_at)))) {
+      throw new GroundedContractError('resolved_at must be a timezone-aware ISO timestamp');
+    }
     const body = asRecord(await this.send('/v1/guardrail/active', request, options), 'Active guardrail response');
     const report = body.report;
     const delivery = body.delivery;
