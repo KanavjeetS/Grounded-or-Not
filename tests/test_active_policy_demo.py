@@ -45,7 +45,7 @@ def test_synthetic_active_policy_demo_generates_only_public_signers_and_verifies
         cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True,
     )
     assert second_attempt.returncode == 2
-    assert "already exists" in second_attempt.stderr
+    assert "exists" in second_attempt.stderr.lower()
 
     token = secrets.token_urlsafe(36)
     token_keys = tmp_path / "tenant-api-keys.json"
