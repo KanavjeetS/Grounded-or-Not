@@ -257,3 +257,18 @@ test('discards policy test results when the draft changes during generation', as
   await expect(panel.getByText('Draft policy tests · 1 generated · 0 excluded')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Generate draft policy tests' })).toBeEnabled();
 });
+
+test('rejects malformed policy test candidate responses', async ({ page }) => {
+  await page.route('**/v1/policy-test-candidates', route => route.fulfill({ json: {
+    generation_status: 'DRAFT_REQUIRES_POLICY_OWNER_REVIEW', coverage_verified: false,
+    registry_review_verified: false, natural_language_coverage: false,
+    summary: { generated: 2, excluded: 0 }, cases: [], excluded_candidates: [],
+  } }));
+  await page.goto('/');
+  await page.locator('#publication-snapshot').setInputFiles({ name: 'snapshot.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+  await page.locator('#publication-rules').setInputFiles({ name: 'rules.json', mimeType: 'application/json', buffer: Buffer.from('{"rules":[]}') });
+  const panel = page.locator('.policy-test-review');
+  await panel.getByRole('button', { name: 'Generate draft policy tests' }).click();
+  await expect(panel.getByRole('alert')).toHaveText('The policy test response did not match the expected format.');
+  await expect(panel.getByText(/generated · \d+ excluded/)).toHaveCount(0);
+});

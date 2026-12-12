@@ -40,6 +40,21 @@ function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isPolicyTestCandidates(value: unknown): value is PolicyTestCandidates {
+  if (!isJsonObject(value) || typeof value.generation_status !== 'string' || value.coverage_verified !== false ||
+      value.registry_review_verified !== false || value.natural_language_coverage !== false ||
+      !isJsonObject(value.summary) || !Number.isInteger(value.summary.generated) || !Number.isInteger(value.summary.excluded) ||
+      (value.summary.generated as number) < 0 || (value.summary.excluded as number) < 0 ||
+      !Array.isArray(value.cases) || !Array.isArray(value.excluded_candidates)) return false;
+  const casesValid = value.cases.every(item => isJsonObject(item) &&
+    typeof item.case_id === 'string' && typeof item.scenario === 'string' &&
+    typeof item.expected_diagnostic_verdict === 'string' && typeof item.review_status === 'string' && isJsonObject(item.claim));
+  const excludedValid = value.excluded_candidates.every(item => isJsonObject(item) &&
+    typeof item.case_id === 'string' && typeof item.reason === 'string');
+  return casesValid && excludedValid && value.summary.generated === value.cases.length &&
+    value.summary.excluded === value.excluded_candidates.length;
+}
+
 export default function PolicyPublication() {
   const [snapshot, setSnapshot] = useState<JsonObject | null>(null);
   const [rules, setRules] = useState<JsonObject | null>(null);
@@ -280,10 +295,10 @@ export default function PolicyPublication() {
       });
       const body: unknown = await response.json();
       if (!response.ok) throw new Error(isJsonObject(body) && typeof body.detail === 'string' ? body.detail : 'Policy test candidate generation failed.');
-      if (!isJsonObject(body) || !isJsonObject(body.summary) || !Array.isArray(body.cases) || !Array.isArray(body.excluded_candidates)) {
+      if (!isPolicyTestCandidates(body)) {
         throw new Error('The policy test response did not match the expected format.');
       }
-      if (currentRequest === policyTestsRequestId.current) setPolicyTests(body as unknown as PolicyTestCandidates);
+      if (currentRequest === policyTestsRequestId.current) setPolicyTests(body);
     } catch (cause) {
       if (currentRequest === policyTestsRequestId.current) setPolicyTestsError(cause instanceof Error ? cause.message : 'Unable to generate policy test candidates.');
     } finally { if (currentRequest === policyTestsRequestId.current) setPolicyTestsBusy(false); }
