@@ -37,6 +37,8 @@ The policy-store methods expose the configured local history: `installPolicyPubl
 
 `reviewSnapshot(snapshot, rules, answer, options?)` prepares provisional snapshot-bound evidence, with the same optional action, index, bindings, model diagnostics, customer context, and effective date controls as the API. It does not assign claim or answer verdicts. `compareReviews(left, right)` returns agreement metrics for two supplied review artifacts; reviewer IDs are caller-supplied and are not authenticated by this client.
 
+`adjudicateReviews(left, right, adjudicatorId, decisions, answerDecisions?)` creates an adjudication artifact and checks its content hash through `verifyReviewAdjudication(artifact)`. The verification is an unkeyed integrity check only; neither reviewer nor adjudicator identity is authenticated by the SDK or API.
+
 The client accepts custom headers for use behind an authenticated gateway or the API's optional `GROUNDED_API_KEY` bearer-key guard. Verification requests are not retried automatically because the endpoint does not yet define idempotency keys. Callers can pass an `AbortSignal` per request and configure an overall timeout.
 
 ## Build and package

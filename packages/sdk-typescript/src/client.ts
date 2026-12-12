@@ -218,6 +218,41 @@ export class GroundedClient {
     return asRecord(await this.send('/v1/review-agreement', { left, right }, options), 'Review agreement response');
   }
 
+  async adjudicateReviews(
+    left: Record<string, unknown>,
+    right: Record<string, unknown>,
+    adjudicatorId: string,
+    decisions: Array<Record<string, unknown>>,
+    answerDecisions: Array<Record<string, unknown>> = [],
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    if (!adjudicatorId.trim() || adjudicatorId.length > 100) {
+      throw new GroundedContractError('adjudicatorId must be non-empty and at most 100 characters');
+    }
+    if (decisions.length > 100_000 || answerDecisions.length > 100_000) {
+      throw new GroundedContractError('adjudication arrays must contain at most 100,000 decisions');
+    }
+    const artifact = asRecord(await this.send('/v1/review-adjudication', {
+      left, right, adjudicator_id: adjudicatorId, decisions, answer_decisions: answerDecisions,
+    }, options), 'Adjudication artifact');
+    const verification = await this.verifyReviewAdjudication(artifact, options);
+    if (verification.artifact_sha256 !== artifact.artifact_sha256) {
+      throw new GroundedProtocolError('Adjudication artifact did not match its integrity verification response');
+    }
+    return artifact;
+  }
+
+  async verifyReviewAdjudication(
+    artifact: Record<string, unknown>,
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    const result = asRecord(await this.send('/v1/review-adjudication/verify', { artifact }, options), 'Adjudication verification response');
+    if (result.valid !== true || result.authenticity_verified !== false || !isSha256(result.artifact_sha256)) {
+      throw new GroundedProtocolError('Adjudication verification response does not match the integrity-only contract');
+    }
+    return result;
+  }
+
   async prepareApprovalMessage(
     snapshot: Record<string, unknown>,
     rules: Record<string, unknown>,

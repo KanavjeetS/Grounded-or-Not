@@ -192,6 +192,26 @@ def _snapshot_review_payload(
     return payload
 
 
+def _adjudication_payload(
+    left: Mapping[str, Any], right: Mapping[str, Any], adjudicator_id: str,
+    decisions: list[Mapping[str, Any]], answer_decisions: list[Mapping[str, Any]] | None,
+) -> dict[str, Any]:
+    if not isinstance(adjudicator_id, str) or not adjudicator_id.strip() or len(adjudicator_id) > 100:
+        raise ValueError("adjudicator_id must be non-empty and at most 100 characters.")
+    if not isinstance(decisions, list) or len(decisions) > 100_000:
+        raise ValueError("decisions must be an array of at most 100,000 objects.")
+    if answer_decisions is not None and (not isinstance(answer_decisions, list) or len(answer_decisions) > 100_000):
+        raise ValueError("answer_decisions must be an array of at most 100,000 objects.")
+    return {
+        "left": _policy_store_object(left, "Left review"),
+        "right": _policy_store_object(right, "Right review"),
+        "adjudicator_id": adjudicator_id,
+        "decisions": [_policy_store_object(item, "Adjudication decision") for item in decisions],
+        "answer_decisions": [_policy_store_object(item, "Answer adjudication decision")
+                             for item in (answer_decisions or [])],
+    }
+
+
 def _parse_action_analysis(response: Any) -> dict[str, Any]:
     _raise_for_status(response)
     try:
@@ -383,6 +403,37 @@ class GroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/review-agreement")
+
+    def adjudicate_reviews(
+        self, left: Mapping[str, Any], right: Mapping[str, Any], adjudicator_id: str,
+        decisions: list[Mapping[str, Any]], *, answer_decisions: list[Mapping[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Create an integrity-checked adjudication artifact; the supplied identity is not authenticated."""
+        payload = _adjudication_payload(left, right, adjudicator_id, decisions, answer_decisions)
+        try:
+            response = self._http.post("v1/review-adjudication", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        artifact = _parse_object_response(response, "/v1/review-adjudication")
+        verification = self.verify_review_adjudication(artifact)
+        if verification.get("artifact_sha256") != artifact.get("artifact_sha256"):
+            raise GroundedProtocolError("Adjudication artifact did not match its integrity verification response")
+        return artifact
+
+    def verify_review_adjudication(self, artifact: Mapping[str, Any]) -> dict[str, Any]:
+        """Verify adjudication artifact integrity; this does not authenticate its author."""
+        try:
+            response = self._http.post("v1/review-adjudication/verify", json={
+                "artifact": _policy_store_object(artifact, "Adjudication artifact"),
+            })
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        result = _parse_object_response(response, "/v1/review-adjudication/verify")
+        if (result.get("valid") is not True or result.get("authenticity_verified") is not False
+                or not isinstance(result.get("artifact_sha256"), str)
+                or not fullmatch(r"sha256:[0-9a-f]{64}", result["artifact_sha256"])):
+            raise GroundedProtocolError("Adjudication verification response does not match the integrity-only contract")
+        return result
 
     def prepare_approval_message(
         self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], *, as_of: str | None = None,
@@ -639,6 +690,37 @@ class AsyncGroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/review-agreement")
+
+    async def adjudicate_reviews(
+        self, left: Mapping[str, Any], right: Mapping[str, Any], adjudicator_id: str,
+        decisions: list[Mapping[str, Any]], *, answer_decisions: list[Mapping[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Create an integrity-checked adjudication artifact; the supplied identity is not authenticated."""
+        payload = _adjudication_payload(left, right, adjudicator_id, decisions, answer_decisions)
+        try:
+            response = await self._http.post("v1/review-adjudication", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        artifact = _parse_object_response(response, "/v1/review-adjudication")
+        verification = await self.verify_review_adjudication(artifact)
+        if verification.get("artifact_sha256") != artifact.get("artifact_sha256"):
+            raise GroundedProtocolError("Adjudication artifact did not match its integrity verification response")
+        return artifact
+
+    async def verify_review_adjudication(self, artifact: Mapping[str, Any]) -> dict[str, Any]:
+        """Verify adjudication artifact integrity; this does not authenticate its author."""
+        try:
+            response = await self._http.post("v1/review-adjudication/verify", json={
+                "artifact": _policy_store_object(artifact, "Adjudication artifact"),
+            })
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        result = _parse_object_response(response, "/v1/review-adjudication/verify")
+        if (result.get("valid") is not True or result.get("authenticity_verified") is not False
+                or not isinstance(result.get("artifact_sha256"), str)
+                or not fullmatch(r"sha256:[0-9a-f]{64}", result["artifact_sha256"])):
+            raise GroundedProtocolError("Adjudication verification response does not match the integrity-only contract")
+        return result
 
     async def prepare_approval_message(
         self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], *, as_of: str | None = None,
