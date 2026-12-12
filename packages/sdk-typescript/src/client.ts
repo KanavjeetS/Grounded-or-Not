@@ -64,6 +64,15 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
+export interface GroundedSnapshotReviewOptions extends RequestOptions {
+  action?: string;
+  indexPath?: string;
+  includeModels?: boolean;
+  bindings?: Array<Record<string, unknown>>;
+  customerContext?: Record<string, unknown>;
+  asOf?: string;
+}
+
 export interface GroundedLiveness {
   status: string;
   service: string;
@@ -173,6 +182,40 @@ export class GroundedClient {
     return asRecord(await this.send('/v1/eval', {
       suite: suiteYaml, ...(gatesYaml === undefined ? {} : { gates: gatesYaml }),
     }, options), 'Evaluation response');
+  }
+
+  async reviewSnapshot(
+    snapshot: Record<string, unknown>,
+    rules: Record<string, unknown>,
+    answer: string,
+    options: GroundedSnapshotReviewOptions = {},
+  ): Promise<Record<string, unknown>> {
+    if (!answer.trim() || answer.length > 100_000) {
+      throw new GroundedContractError('answer must be a non-empty string of at most 100,000 characters');
+    }
+    if (options.bindings !== undefined && options.bindings.length > 8) {
+      throw new GroundedContractError('bindings must contain at most eight claim objects');
+    }
+    const body = {
+      snapshot,
+      rules,
+      answer,
+      ...(options.action === undefined ? {} : { action: options.action }),
+      ...(options.indexPath === undefined ? {} : { index_path: options.indexPath }),
+      ...(options.includeModels === undefined ? {} : { include_models: options.includeModels }),
+      ...(options.bindings === undefined ? {} : { bindings: options.bindings }),
+      ...(options.customerContext === undefined ? {} : { customer_context: options.customerContext }),
+      ...(options.asOf === undefined ? {} : { as_of: options.asOf }),
+    };
+    return asRecord(await this.send('/v1/snapshot-review', body, options), 'Snapshot review response');
+  }
+
+  async compareReviews(
+    left: Record<string, unknown>,
+    right: Record<string, unknown>,
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    return asRecord(await this.send('/v1/review-agreement', { left, right }, options), 'Review agreement response');
   }
 
   async prepareApprovalMessage(

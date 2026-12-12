@@ -35,6 +35,8 @@ The policy-store methods expose the configured local history: `installPolicyPubl
 
 `evaluateSuite(suiteYaml, gatesYaml?)` submits YAML benchmark and optional gate definitions to `/v1/eval`. The output is descriptive evaluation data; callers still need representative, adjudicated held-out labels and approved release gates before using it as production evidence.
 
+`reviewSnapshot(snapshot, rules, answer, options?)` prepares provisional snapshot-bound evidence, with the same optional action, index, bindings, model diagnostics, customer context, and effective date controls as the API. It does not assign claim or answer verdicts. `compareReviews(left, right)` returns agreement metrics for two supplied review artifacts; reviewer IDs are caller-supplied and are not authenticated by this client.
+
 The client accepts custom headers for use behind an authenticated gateway or the API's optional `GROUNDED_API_KEY` bearer-key guard. Verification requests are not retried automatically because the endpoint does not yet define idempotency keys. Callers can pass an `AbortSignal` per request and configure an overall timeout.
 
 ## Build and package

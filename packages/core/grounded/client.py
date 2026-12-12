@@ -156,6 +156,42 @@ def _evaluation_payload(suite_yaml: str, gates_yaml: str | None) -> dict[str, st
     return payload
 
 
+def _snapshot_review_payload(
+    snapshot: Mapping[str, Any], rules: Mapping[str, Any], answer: str, *, action: str | None,
+    index_path: str | None, include_models: bool, bindings: list[Mapping[str, Any]] | None,
+    customer_context: Mapping[str, Any] | None, as_of: str | None,
+) -> dict[str, Any]:
+    if not isinstance(answer, str) or not answer.strip() or len(answer) > 100_000:
+        raise ValueError("answer must be a non-empty string of at most 100,000 characters.")
+    if type(include_models) is not bool:
+        raise ValueError("include_models must be a boolean.")
+    if bindings is not None and (not isinstance(bindings, list) or len(bindings) > 8):
+        raise ValueError("bindings must be an array of at most eight objects.")
+    payload: dict[str, Any] = {
+        "snapshot": _policy_store_object(snapshot, "Snapshot"),
+        "rules": _policy_store_object(rules, "Rules"),
+        "answer": answer,
+        "include_models": include_models,
+    }
+    if action is not None:
+        if not action.strip() or len(action) > 500:
+            raise ValueError("action must be non-empty and at most 500 characters.")
+        payload["action"] = action
+    if index_path is not None:
+        if not index_path.strip() or len(index_path) > 4096:
+            raise ValueError("index_path must be non-empty and at most 4,096 characters.")
+        payload["index_path"] = index_path
+    if bindings is not None:
+        payload["bindings"] = [_policy_store_object(binding, "Binding") for binding in bindings]
+    if customer_context is not None:
+        payload["customer_context"] = _policy_store_object(customer_context, "Customer context")
+    if as_of is not None:
+        if not as_of.strip() or len(as_of) > 10:
+            raise ValueError("as_of must be non-empty and at most 10 characters.")
+        payload["as_of"] = as_of
+    return payload
+
+
 def _parse_action_analysis(response: Any) -> dict[str, Any]:
     _raise_for_status(response)
     try:
@@ -321,6 +357,32 @@ class GroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/eval")
+
+    def review_snapshot(
+        self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], answer: str, *, action: str | None = None,
+        index_path: str | None = None, include_models: bool = False,
+        bindings: list[Mapping[str, Any]] | None = None, customer_context: Mapping[str, Any] | None = None,
+        as_of: str | None = None,
+    ) -> dict[str, Any]:
+        """Prepare provisional snapshot-bound evidence; this endpoint does not assign verdicts."""
+        payload = _snapshot_review_payload(snapshot, rules, answer, action=action, index_path=index_path,
+                                           include_models=include_models, bindings=bindings,
+                                           customer_context=customer_context, as_of=as_of)
+        try:
+            response = self._http.post("v1/snapshot-review", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/snapshot-review")
+
+    def compare_reviews(self, left: Mapping[str, Any], right: Mapping[str, Any]) -> dict[str, Any]:
+        """Compare two supplied reviewer artifacts; reviewer identity is not authenticated."""
+        payload = {"left": _policy_store_object(left, "Left review"),
+                   "right": _policy_store_object(right, "Right review")}
+        try:
+            response = self._http.post("v1/review-agreement", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/review-agreement")
 
     def prepare_approval_message(
         self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], *, as_of: str | None = None,
@@ -551,6 +613,32 @@ class AsyncGroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/eval")
+
+    async def review_snapshot(
+        self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], answer: str, *, action: str | None = None,
+        index_path: str | None = None, include_models: bool = False,
+        bindings: list[Mapping[str, Any]] | None = None, customer_context: Mapping[str, Any] | None = None,
+        as_of: str | None = None,
+    ) -> dict[str, Any]:
+        """Prepare provisional snapshot-bound evidence; this endpoint does not assign verdicts."""
+        payload = _snapshot_review_payload(snapshot, rules, answer, action=action, index_path=index_path,
+                                           include_models=include_models, bindings=bindings,
+                                           customer_context=customer_context, as_of=as_of)
+        try:
+            response = await self._http.post("v1/snapshot-review", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/snapshot-review")
+
+    async def compare_reviews(self, left: Mapping[str, Any], right: Mapping[str, Any]) -> dict[str, Any]:
+        """Compare two supplied reviewer artifacts; reviewer identity is not authenticated."""
+        payload = {"left": _policy_store_object(left, "Left review"),
+                   "right": _policy_store_object(right, "Right review")}
+        try:
+            response = await self._http.post("v1/review-agreement", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/review-agreement")
 
     async def prepare_approval_message(
         self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], *, as_of: str | None = None,
