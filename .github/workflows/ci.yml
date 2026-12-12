@@ -88,6 +88,15 @@ jobs:
           --set api.existingApiKeySecret.name=grounded-api-key
           --set ingress.tlsSecretName=grounded-tls
           --set ingress.authUrl=https://auth.example.com/check
+      - name: Render scheduled verified policy backups
+        run: >-
+          helm template grounded deploy/helm/grounded-or-not --namespace grounded
+          --set api.backups.enabled=true
+          --set api.backups.existingKeyringConfigMap.name=grounded-policy-keyring
+      - name: Require a trusted keyring for scheduled backups
+        run: >-
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded
+          --set api.backups.enabled=true; then exit 1; else exit 0; fi
       - name: Package Kubernetes chart
         run: helm package deploy/helm/grounded-or-not --destination "$RUNNER_TEMP"
   container:

@@ -17,6 +17,15 @@
 {{- if or (lt (int .Values.api.idempotency.ttlSeconds) 60) (gt (int .Values.api.idempotency.ttlSeconds) 604800) -}}
 {{- fail "api.idempotency.ttlSeconds must be between 60 and 604800" -}}
 {{- end -}}
+{{- if and .Values.api.backups.enabled (empty .Values.api.backups.existingKeyringConfigMap.name) -}}
+{{- fail "api.backups.existingKeyringConfigMap.name is required when scheduled backups are enabled" -}}
+{{- end -}}
+{{- if and .Values.api.backups.enabled (not .Values.api.persistence.enabled) -}}
+{{- fail "api.persistence.enabled is required when scheduled policy-store backups are enabled" -}}
+{{- end -}}
+{{- if or (lt (int .Values.api.backups.retentionCount) 1) (gt (int .Values.api.backups.retentionCount) 365) -}}
+{{- fail "api.backups.retentionCount must be between 1 and 365" -}}
+{{- end -}}
 {{- $oidcConfigured := or (not (empty .Values.api.oidc.issuer)) (not (empty .Values.api.oidc.audience)) (not (empty .Values.api.oidc.jwksUrl)) -}}
 {{- if and $oidcConfigured (or (empty .Values.api.oidc.issuer) (empty .Values.api.oidc.audience) (empty .Values.api.oidc.jwksUrl)) -}}
 {{- fail "api.oidc.issuer, api.oidc.audience, and api.oidc.jwksUrl must be configured together" -}}

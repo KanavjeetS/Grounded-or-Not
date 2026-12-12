@@ -1,6 +1,6 @@
 # Grounded or Not Helm chart
 
-This chart installs a **single-tenant** API and dashboard into an existing Kubernetes cluster. The API can validate OIDC bearer tokens and scope its local policy history by tenant claim, but the chart remains a deployment baseline, not the PRD's complete SaaS platform: it uses one replica and a persistent filesystem policy store, with no database migrations, managed key custody, or backup controller.
+This chart installs a **single-tenant** API and dashboard into an existing Kubernetes cluster. The API can validate OIDC bearer tokens and scope its local policy history by tenant claim, but the chart remains a deployment baseline, not the PRD's complete SaaS platform: it uses one replica and a persistent filesystem policy store, with no database migrations, managed key custody, or remote backup controller.
 
 ## Build and publish images
 
@@ -88,10 +88,37 @@ The dashboard Service is cluster-internal by default. To use this chart's NGINX 
 
 The template refuses to render an Ingress without TLS and an external-auth URL. If a different gateway is used, leave chart Ingress disabled and route through that gateway. The dashboard does not authenticate users; the API key is a shared service credential, not user identity or tenant isolation.
 
+## Scheduled policy backups
+
+The chart can run a scheduled backup job using the same versioned API image. Create a ConfigMap in the release namespace with only the trusted public reviewer keyring:
+
+```powershell
+kubectl create configmap grounded-policy-keyring `
+  --namespace grounded `
+  --from-file=keyring.json=trusted-keyring.json
+```
+
+Enable scheduled verified backups in the protected values file:
+
+```yaml
+api:
+  backups:
+    enabled: true
+    schedule: "0 2 * * *"
+    retentionCount: 14
+    existingKeyringConfigMap:
+      name: grounded-policy-keyring
+      key: keyring.json
+    persistence:
+      size: 20Gi
+```
+
+The job verifies the full ledger and every signed publication before writing a content-hashed JSON backup. It keeps the newest `retentionCount` files on its own PVC and never mounts private signing keys. Select a suitable storage class and monitor job failures and PVC capacity. The policy and backup PVCs still depend on the same cluster and storage administration; copy backups to a separate failure domain for disaster recovery. Configure `api.policyStoreRestoreDir` separately to stage a dashboard restore.
+
 ## Operational behavior
 
 - API and dashboard pods use non-root UIDs, read-only root filesystems, dropped capabilities, RuntimeDefault seccomp, no service-account token, resource requests/limits, and HTTP health probes.
 - API uses a Recreate update strategy and one replica to avoid two writers sharing the same policy volume.
 - API and dashboard write scratch/configuration data only to bounded memory-backed `emptyDir` mounts. The policy-store lock wait defaults to 5 seconds (`api.policyStoreLockTimeoutSeconds`); API lock timeouts return HTTP 503 with `Retry-After: 1`.
-- The chart exposes staged policy-store restore through `api.policyStoreRestoreDir`; it does not schedule backups or provide remote retention and recovery. External telemetry, backup scheduling, network policies, SAML, and tenant isolation remain required before a multi-tenant or regulated production rollout.
+- The chart exposes staged policy-store restore through `api.policyStoreRestoreDir` and optional scheduled verified backups on a separate PVC. It does not copy backups to a remote failure domain. External telemetry, remote backup retention and recovery, network policies, SAML, and tenant isolation remain required before a multi-tenant or regulated production rollout.
 - The chart does not publish or sign images. Use the repository's container SBOM and vulnerability scan workflow, and add image signing/provenance in the release pipeline before production distribution.

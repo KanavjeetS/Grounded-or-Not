@@ -1,0 +1,18 @@
+{{- if .Values.api.backups.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "grounded-or-not.fullname" . }}-policy-backups
+  labels:
+    {{- include "grounded-or-not.labels" . | nindent 4 }}
+    app.kubernetes.io/component: policy-backup
+spec:
+  accessModes:
+    {{- toYaml .Values.api.backups.persistence.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ .Values.api.backups.persistence.size | quote }}
+  {{- with .Values.api.backups.persistence.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+{{- end }}

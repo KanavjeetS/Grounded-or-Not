@@ -12,6 +12,25 @@ api:
   maxRequestBytes: 16777216
   policyStoreLockTimeoutSeconds: 5
   policyStoreRestoreDir: /var/lib/grounded/policy-recovery
+  backups:
+    enabled: false
+    schedule: "0 2 * * *"
+    retentionCount: 14
+    existingKeyringConfigMap:
+      name: ""
+      key: keyring.json
+    persistence:
+      storageClassName: ""
+      accessModes:
+        - ReadWriteOnce
+      size: 20Gi
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
   quota:
     existingRedisSecret:
       name: ""
