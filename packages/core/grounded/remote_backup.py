@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 _SHA256 = re.compile(r"^sha256:[0-9a-f]{64}$")
 _POLICY_SOURCE_SUFFIXES = frozenset({".txt", ".pdf", ".docx", ".html", ".htm"})
 _MAX_POLICY_SOURCE_OBJECTS = 500
+_MAX_POLICY_SOURCE_LISTED_KEYS = 1_000
 _MAX_POLICY_SOURCE_OBJECT_BYTES = 67_108_864
 _MAX_POLICY_SOURCE_TOTAL_BYTES = 536_870_912
 _WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{number}" for number in range(1, 10)), *(f"LPT{number}" for number in range(1, 10))}
@@ -105,12 +106,21 @@ def download_policy_sources(uri: str, destination: Path) -> dict[str, Any]:
     root = destination.resolve(strict=True)
     objects: list[dict[str, Any]] = []
     total_bytes = 0
+    listed_keys = 0
     seen_keys: set[str] = set()
     try:
         client = _client()
         paginator = client.get_paginator("list_objects_v2")
-        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        pages = paginator.paginate(
+            Bucket=bucket,
+            Prefix=prefix,
+            PaginationConfig={"MaxItems": _MAX_POLICY_SOURCE_LISTED_KEYS + 1, "PageSize": 1_000},
+        )
+        for page in pages:
             for item in page.get("Contents", []):
+                listed_keys += 1
+                if listed_keys > _MAX_POLICY_SOURCE_LISTED_KEYS:
+                    raise ValueError("S3 policy source prefix exceeds the 1000-listed-key limit.")
                 key, size, etag = item.get("Key"), item.get("Size"), item.get("ETag")
                 if not isinstance(key, str) or not key.startswith(prefix):
                     raise ValueError("S3 policy listing returned an invalid object key.")
