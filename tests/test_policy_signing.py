@@ -85,6 +85,36 @@ def test_signed_exact_phrase_binding_stays_candidate_only(signed_policy_case, tm
         ],
     }
     publication = create_publication(snapshot, rules, approvals, keyring)
+    binding_id = rules["claim_bindings"][0]["binding_id"]
+    api = TestClient(app)
+    proof_response = api.post("/v1/policy-publication/proof", json={
+        "publication": publication, "keyring": keyring, "kind": "claim_binding", "item_id": binding_id,
+    })
+    assert proof_response.status_code == 200
+    proof = proof_response.json()
+    assert proof["proof"]["leaf"]["value"]["phrase"] == rules["claim_bindings"][0]["phrase"]
+    verification_response = api.post("/v1/policy-publication/proof/verify", json={
+        "publication": publication, "keyring": keyring, "proof": proof["proof"],
+    })
+    assert verification_response.status_code == 200 and verification_response.json()["valid"] is True
+
+    publication_file, keyring_file = tmp_path / "publication.json", tmp_path / "keyring.json"
+    publication_file.write_text(json.dumps(publication), encoding="utf-8")
+    keyring_file.write_text(json.dumps(keyring), encoding="utf-8")
+    cli_proof = CliRunner().invoke(cli_app, [
+        "prove-publication", str(publication_file), "--keyring", str(keyring_file),
+        "--kind", "claim_binding", "--item-id", binding_id,
+    ])
+    assert cli_proof.exit_code == 0, cli_proof.output
+    cli_proof_document = json.loads(cli_proof.output)
+    assert cli_proof_document["proof"]["kind"] == "claim_binding"
+    proof_file = tmp_path / "binding-proof.json"
+    proof_file.write_text(cli_proof.output, encoding="utf-8")
+    cli_verified = CliRunner().invoke(cli_app, [
+        "verify-proof", str(publication_file), str(proof_file), "--keyring", str(keyring_file),
+    ])
+    assert cli_verified.exit_code == 0 and json.loads(cli_verified.output)["valid"] is True
+
     store = tmp_path / "policy-store"
     install_publication(store, publication, keyring)
     monkeypatch.setenv("GROUNDED_POLICY_STORE_DIR", str(store))
