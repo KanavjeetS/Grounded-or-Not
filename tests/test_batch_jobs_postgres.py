@@ -162,3 +162,40 @@ def test_postgres_workers_atomically_claim_distinct_batches(postgres_batch_store
     assert all(claim is not None for claim in claims)
     claimed_ids = {claim[0] for claim in claims if claim is not None}
     assert claimed_ids == batches
+
+
+def test_postgres_concurrent_idempotent_submissions_create_one_batch(postgres_batch_store):
+    owner = f"tenant-{uuid4().hex}"
+    key_hash = "c" * 64
+    request_hash = "d" * 64
+
+    def submit(_: int) -> str:
+        return postgres_batch_store.create_batch(
+            owner, ['{"answer":"same request"}'],
+            idempotency_key_hash=key_hash, request_hash=request_hash,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as workers:
+        batch_ids = list(workers.map(submit, range(8)))
+
+    assert len(set(batch_ids)) == 1
+    assert [batch["batch_id"] for batch in postgres_batch_store.list_batches(owner)] == [batch_ids[0]]
+
+
+def test_postgres_concurrent_submissions_respect_tenant_pending_limit(postgres_batch_store):
+    owner = f"tenant-{uuid4().hex}"
+
+    def submit(ordinal: int) -> str | None:
+        try:
+            return postgres_batch_store.create_batch(owner, [f'{{"answer":"{ordinal}"}}'])
+        except postgres_batch_store.BatchQueueFull:
+            return None
+
+    with ThreadPoolExecutor(max_workers=12) as workers:
+        outcomes = list(workers.map(submit, range(12)))
+
+    admitted = [batch_id for batch_id in outcomes if batch_id is not None]
+    rejected = [batch_id for batch_id in outcomes if batch_id is None]
+    assert len(admitted) == 8
+    assert len(rejected) == 4
+    assert len(postgres_batch_store.list_batches(owner)) == 8
