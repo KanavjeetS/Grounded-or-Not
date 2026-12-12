@@ -18,7 +18,9 @@ from mcp.server.auth.settings import AuthSettings
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field
 
 from grounded.contracts import validate_report
-from grounded.active_policy import load_tenant_policy_keyring, verify_resolved_publication
+from grounded.active_policy import (
+    diagnose_signed_bound_claims, load_tenant_policy_keyring, verify_resolved_publication,
+)
 from grounded.claim_reasoning import diagnose_claim
 from grounded.guardrail import decide_delivery
 from grounded.oidc_auth import InvalidOIDCToken, OIDCProviderUnavailable, configured_oidc_authenticator
@@ -250,12 +252,17 @@ def create_server() -> MCPServer:
             use_tier_a=request.use_tier_a_decomposer,
         )
         validated_report = verified["report"]
+        policy_diagnostics, diagnostics_truncated = diagnose_signed_bound_claims(
+            resolved["resolved"], validated_report, request.customer_context,
+        )
         return {
             "publication_hash": verified["publication_hash"],
             "snapshot_id": verified["snapshot_id"],
             "tenant_id": tenant_id,
             "report": validated_report,
             "delivery": decide_delivery(validated_report),
+            "policy_diagnostics": policy_diagnostics,
+            "policy_diagnostics_truncated": diagnostics_truncated,
         }
 
     if batch_tasks_enabled:
