@@ -62,6 +62,27 @@ def test_external_batch_mode_leaves_execution_to_worker_process(monkeypatch):
     assert grounded_api._BATCH_TASKS == before
 
 
+def test_batch_recovery_loop_schedules_recovered_jobs(monkeypatch):
+    batch_id = "a" * 32
+    scheduled: list[tuple[str, str]] = []
+
+    async def stop_after_recovery_interval(seconds: float) -> None:
+        assert seconds == 15
+        if scheduled:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(grounded_api.asyncio, "sleep", stop_after_recovery_interval)
+    monkeypatch.setattr(
+        grounded_api.batch_jobs, "recover_pending_batches", lambda: [(batch_id, "tenant-a")],
+    )
+    monkeypatch.setattr(grounded_api, "_schedule_batch", lambda batch, tenant: scheduled.append((batch, tenant)))
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(grounded_api._batch_recovery_loop())
+
+    assert scheduled == [(batch_id, "tenant-a")]
+
+
 def test_api_uses_same_core_and_validates_input():
     client = TestClient(app)
     payload = {"policy_set": "Policy text", "answer": "Answer text", "question": "Question"}
