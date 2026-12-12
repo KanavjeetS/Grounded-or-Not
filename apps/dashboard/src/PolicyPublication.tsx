@@ -110,6 +110,7 @@ export default function PolicyPublication() {
   const [busy, setBusy] = useState(false);
   const [compileBusy, setCompileBusy] = useState(false);
   const [compileFiles, setCompileFiles] = useState<File[]>([]);
+  const [compileMetadata, setCompileMetadata] = useState('');
   const [pdfParser, setPdfParser] = useState<'pypdf' | 'docling'>('pypdf');
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -167,6 +168,7 @@ export default function PolicyPublication() {
     const body = new FormData();
     compileFiles.forEach(file => body.append('files', file));
     body.append('pdf_parser', pdfParser);
+    if (compileMetadata.trim()) body.append('metadata_json', compileMetadata);
     try {
       const response = await apiFetch('/v1/policy/compile', { method: 'POST', body });
       const result: unknown = await response.json();
@@ -187,6 +189,7 @@ export default function PolicyPublication() {
       setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(false); setPolicyTestReviews({});
       setPolicyTestRun(null); setPolicyTestRunBusy(false); setPrepared(null); setApprovals(null); setKeyring(null);
       setPublication(null); setProof(null); setCompileFiles([]);
+      setCompileMetadata('');
       setAsOf('');
       if (compileFileInput.current) compileFileInput.current.value = '';
       setStatus(`Created draft snapshot ${String(incomingSnapshot.snapshot_id ?? '')}. Source rules need separate review and authoring.`);
@@ -779,7 +782,13 @@ export default function PolicyPublication() {
             <h3>Draft snapshot</h3>
             <label htmlFor="policy-source-files">COMPILE SOURCE DOCUMENTS</label>
             <input id="policy-source-files" ref={compileFileInput} type="file" accept=".txt,.pdf,.docx,.html,.htm" multiple
-              onChange={event => setCompileFiles(Array.from(event.target.files ?? []))} />
+              onChange={event => { setCompileFiles(Array.from(event.target.files ?? [])); setCompileMetadata(''); }} />
+            {compileFiles.length > 0 && <p className="sub">Metadata document IDs follow this order: {compileFiles.map((file, index) =>
+              <React.Fragment key={`${file.name}-${index}`}>{index ? ', ' : ''}<code>documents/{String(index + 1).padStart(4, '0')}{file.name.includes('.') ? file.name.slice(file.name.lastIndexOf('.')).toLowerCase() : ''}</code></React.Fragment>)}</p>}
+            <label htmlFor="policy-upload-metadata">OPTIONAL COMPLETE DOCUMENT METADATA JSON</label>
+            <textarea id="policy-upload-metadata" value={compileMetadata} onChange={event => setCompileMetadata(event.target.value)} rows={5} spellCheck={false}
+              placeholder={'{"schema_version":"0.1","documents":{"documents/0001.pdf":{"owner":"Policy team","effective":{"from":"2026-01-01","to":null},"precedence":0}}}'} />
+            <p className="sub">If supplied, the manifest must include a valid owner, effective date range, and precedence for every selected file.</p>
             <div className="guided-rule-fields">
               <div className="guided-rule-field"><label htmlFor="policy-pdf-parser">PDF EXTRACTION</label>
                 <select id="policy-pdf-parser" value={pdfParser} onChange={event => setPdfParser(event.target.value === 'docling' ? 'docling' : 'pypdf')}>
