@@ -162,8 +162,17 @@ export async function completeOIDCSignIn(): Promise<{ accessToken: string; error
       issuer: provider.issuer,
       audience: OIDC_CLIENT_ID,
       algorithms: ['RS256', 'ES256'],
+      requiredClaims: ['exp', 'iat', 'sub', 'nonce'],
+      maxTokenAge: '10m',
     });
+    const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+    if (typeof payload.sub !== 'string' || !payload.sub || typeof payload.iat !== 'number') {
+      throw new Error('OIDC identity token is missing required claims.');
+    }
     if (payload.nonce !== login.nonce) throw new Error('OIDC identity token nonce did not match this browser session.');
+    if ((audiences.length > 1 || payload.azp !== undefined) && payload.azp !== OIDC_CLIENT_ID) {
+      throw new Error('OIDC identity token authorized party did not match this dashboard client.');
+    }
     return { accessToken: result.access_token };
   } catch (cause) {
     return { error: cause instanceof Error ? cause.message : 'OIDC sign-in failed.' };
