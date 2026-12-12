@@ -13,6 +13,7 @@ from grounded.serialization import load_json
 from grounded.policy import text_paragraphs
 from grounded.replay import report_hash
 from grounded.verifier import verify
+from grounded.telemetry import pipeline_stage
 
 _TENANT_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 _MAX_SIGNED_POLICY_DIAGNOSTICS = 25
@@ -60,14 +61,19 @@ def verify_active_publication(
 ) -> dict[str, Any]:
     """Resolve and verify the signed publication active now, then run the core verifier."""
     timestamp = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
-    resolved = resolve_publication_at(policy_root, timestamp, keyring)
+    with pipeline_stage("grounded.policy.resolve_active", {"grounded.policy.signed": True}):
+        resolved = resolve_publication_at(policy_root, timestamp, keyring)
     verified = verify_resolved_publication(
         resolved, answer, question, customer_context=customer_context,
         conversation=conversation, use_tier_a=use_tier_a,
     )
-    diagnostics, truncated = diagnose_signed_bound_claims(
-        resolved, verified["report"], customer_context,
-    )
+    with pipeline_stage("grounded.policy.signed_diagnostics") as span:
+        diagnostics, truncated = diagnose_signed_bound_claims(
+            resolved, verified["report"], customer_context,
+        )
+        if span is not None:
+            span.set_attribute("grounded.policy.diagnostic_count", len(diagnostics))
+            span.set_attribute("grounded.policy.diagnostics_truncated", truncated)
     verified["policy_diagnostics"] = diagnostics
     verified["policy_diagnostics_truncated"] = truncated
     return verified
@@ -184,11 +190,18 @@ def verify_resolved_publication(
             policy_clause_ids.append(clause_id)
     if not documents:
         raise ValueError("The active signed publication contains no policy clauses.")
-    report = validate_report(verify(
-        answer, "\n\n".join(documents), question,
-        customer_context=customer_context, conversation=conversation, use_tier_a=use_tier_a,
-        policy_clause_ids=policy_clause_ids,
-    )).model_dump(mode="json")
+    with pipeline_stage("grounded.verification.signed_policy", {
+        "grounded.policy.signature_checked": True,
+        "grounded.verifier.tier_a_enabled": use_tier_a,
+    }) as span:
+        report = validate_report(verify(
+            answer, "\n\n".join(documents), question,
+            customer_context=customer_context, conversation=conversation, use_tier_a=use_tier_a,
+            policy_clause_ids=policy_clause_ids,
+        )).model_dump(mode="json")
+        if span is not None:
+            span.set_attribute("grounded.verifier.claim_count", len(report["claims"]))
+            span.set_attribute("grounded.verifier.answer_verdict", report["answer_verdict"])
     publication_hash = publication.get("publication_hash")
     snapshot_id = snapshot.get("snapshot_id")
     if not isinstance(publication_hash, str) or not isinstance(snapshot_id, str):
