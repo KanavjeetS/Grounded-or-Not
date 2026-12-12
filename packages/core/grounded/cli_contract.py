@@ -40,6 +40,8 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "install-publication": {"success": 0, "invalid_input": 2},
     "activate-publication": {"success": 0, "invalid_input": 2},
     "inspect-policy-store": {"success": 0, "invalid_input": 2},
+    "backup-policy-store": {"success": 0, "invalid_input": 2},
+    "restore-policy-store": {"success": 0, "invalid_input": 2},
     "resolve-publication": {"success": 0, "invalid_input": 2},
     "diagnose-published-claim": {"success": 0, "invalid_input": 2},
     "diagnose-published-phrase": {"success": 0, "invalid_input": 2},

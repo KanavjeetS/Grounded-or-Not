@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://grounded-or-not.dev/schemas/policy-store-backup-0.1.json",
+  "title": "Content-hashed Grounded policy-store backup",
+  "type": "object",
+  "required": ["schema_version", "created_at", "events", "publications", "backup_hash"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "0.1"},
+    "created_at": {"type": "string", "format": "date-time"},
+    "events": {"type": "array", "items": {"$ref": "#/$defs/event"}},
+    "publications": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["publication_hash", "publication"],
+        "additionalProperties": false,
+        "properties": {
+          "publication_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+          "publication": {"type": "object"}
+        }
+      }
+    },
+    "backup_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+  },
+  "$defs": {
+    "event": {
+      "type": "object",
+      "required": ["schema_version", "sequence", "action", "publication_hash", "previous_event_hash", "recorded_at", "event_hash"],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {"const": "0.1"},
+        "sequence": {"type": "integer", "minimum": 1},
+        "action": {"enum": ["publish", "activate"]},
+        "publication_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "previous_event_hash": {"type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$"},
+        "recorded_at": {"type": "string", "format": "date-time"},
+        "event_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+      }
+    }
+  }
+}

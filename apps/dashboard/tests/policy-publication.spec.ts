@@ -57,6 +57,11 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
     expect(route.request().postDataJSON()).toEqual({ keyring });
     await route.fulfill({ json: storeState() });
   });
+  await page.route('**/v1/policy-store/backup', async route => {
+    expect(route.request().postDataJSON()).toEqual({ keyring });
+    await route.fulfill({ json: { schema_version: '0.1', backup_hash: `sha256:${'b'.repeat(64)}`,
+      events: history, publications: [{ publication_hash: publication.publication_hash, publication }] } });
+  });
   await page.route('**/v1/policy-store/activate', async route => {
     const body = route.request().postDataJSON() as { publication_hash: string; keyring: typeof keyring };
     expect(body.keyring).toEqual(keyring);
@@ -84,6 +89,13 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   });
 
   await page.goto('/');
+  await page.locator('#policy-store-keyring').setInputFiles({ name: 'keyring.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(keyring)) });
+  await page.getByRole('button', { name: 'Inspect local policy history' }).click();
+  await expect(page.getByText(/1 events · 1 versions · active sha256:old/)).toBeVisible();
+  const freshStoreBackup = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download verified store backup' }).click();
+  expect((await freshStoreBackup).suggestedFilename()).toBe('grounded-policy-store-bbbbbbbbbbbb.json');
+
   await page.locator('#publication-snapshot').setInputFiles({ name: 'snapshot.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(snapshot)) });
   await page.locator('#publication-rules').setInputFiles({ name: 'rules.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(rules)) });
   await page.getByRole('button', { name: 'Prepare reviewer message' }).click();
@@ -111,9 +123,13 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   expect((await download).suggestedFilename()).toBe('policy-publication-abc.json');
 
   await page.getByRole('button', { name: 'Install in local policy store' }).click();
-  await expect(page.getByText(/2 events · 2 versions · active sha256:def/)).toBeVisible();
+  await expect(page.getByText(/2 events · 2 versions · active sha256:def/).first()).toBeVisible();
   await page.getByRole('button', { name: 'Activate this version' }).click();
-  await expect(page.getByText(/active sha256:old/)).toBeVisible();
+  await expect(page.getByText(/active sha256:old/).first()).toBeVisible();
+  const storeBackupDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download verified store backup' }).click();
+  expect((await storeBackupDownload).suggestedFilename()).toBe('grounded-policy-store-bbbbbbbbbbbb.json');
+  await expect(page.locator('.policy-publication').getByRole('status')).toContainText('Downloaded verified store backup');
   await page.locator('#policy-history-at').fill('2026-12-10T12:30');
   await page.getByRole('button', { name: 'Resolve historical publication' }).click();
   await expect(page.getByText(/HISTORICAL POLICY · sha256:def/)).toBeVisible();

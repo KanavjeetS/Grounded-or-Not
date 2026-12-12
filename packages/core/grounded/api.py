@@ -30,7 +30,10 @@ from grounded.model_review import review_with_models
 from grounded.snapshot_review import review_snapshot
 from grounded.policy_signing import prepare_approval, create_publication, verify_publication
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
-from grounded.policy_store import activate_publication, install_publication, inspect_policy_store, resolve_publication_at
+from grounded.policy_store import (
+    activate_publication, export_policy_store, install_publication, inspect_policy_store,
+    resolve_publication_at,
+)
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
 from grounded.contracts import (
     GroundedVerificationRequest, validate_action_analysis_request, validate_action_analysis_response, validate_request,
@@ -176,6 +179,10 @@ class PolicyStoreActivateRequest(BaseModel):
 class PolicyStoreInspectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     keyring: dict[str, Any]
+
+
+class PolicyStoreBackupRequest(PolicyStoreInspectRequest):
+    pass
 
 
 class PolicyStoreResolveRequest(PolicyStoreInspectRequest):
@@ -635,6 +642,19 @@ def inspect_policy_store_history(request: PolicyStoreInspectRequest, http_reques
     root = _policy_store_root(http_request)
     try:
         return inspect_policy_store(root, request.keyring)
+    except PolicyStoreLockTimeout as error:
+        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-store/backup")
+def backup_policy_store_history(request: PolicyStoreBackupRequest, http_request: Request) -> dict[str, Any]:
+    """Verify and export the complete configured policy archive and activation ledger."""
+    root = _policy_store_root(http_request)
+    try:
+        return export_policy_store(root, request.keyring)
     except PolicyStoreLockTimeout as error:
         raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
                             headers={"Retry-After": "1"}) from error

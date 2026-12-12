@@ -1,14 +1,19 @@
 """Local content-addressed policy history with a verifiable activation ledger."""
 
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from hashlib import sha256
+from importlib.resources import files
+import json
 import os
 from pathlib import Path
 import re
+import tempfile
 from typing import Any, cast
 
 import rfc8785
 from filelock import FileLock
+from jsonschema import Draft202012Validator, FormatChecker
 
 from grounded.atomic_io import create_new_file_atomic, replace_file_atomic
 from grounded.policy_signing import verify_publication
@@ -23,6 +28,12 @@ _EVENT_FIELDS = {
 _STORE_LOCK_TIMEOUT_ENV = "GROUNDED_POLICY_STORE_LOCK_TIMEOUT_SECONDS"
 _DEFAULT_STORE_LOCK_TIMEOUT_SECONDS = 5.0
 _MAX_STORE_LOCK_TIMEOUT_SECONDS = 300.0
+
+
+@lru_cache(maxsize=1)
+def _policy_store_backup_schema() -> dict[str, Any]:
+    value = json.loads(files("grounded").joinpath("policy-store-backup.schema.json").read_text(encoding="utf-8"))
+    return cast(dict[str, Any], value)
 
 
 def _store_lock(root: Path) -> FileLock:
@@ -172,6 +183,106 @@ def _refresh_hot_cache(root: Path, events: list[dict[str, Any]]) -> bool:
     except OSError:
         # The event ledger and immutable archive remain authoritative; hot files can be rebuilt.
         return False
+
+
+def export_policy_store(root: Path, keyring: object) -> dict[str, Any]:
+    """Create a content-hashed backup of every publication object and ledger event."""
+    with _store_lock(root):
+        events = _read_events(root)
+        _verify_referenced_publications(root, events, keyring)
+        objects: list[dict[str, Any]] = []
+        object_directory = root / "objects"
+        if object_directory.is_symlink() or not object_directory.is_dir():
+            raise FileNotFoundError(f"Policy store has no publication archive at {object_directory}.")
+        for path in sorted(object_directory.iterdir()):
+            if (path.is_symlink() or not path.is_file() or path.suffix != ".json"
+                    or not re.fullmatch(r"[0-9a-f]{64}\.json", path.name)):
+                raise ValueError(f"Invalid policy publication object filename: {path.name}.")
+            publication = load_json(path.read_bytes())
+            if not isinstance(publication, dict):
+                raise ValueError(f"Stored publication object {path.name} is not a JSON object.")
+            verified = verify_publication(publication, keyring)
+            if path.name != f"{verified['publication_hash'][7:]}.json":
+                raise ValueError(f"Stored publication object does not match its content address: {path.name}.")
+            objects.append({"publication_hash": verified["publication_hash"], "publication": publication})
+        stored_hashes = {item["publication_hash"] for item in objects}
+        if any(event["publication_hash"] not in stored_hashes for event in events):
+            raise ValueError("Policy store backup is missing a publication referenced by its event ledger.")
+        body: dict[str, Any] = {
+            "schema_version": "0.1", "created_at": datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z"),
+            "events": events, "publications": objects,
+        }
+        body["backup_hash"] = "sha256:" + sha256(rfc8785.dumps(body)).hexdigest()
+        return body
+
+
+def restore_policy_store(root: Path, backup: object, keyring: object) -> dict[str, Any]:
+    """Validate and atomically restore a complete policy-store backup to a new path."""
+    errors = list(Draft202012Validator(
+        _policy_store_backup_schema(), format_checker=FormatChecker(),
+    ).iter_errors(backup))
+    if errors:
+        error = sorted(errors, key=lambda item: list(map(str, item.absolute_path)))[0]
+        location = ".".join(map(str, error.absolute_path)) or "root"
+        raise ValueError(f"Invalid policy store backup at {location}: {error.message}")
+    if not isinstance(backup, dict):
+        raise ValueError("Policy store backup must be a JSON object.")
+    _utc_timestamp(backup["created_at"], "Backup creation timestamp")
+    claimed_hash = backup["backup_hash"]
+    if not isinstance(claimed_hash, str) or not _HASH_PATTERN.fullmatch(claimed_hash):
+        raise ValueError("Policy store backup has an invalid content hash.")
+    body = {key: value for key, value in backup.items() if key != "backup_hash"}
+    if "sha256:" + sha256(rfc8785.dumps(body)).hexdigest() != claimed_hash:
+        raise ValueError("Policy store backup content hash does not match its contents.")
+    events = backup["events"]
+    publications = backup["publications"]
+    if not isinstance(events, list) or not isinstance(publications, list):
+        raise ValueError("Policy store backup events and publications must be arrays.")
+    verified_objects: dict[str, dict[str, Any]] = {}
+    for index, record in enumerate(publications):
+        if not isinstance(record, dict) or set(record) != {"publication_hash", "publication"}:
+            raise ValueError(f"Policy store backup publication {index} has an invalid structure.")
+        publication_hash = record["publication_hash"]
+        publication = record["publication"]
+        if not isinstance(publication, dict):
+            raise ValueError(f"Policy store backup publication {index} must be an object.")
+        verified = verify_publication(publication, keyring)
+        if verified["publication_hash"] != publication_hash or publication_hash in verified_objects:
+            raise ValueError(f"Policy store backup publication {index} has an invalid or duplicate content address.")
+        verified_objects[publication_hash] = publication
+
+    root.parent.mkdir(parents=True, exist_ok=True)
+    lock_name = root.name or "store"
+    lock_timeout = _store_lock(root).timeout
+    with FileLock(str(root.parent / f".{lock_name}.restore.lock"), timeout=lock_timeout):
+        if os.path.lexists(root):
+            raise FileExistsError(f"Policy store restore destination already exists: {root}.")
+        with tempfile.TemporaryDirectory(prefix=f".{lock_name}.restore-", dir=root.parent) as temporary:
+            stage = Path(temporary) / "store"
+            (stage / "objects").mkdir(parents=True)
+            (stage / "events").mkdir()
+            for publication_hash, publication in verified_objects.items():
+                create_new_file_atomic(
+                    _publication_path(stage, publication_hash), rfc8785.dumps(publication) + b"\n",
+                )
+            for event in events:
+                if (not isinstance(event, dict) or set(event) != _EVENT_FIELDS
+                        or type(event.get("sequence")) is not int or event["sequence"] < 1
+                        or not isinstance(event.get("event_hash"), str)
+                        or not _HASH_PATTERN.fullmatch(event["event_hash"])):
+                    raise ValueError("Policy store backup contains an invalid ledger event.")
+                event_path = stage / "events" / f"event_{event['sequence']:020d}_{event['event_hash'][7:]}.json"
+                create_new_file_atomic(event_path, rfc8785.dumps(event) + b"\n")
+            checked_events = _read_events(stage)
+            referenced = _verify_referenced_publications(stage, checked_events, keyring)
+            _refresh_hot_cache(stage, checked_events)
+            if os.path.lexists(root):
+                raise FileExistsError(f"Policy store restore destination appeared during restore: {root}.")
+            os.rename(stage, root)
+    return {
+        "schema_version": "0.1", "restored": True, "backup_hash": claimed_hash,
+        "event_count": len(checked_events), "publication_count": len(referenced), "store": str(root),
+    }
 
 
 def install_publication(root: Path, artifact: dict[str, Any], keyring: object) -> dict[str, Any]:

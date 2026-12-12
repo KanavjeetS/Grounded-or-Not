@@ -1785,6 +1785,164 @@
       }
     },
     {
+      "name": "backup-policy-store",
+      "help": "Verify and export the complete local publication archive and event ledger.",
+      "parameters": [
+        {
+          "name": "keyring",
+          "kind": "option",
+          "flags": [
+            "--keyring"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "store",
+          "kind": "option",
+          "flags": [
+            "--store"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Existing local publication store.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "out",
+          "kind": "option",
+          "flags": [
+            "--out"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "New content-hashed backup file path.",
+          "constraints": {
+            "path": {
+              "exists": false,
+              "file_okay": true,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "restore-policy-store",
+      "help": "Restore a verified backup atomically into a new local policy store.",
+      "parameters": [
+        {
+          "name": "backup",
+          "kind": "argument",
+          "flags": [
+            "backup"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "keyring",
+          "kind": "option",
+          "flags": [
+            "--keyring"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "store",
+          "kind": "option",
+          "flags": [
+            "--store"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "New destination directory; it must not exist.",
+          "constraints": {
+            "path": {
+              "exists": false,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
       "name": "resolve-publication",
       "help": "Resolve and return the signed policy publication active at a UTC instant.",
       "parameters": [

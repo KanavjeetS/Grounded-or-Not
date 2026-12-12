@@ -228,6 +228,24 @@ export default function PolicyPublication() {
     }
   }
 
+  async function downloadStoreBackup() {
+    if (!keyring) return;
+    setStoreBusy(true); setError('');
+    try {
+      const backup = await request('/v1/policy-store/backup', { keyring });
+      if (typeof backup.backup_hash !== 'string' || !Array.isArray(backup.events) || !Array.isArray(backup.publications)) {
+        throw new Error('The API returned an incomplete policy-store backup.');
+      }
+      const url = URL.createObjectURL(new Blob([`${JSON.stringify(backup, null, 2)}\n`], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url; link.download = `grounded-policy-store-${backup.backup_hash.slice(7, 19)}.json`;
+      link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      setStatus(`Downloaded verified store backup ${backup.backup_hash}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to back up local policy history.');
+    } finally { setStoreBusy(false); }
+  }
+
   async function installInStore() {
     if (!publication || !keyring) return;
     setStoreBusy(true); setError('');
@@ -397,11 +415,20 @@ export default function PolicyPublication() {
       </form>}
       {error && <p className="error" role="alert">{error}</p>}
       {status && <p className="sub" role="status">{status}</p>}
+      <div className="evidence policy-store-controls">
+        <p className="label">LOCAL POLICY HISTORY</p>
+        <p className="sub">Inspect or back up the API’s configured <code>GROUNDED_POLICY_STORE_DIR</code>, including after a fresh dashboard load.</p>
+        <label htmlFor="policy-store-keyring">TRUSTED PUBLIC KEYRING JSON</label>
+        <input id="policy-store-keyring" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], 'keyring', setKeyring)} />
+        <button type="button" disabled={!keyring || storeBusy} onClick={refreshStore}>{storeBusy ? 'Loading…' : 'Inspect local policy history'}</button>
+        <button type="button" disabled={!keyring || storeBusy} onClick={downloadStoreBackup}>{storeBusy ? 'Preparing…' : 'Download verified store backup'}</button>
+        {storeState && <p className="sub" aria-live="polite">{storeState.event_count} events · {storeState.publication_count} versions · active {storeState.current_publication_hash ?? 'none'}</p>}
+        <p className="sub">Restore on the API host with <code>grounded restore-policy-store</code> into a new directory, then point <code>GROUNDED_POLICY_STORE_DIR</code> there before restarting the service.</p>
+      </div>
       {publication && <div className="evidence"><span>VERIFIED PUBLICATION · {publication.publication_hash}</span><p>Bundle {publication.bundle_hash}</p><p>Signed Merkle root · {publication.merkle_root}</p><button type="button" onClick={download}>Download publication JSON</button>
         <div className="policy-store-controls"><p className="label">LOCAL POLICY HISTORY</p>
           <p className="sub">The API stores only under its configured <code>GROUNDED_POLICY_STORE_DIR</code>.</p>
           <button type="button" disabled={!keyring || storeBusy} onClick={installInStore}>{storeBusy ? 'Saving…' : 'Install in local policy store'}</button>
-          <button type="button" disabled={!keyring || storeBusy} onClick={refreshStore}>Inspect local history</button>
           {storeState && <><p className="sub" aria-live="polite">{storeState.event_count} events · {storeState.publication_count} versions · active {storeState.current_publication_hash ?? 'none'}</p>
             {[...new Map([...storeState.events].reverse().map(item => [item.publication_hash, item])).values()].map(item => <div className="store-event" key={item.publication_hash}>
               <span>{item.action} · {item.publication_hash}</span>

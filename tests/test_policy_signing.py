@@ -16,7 +16,10 @@ from grounded.cli import app as cli_app
 from grounded.policy import compile_text_policies
 from grounded.policy_signing import approval_message, canonical_bundle_bytes, create_publication, prepare_approval, verify_publication
 from grounded.merkle import create_inclusion_proof, merkle_root, verify_inclusion_proof
-from grounded.policy_store import activate_publication, install_publication, inspect_policy_store, resolve_publication_at
+from grounded.policy_store import (
+    activate_publication, export_policy_store, install_publication, inspect_policy_store,
+    resolve_publication_at, restore_policy_store,
+)
 from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
 
 
@@ -519,6 +522,66 @@ def test_local_policy_store_installs_verifies_and_rolls_back(signed_policy_case,
     event_path.write_text(json.dumps(tampered_event), encoding="utf-8")
     with pytest.raises(ValueError, match="integrity check failed"):
         inspect_policy_store(store, keyring)
+
+
+def test_policy_store_backup_restores_verified_history_and_cli_round_trips(signed_policy_case, tmp_path):
+    snapshot, rule_set, keyring, approvals, _ = signed_policy_case
+    publication = create_publication(snapshot, rule_set, approvals, keyring)
+    source_store = tmp_path / "source-store"
+    install_publication(source_store, publication, keyring)
+    backup = export_policy_store(source_store, keyring)
+    restored_store = tmp_path / "restored-store"
+
+    result = restore_policy_store(restored_store, backup, keyring)
+
+    assert result["restored"] is True
+    assert result["backup_hash"] == backup["backup_hash"]
+    source_state = inspect_policy_store(source_store, keyring)
+    restored_state = inspect_policy_store(restored_store, keyring)
+    assert restored_state["events"] == source_state["events"]
+    assert restored_state["current_publication_hash"] == publication["publication_hash"]
+    assert (restored_store / "hot" / "current.json").is_file()
+
+    backup_path, keyring_path = tmp_path / "policy-store-backup.json", tmp_path / "keyring.json"
+    backup_path.write_text(json.dumps(backup), encoding="utf-8")
+    keyring_path.write_text(json.dumps(keyring), encoding="utf-8")
+    cli_backup = CliRunner().invoke(cli_app, [
+        "backup-policy-store", "--keyring", str(keyring_path), "--store", str(source_store),
+        "--out", str(tmp_path / "cli-backup.json"),
+    ])
+    assert cli_backup.exit_code == 0, cli_backup.output
+    cli_restore_store = tmp_path / "cli-restored-store"
+    cli_restore = CliRunner().invoke(cli_app, [
+        "restore-policy-store", str(backup_path), "--keyring", str(keyring_path),
+        "--store", str(cli_restore_store),
+    ])
+    assert cli_restore.exit_code == 0, cli_restore.output
+    assert inspect_policy_store(cli_restore_store, keyring)["events"] == source_state["events"]
+
+    tampered = deepcopy(backup)
+    tampered["events"][0]["action"] = "activate"
+    rejected_store = tmp_path / "rejected-restore"
+    with pytest.raises(ValueError, match="content hash"):
+        restore_policy_store(rejected_store, tampered, keyring)
+    assert not rejected_store.exists()
+    with pytest.raises(FileExistsError, match="already exists"):
+        restore_policy_store(source_store, backup, keyring)
+
+
+def test_policy_store_backup_api_returns_verified_bundle(signed_policy_case, tmp_path, monkeypatch):
+    snapshot, rule_set, keyring, approvals, _ = signed_policy_case
+    publication = create_publication(snapshot, rule_set, approvals, keyring)
+    store = tmp_path / "api-backup-store"
+    install_publication(store, publication, keyring)
+    monkeypatch.setenv("GROUNDED_POLICY_STORE_DIR", str(store))
+
+    response = TestClient(app).post("/v1/policy-store/backup", json={"keyring": keyring})
+
+    assert response.status_code == 200
+    backup = response.json()
+    assert backup["events"][0]["publication_hash"] == publication["publication_hash"]
+    restored = restore_policy_store(tmp_path / "api-backup-restored", backup, keyring)
+    assert restored["restored"] is True
 
 
 def test_published_claim_diagnostic_uses_verified_historical_policy(signed_policy_case, tmp_path, monkeypatch):
