@@ -77,16 +77,29 @@ Install the pinned local English dependency parser with `uv sync --locked --extr
 
 ## Run the sample
 
-Install Python 3.12 and Node.js 22.19+, then run:
+Install Python 3.12, [uv](https://docs.astral.sh/uv/getting-started/installation/), and Node.js 22.19 or later. From the repository root, install the API environment and start the local API in one terminal:
 
 ```powershell
-uv sync
-.\.venv\Scripts\grounded sample
-.\.venv\Scripts\grounded validate packages/core/grounded/sample_report.json
+uv sync --locked --extra server
+uv run --locked grounded sample
+uv run --locked grounded validate packages/core/grounded/sample_report.json
+```
+
+Start the API in that terminal:
+
+```powershell
+uv run --locked --extra server grounded serve --host 127.0.0.1 --port 18091
+```
+
+In a second terminal, start the dashboard. Its Vite development server proxies /v1 and /health to the API on port 18091:
+
+```powershell
 cd apps/dashboard
 npm ci
 npm run dev
 ```
+
+Open <http://127.0.0.1:5173>.
 
 To run the dashboard browser regression suite, use `npx playwright install chromium` once in `apps/dashboard`, then run `npm run test:e2e`. The suite starts the local FastAPI and Vite servers, uses synthetic PDF and mocked responses for isolated UI cases, runs axe-core WCAG 2.2 AA checks on the dashboard and claim review queue, and runs the refund counterexample flow against the real API. Automated checks do not replace manual keyboard, screen-reader, zoom, and contrast review.
 
