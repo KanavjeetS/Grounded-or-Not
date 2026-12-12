@@ -20,6 +20,7 @@ from grounded.policy import adjust_draft_clause_span, validate_draft_snapshot
 from grounded.rule_validation import validate_rule_set
 from grounded.evaluation import evaluate_gates, evaluate_suite
 from grounded.retrieval import search_index
+from grounded.retrieval_evaluation import evaluate_retrieval
 from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
 from grounded.policy_test_generation import generate_policy_test_candidates, run_reviewed_policy_tests
@@ -312,6 +313,20 @@ class SearchRequest(BaseModel):
     rules: dict[str, Any] | None = None
     action: str | None = Field(default=None, max_length=500)
     limit: int = Field(default=50, ge=1, le=1000, strict=True)
+
+
+class RetrievalEvaluationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    snapshot: dict[str, Any]
+    index_path: str = Field(min_length=1, max_length=4096)
+    dataset: dict[str, Any]
+    ks: list[Annotated[StrictInt, Field(ge=1, le=1000)]] = Field(default_factory=lambda: [5, 10, 20], min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def cutoffs_are_unique(self) -> "RetrievalEvaluationRequest":
+        if len(set(self.ks)) != len(self.ks):
+            raise ValueError("Retrieval evaluation cutoffs must be unique.")
+        return self
 
 
 class ActionAnalysisRequest(BaseModel):
@@ -1287,6 +1302,21 @@ def search(request: SearchRequest, http_request: Request) -> dict[str, Any]:
                 span.set_attribute("grounded.retrieval.candidate_truncated", result["candidate_truncated"])
             return result
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.post("/v1/retrieval-evaluation")
+def evaluate_retrieval_endpoint(request: RetrievalEvaluationRequest, http_request: Request) -> dict[str, Any]:
+    """Measure local snapshot retrieval against the supplied adjudicated query labels."""
+    try:
+        return evaluate_retrieval(
+            request.snapshot, _tenant_index_path(http_request, request.index_path), request.dataset, request.ks,
+        )
+    except HTTPException:
+        raise
+    except (OSError, UnicodeError, ValueError, TypeError, KeyError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except RuntimeError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error

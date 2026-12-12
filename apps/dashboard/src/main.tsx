@@ -6,6 +6,7 @@ import { parseRequest } from './contracts/request';
 import type { GroundedVerificationReport } from './contracts/report.generated';
 import EvidenceExplorer from './EvidenceExplorer';
 import EvaluationPanel from './EvaluationPanel';
+import RetrievalEvaluationPanel from './RetrievalEvaluationPanel';
 import SnapshotDiff from './SnapshotDiff';
 import GroundingDiagnostic from './GroundingDiagnostic';
 import DurationComparator from './DurationComparator';
@@ -234,6 +235,7 @@ function App() {
     <DurationComparator />
     <SnapshotDiff />
     <EvaluationPanel />
+    <RetrievalEvaluationPanel />
     <ReviewAnnotation />
     <ReviewAgreement />
     <PolicyPublication />
