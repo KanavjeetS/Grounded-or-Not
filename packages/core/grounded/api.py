@@ -223,6 +223,7 @@ class APIIdentityResponse(BaseModel):
     tenant_scoped: bool
     auth_mode: Literal["local", "shared_key", "tenant_key"]
     key_id: str
+    scopes: list[str]
 
 
 class ReviewAgreementRequest(BaseModel):
@@ -372,6 +373,7 @@ def auth_identity(request: Request) -> dict[str, Any]:
         "tenant_scoped": getattr(request.state, "tenant_scoped", False),
         "auth_mode": getattr(request.state, "auth_mode", "local"),
         "key_id": getattr(request.state, "api_key_id", "local"),
+        "scopes": getattr(request.state, "api_scopes", ["api:admin"]),
     }
 
 

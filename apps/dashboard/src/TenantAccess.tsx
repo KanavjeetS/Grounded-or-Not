@@ -7,6 +7,7 @@ type TenantIdentity = {
   tenant_scoped: boolean;
   auth_mode: 'local' | 'shared_key' | 'tenant_key';
   key_id: string;
+  scopes: string[];
 };
 
 function isIdentity(value: unknown): value is TenantIdentity {
@@ -16,7 +17,9 @@ function isIdentity(value: unknown): value is TenantIdentity {
     && typeof identity.tenant_id === 'string'
     && typeof identity.tenant_scoped === 'boolean'
     && ['local', 'shared_key', 'tenant_key'].includes(String(identity.auth_mode))
-    && typeof identity.key_id === 'string';
+    && typeof identity.key_id === 'string'
+    && Array.isArray(identity.scopes)
+    && identity.scopes.every(scope => typeof scope === 'string');
 }
 
 function responseDetail(value: unknown, fallback: string): string {
@@ -99,6 +102,7 @@ export default function TenantAccess() {
   if (identity?.tenant_scoped) {
     return <div className="tenant-access-note" role="status">
       <span>Tenant: <strong>{identity.tenant_id}</strong></span>
+      <span>Scopes: {identity.scopes.length ? identity.scopes.join(', ') : 'identity only'}</span>
       <button type="button" className="tenant-disconnect" disabled={busy} onClick={disconnect}>Disconnect</button>
     </div>;
   }

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://grounded-or-not.dev/schemas/tenant-api-keys.schema.json",
   "title": "Tenant API key configuration",
-  "description": "Server-side SHA-256 digests mapped to tenant-scoped local resources. Never include plaintext bearer tokens.",
+  "description": "Server-side SHA-256 digests mapped to tenant-scoped local resources with explicit least-privilege scopes. Never include plaintext bearer tokens.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "keys"],
@@ -15,12 +15,27 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["key_id", "tenant_id", "token_sha256"],
+        "required": ["key_id", "tenant_id", "token_sha256", "scopes"],
         "properties": {
           "key_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
           "tenant_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"},
-          "token_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
-        }
+          "token_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "scopes": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": ["api:admin", "api:discover", "evaluation:run", "policy:activate", "policy:install", "policy:prepare", "policy:publish", "policy:read", "review:adjudicate", "review:read", "verification:run"]
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {"properties": {"scopes": {"contains": {"const": "api:admin"}}}},
+            "then": {"properties": {"scopes": {"maxItems": 1}}}
+          }
+        ]
       }
     }
   }
