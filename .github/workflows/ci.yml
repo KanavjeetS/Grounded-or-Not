@@ -147,7 +147,7 @@ jobs:
           grep -Fq 'name: GROUNDED_BATCH_WORKER_MODE' <<< "$rendered"
           grep -Fq 'value: external' <<< "$rendered"
           grep -Fq 'name: GROUNDED_BATCH_MIGRATION_DATABASE_URL' <<< "$rendered"
-          grep -Fq 'name: grounded-batch-migration' <<< "$rendered"
+          grep -Fq 'name: "grounded-batch-migration"' <<< "$rendered"
           grep -Fq 'helm.sh/hook: pre-install,pre-upgrade' <<< "$rendered"
           if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
             --set api.batchJobs.enabled=true \
