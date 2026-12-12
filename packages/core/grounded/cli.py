@@ -47,6 +47,7 @@ from grounded.model_review import review_with_models
 from grounded.snapshot_review import review_snapshot
 from grounded.ci_output import check_exit_code, check_junit, check_sarif
 from grounded.guardrail import decide_delivery
+from grounded.active_policy import verify_active_publication
 from grounded.serialization import load_json, load_yaml
 from grounded.runtime_health import runtime_health
 from grounded.client import GroundedAPIError, GroundedClient, GroundedProtocolError, GroundedTransportError
@@ -253,11 +254,15 @@ def serve(
 
 @app.command()
 def check(
-    policy: Path = typer.Option(..., exists=True, dir_okay=False, readable=True, help="UTF-8 policy text file."),
+    policy: Path = typer.Option(None, exists=True, dir_okay=False, readable=True, help="UTF-8 policy text file."),
     answer: Path = typer.Option(..., exists=True, dir_okay=False, readable=True, help="UTF-8 answer text file."),
     question: Path = typer.Option(None, exists=True, dir_okay=False, readable=True, help="Optional UTF-8 question text file."),
     context: Path = typer.Option(None, exists=True, dir_okay=False, readable=True, help="Optional customer context JSON file."),
     conversation: Path = typer.Option(None, exists=True, dir_okay=False, readable=True, help="Optional conversation JSON file."),
+    active_policy_store: Path = typer.Option(None, "--active-policy-store", exists=True, file_okay=False, readable=True,
+                                             help="Verify using the signed publication active in this local policy store."),
+    keyring: Path = typer.Option(None, "--keyring", exists=True, dir_okay=False, readable=True,
+                                help="Trusted public keyring for --active-policy-store."),
     format: str = typer.Option("json", "--format", help="Output format: json, table, junit, or sarif."),
     fail_on: str = typer.Option(None, "--fail-on", help="CI gate: violation, partial, or review."),
     delivery_decision: bool = typer.Option(False, "--delivery-decision", help="Emit a provisional fail-closed delivery decision with the JSON report."),
@@ -273,17 +278,43 @@ def check(
     if delivery_decision and format != "json":
         typer.echo("--delivery-decision requires --format json.", err=True)
         raise typer.Exit(2)
+    if active_policy_store is None and policy is None:
+        typer.echo("Provide --policy or --active-policy-store.", err=True)
+        raise typer.Exit(2)
+    if active_policy_store is not None and (policy is not None or keyring is None):
+        typer.echo("--active-policy-store requires --keyring and cannot be combined with --policy.", err=True)
+        raise typer.Exit(2)
+    if active_policy_store is None and keyring is not None:
+        typer.echo("--keyring requires --active-policy-store.", err=True)
+        raise typer.Exit(2)
+    if active_policy_store is not None and format != "json":
+        typer.echo("--active-policy-store requires --format json.", err=True)
+        raise typer.Exit(2)
     try:
         # Decode bytes directly so report offsets refer to the original text,
         # including CRLF line endings.
-        policy_text = policy.read_bytes().decode("utf-8")
         answer_text = answer.read_bytes().decode("utf-8")
         question_text = question.read_bytes().decode("utf-8") if question else ""
         context_data = _read_json(context) if context else None
         conversation_data = _read_json(conversation) if conversation else None
-        report = verify(answer_text, policy_text, question_text,
-                        customer_context=context_data, conversation=conversation_data,
-                        use_tier_a=use_tier_a)
+        active_policy_result: dict[str, Any] | None = None
+        if active_policy_store is not None and keyring is not None:
+            keyring_data = _read_json(keyring)
+            if not isinstance(keyring_data, dict):
+                raise ValueError("Trusted keyring must be a JSON object.")
+            active_policy_result = verify_active_publication(
+                active_policy_store, keyring_data, answer_text, question_text,
+                customer_context=context_data, conversation=conversation_data, use_tier_a=use_tier_a,
+            )
+            report = active_policy_result["report"]
+            delivery_decision = True
+        else:
+            if policy is None:
+                raise ValueError("A policy text file is required without --active-policy-store.")
+            policy_text = policy.read_bytes().decode("utf-8")
+            report = verify(answer_text, policy_text, question_text,
+                            customer_context=context_data, conversation=conversation_data,
+                            use_tier_a=use_tier_a)
     except (OSError, UnicodeError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(2) from error
@@ -293,8 +324,9 @@ def check(
     if format == "json":
         output: dict[str, Any] = report
         if delivery_decision:
-            output = {"schema_version": "0.1", "report": report,
-                      "delivery": decide_delivery(report)}
+            output = ({key: value for key, value in active_policy_result.items() if key != "report"}
+                      if active_policy_result is not None else {"schema_version": "0.1"})
+            output.update({"report": report, "delivery": decide_delivery(report)})
         typer.echo(json.dumps(output, indent=2, ensure_ascii=False))
     elif format == "junit":
         typer.echo(check_junit(report, fail_on))

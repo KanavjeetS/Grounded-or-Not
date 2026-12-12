@@ -12,6 +12,7 @@ api:
   maxRequestBytes: 16777216
   policyStoreLockTimeoutSeconds: 5
   policyStoreRestoreDir: /var/lib/grounded/policy-recovery
+  trustedPolicyKeyrings: []
   batchJobs:
     enabled: false
     retentionDays: 14

@@ -77,6 +77,23 @@ helm upgrade --install grounded deploy/helm/grounded-or-not `
 
 The API is a ClusterIP service and has exactly one replica because the local policy store is single-writer. Its persistent volume claim defaults to 10 GiB and ReadWriteOnce. Confirm the cluster's default StorageClass or set `api.persistence.storageClassName` explicitly. Plan and rehearse storage snapshots and restores outside this chart.
 
+The API's `/v1/guardrail/active` route is available to tenant-scoped tokens with `verification:run` and `policy:read`. Configure `api.trustedPolicyKeyrings` with one tenant ID and existing Secret name per tenant; each Secret must contain that tenant's trusted public `keyring.json`. The chart mounts those files read-only at `/var/lib/grounded/keyrings/<tenant-id>/keyring.json`. The endpoint resolves the signed active publication from that tenant's policy-store directory and returns its hash with the provisional decision. It currently checks signed clause text through the provisional verifier; structured-rule evaluation and tenant intent defaults remain open.
+
+For example, create the API keyring Secret and add the matching entry to the release values:
+
+```powershell
+kubectl create secret generic grounded-acme-policy-keyring `
+  --namespace grounded `
+  --from-file=keyring.json=acme-keyring.json
+```
+
+```yaml
+api:
+  trustedPolicyKeyrings:
+    - tenantId: acme
+      existingSecretName: grounded-acme-policy-keyring
+```
+
 Durable batch jobs are optional. Enable `api.batchJobs.enabled` to mount their tenant-scoped SQLite store on a separate PVC, isolated from the MCP pod's read-only policy-store mount. Configure `api.batchJobs.persistence.size`, `.storageClassName`, and `.accessModes` for the cluster. Jobs contain submitted answers and verification reports; the retention period defaults to 14 days and is configurable from 1 to 365.
 
 Signed completion hooks are optional. Put the protected per-tenant configuration JSON in a Kubernetes Secret under the `batch-webhooks.json` key, enable batch jobs, and set `api.batchJobs.webhooks.existingSecret.name`. The API mounts the file read-only, signs bounded completion metadata with each tenant's key, and retries from the durable SQLite outbox. The cluster must allow egress only to the intended HTTPS destinations. See the root README for the payload, signature, and receiver guidance.

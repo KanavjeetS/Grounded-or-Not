@@ -1,0 +1,6 @@
+services:
+  api:
+    environment:
+      GROUNDED_POLICY_KEYRINGS_DIR: /var/lib/grounded/keyrings
+    volumes:
+      - ${GROUNDED_POLICY_KEYRINGS_DIR:-./policy-keyrings}:/var/lib/grounded/keyrings:ro

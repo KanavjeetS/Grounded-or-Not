@@ -241,6 +241,33 @@ export class GroundedClient {
     };
   }
 
+  async guardrailActive(
+    request: Pick<GroundedVerificationRequest, 'answer' | 'question' | 'customer_context' | 'conversation' | 'use_tier_a_decomposer'>,
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown> & { report: GroundedVerificationReport }> {
+    if (!request.answer.trim()) throw new GroundedContractError('answer must not be empty');
+    const body = asRecord(await this.send('/v1/guardrail/active', request, options), 'Active guardrail response');
+    const report = body.report;
+    const delivery = body.delivery;
+    if (body.schema_version !== '0.1' || typeof body.tenant_id !== 'string' ||
+      !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(body.tenant_id) ||
+      typeof body.resolved_at !== 'string' || Number.isNaN(Date.parse(body.resolved_at)) ||
+      typeof body.publication_hash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(body.publication_hash) ||
+      typeof body.snapshot_id !== 'string' || !body.snapshot_id.trim() ||
+      report === null || typeof report !== 'object' || Array.isArray(report) || !validateReport(report) ||
+      delivery === null || typeof delivery !== 'object' || Array.isArray(delivery)) {
+      throw new GroundedProtocolError('Active guardrail response is missing valid publication metadata or report');
+    }
+    const decision = delivery as Record<string, unknown>;
+    const typedReport = report as GroundedVerificationReport;
+    if (decision.schema_version !== '0.1' || !['allow', 'block', 'handoff'].includes(String(decision.action))
+      || typeof decision.reason !== 'string' || decision.provisional !== true
+      || decision.answer_verdict !== typedReport.answer_verdict || decision.report_id !== typedReport.report_id) {
+      throw new GroundedProtocolError('Active guardrail decision does not match the report contract');
+    }
+    return { ...body, report: typedReport };
+  }
+
   async analyzeAction(
     request: GroundedActionAnalysisRequest,
     options: RequestOptions = {},

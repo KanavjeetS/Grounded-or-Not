@@ -16,6 +16,9 @@ from urllib.parse import urlsplit, urlunsplit
 from jsonschema import Draft202012Validator, FormatChecker
 
 from .contracts import (
+    ActiveGuardrailRequest,
+    ActiveGuardrailResponse,
+    GuardrailResponse,
     GroundedVerificationReport,
     GroundedVerificationRequest,
     validate_action_analysis_request,
@@ -128,6 +131,20 @@ def _base_url(value: str) -> str:
 def _request_payload(request: GroundedVerificationRequest | Mapping[str, Any]) -> dict[str, Any]:
     model = GroundedVerificationRequest.model_validate(request)
     return model.model_dump(mode="json", exclude_none=True)
+
+
+def _active_guardrail_payload(
+    answer: str, question: str, customer_context: Mapping[str, Any] | None,
+    conversation: list[Mapping[str, str]] | None, use_tier_a_decomposer: bool | None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {"answer": answer, "question": question}
+    if customer_context is not None:
+        payload["customer_context"] = dict(customer_context)
+    if conversation is not None:
+        payload["conversation"] = [dict(turn) for turn in conversation]
+    if use_tier_a_decomposer is not None:
+        payload["use_tier_a_decomposer"] = use_tier_a_decomposer
+    return ActiveGuardrailRequest.model_validate(payload).model_dump(mode="json", exclude_none=True)
 
 
 def _action_analysis_payload(request: GroundedActionAnalysisRequest | Mapping[str, Any]) -> dict[str, Any]:
@@ -463,6 +480,18 @@ class GroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_guardrail_response(response)
+
+    def guardrail_active(
+        self, answer: str, *, question: str = "", customer_context: Mapping[str, Any] | None = None,
+        conversation: list[Mapping[str, str]] | None = None, use_tier_a_decomposer: bool | None = None,
+    ) -> dict[str, Any]:
+        """Verify using the tenant's trusted active signed policy publication."""
+        payload = _active_guardrail_payload(answer, question, customer_context, conversation, use_tier_a_decomposer)
+        try:
+            response = self._http.post("v1/guardrail/active", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_active_guardrail_response(response)
 
     def submit_batch(self, path: str | Path) -> dict[str, Any]:
         """Submit a bounded JSON Lines file and return its initial durable status."""
@@ -965,6 +994,18 @@ class AsyncGroundedClient:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_guardrail_response(response)
 
+    async def guardrail_active(
+        self, answer: str, *, question: str = "", customer_context: Mapping[str, Any] | None = None,
+        conversation: list[Mapping[str, str]] | None = None, use_tier_a_decomposer: bool | None = None,
+    ) -> dict[str, Any]:
+        """Verify using the tenant's trusted active signed policy publication."""
+        payload = _active_guardrail_payload(answer, question, customer_context, conversation, use_tier_a_decomposer)
+        try:
+            response = await self._http.post("v1/guardrail/active", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_active_guardrail_response(response)
+
     async def analyze_action(
         self, request: GroundedActionAnalysisRequest | Mapping[str, Any]
     ) -> dict[str, Any]:
@@ -1384,24 +1425,27 @@ def _parse_guardrail_response(response: Any) -> dict[str, Any]:
     _raise_for_status(response)
     try:
         body = response.json()
-        if not isinstance(body, dict) or body.get("schema_version") != "0.1":
-            raise ValueError("response must be a schema 0.1 object")
-        report = body.get("report")
-        delivery = body.get("delivery")
-        if not isinstance(report, dict) or not isinstance(delivery, dict):
-            raise ValueError("response must contain report and delivery objects")
-        validated_report = validate_report(report)
-        if (delivery.get("schema_version") != "0.1"
-                or delivery.get("action") not in {"allow", "block", "handoff"}
-                or not isinstance(delivery.get("reason"), str)
-                or delivery.get("provisional") is not True
-                or delivery.get("answer_verdict") != validated_report.answer_verdict
-                or delivery.get("report_id") != validated_report.report_id):
+        parsed = GuardrailResponse.model_validate(body)
+        if (parsed.delivery.answer_verdict != parsed.report.answer_verdict
+                or parsed.delivery.report_id != parsed.report.report_id):
             raise ValueError("delivery decision does not match the report contract")
-        return {"schema_version": "0.1", "report": validated_report.model_dump(mode="json"),
-                "delivery": delivery}
+        return parsed.model_dump(mode="json")
     except (ValueError, TypeError) as error:
         raise GroundedProtocolError(f"Grounded API returned an invalid guardrail response: {error}") from error
+
+
+def _parse_active_guardrail_response(response: Any) -> dict[str, Any]:
+    """Validate a signed-policy guardrail response and its publication identity."""
+    _raise_for_status(response)
+    try:
+        body = response.json()
+        parsed = ActiveGuardrailResponse.model_validate(body)
+        if (parsed.delivery.answer_verdict != parsed.report.answer_verdict
+                or parsed.delivery.report_id != parsed.report.report_id):
+            raise ValueError("delivery decision does not match the report contract")
+        return parsed.model_dump(mode="json")
+    except (ValueError, TypeError) as error:
+        raise GroundedProtocolError(f"Grounded API returned an invalid active-policy guardrail response: {error}") from error
 
 
 def _parse_replay_result(response: Any, report: Mapping[str, Any]) -> GroundedReplayResult:

@@ -27,7 +27,7 @@ from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import extract_context_references, guard_segmentation
 from grounded.slot_validation import compare_durations
 
-PIPELINE_VERSION = "0.28.0-exact-duration-subset"
+PIPELINE_VERSION = "0.29.0-signed-policy-clause-citations"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -101,7 +101,8 @@ def _duration_subset_policy_match(
 def verify(answer: str, policy: str, question: str = "", *,
            customer_context: dict[str, Any] | None = None,
            conversation: list[dict[str, Any]] | None = None,
-           use_tier_a: bool = False) -> dict[str, Any]:
+           use_tier_a: bool = False,
+           policy_clause_ids: list[str] | None = None) -> dict[str, Any]:
     """Create a review report for an answer against the supplied policy text."""
     if not answer.strip():
         raise ValueError("The answer must not be empty.")
@@ -130,7 +131,7 @@ def verify(answer: str, policy: str, question: str = "", *,
     input_bytes = json.dumps(
         {"pipeline": PIPELINE_VERSION, "answer": answer, "policy": policy, "question": question,
          "customer_context": customer_context, "conversation": conversation,
-         "tier_a_parser": parser_identity},
+         "tier_a_parser": parser_identity, "policy_clause_ids": policy_clause_ids},
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -138,9 +139,19 @@ def verify(answer: str, policy: str, question: str = "", *,
     ).encode("utf-8")
     policy_hash = sha256(policy.encode("utf-8")).hexdigest()
     paragraphs = text_paragraphs(policy)
+    if policy_clause_ids is not None and (
+        len(policy_clause_ids) != len(paragraphs)
+        or any(not isinstance(clause_id, str) or not clause_id.strip() for clause_id in policy_clause_ids)
+    ):
+        raise ValueError("Policy clause IDs must provide one nonempty citation for each policy paragraph.")
+
+    def policy_reference(index: int, paragraph: dict[str, Any]) -> str:
+        clause_id = policy_clause_ids[index - 1] if policy_clause_ids is not None else f"inline-policy/{index}"
+        return f"{clause_id}#{sha256(paragraph['text'].encode('utf-8')).hexdigest()}"
+
     exhaustive = len(paragraphs) <= EXHAUSTIVE_CLAUSE_LIMIT
     candidates: list[dict[str, Any]] = [
-        {"clause": f"inline-policy/{index}#{sha256(item['text'].encode('utf-8')).hexdigest()}",
+        {"clause": policy_reference(index, item),
          "text": item["text"], "chars": item["chars"]}
         for index, item in enumerate(paragraphs, start=1)
     ] if exhaustive else []
@@ -203,7 +214,7 @@ def verify(answer: str, policy: str, question: str = "", *,
             claim["verdict"] = "SUPPORTED"
             claim["decided_by"] = "exact_policy_echo_v1"
             claim["evidence"] = [{
-                "clause": f"inline-policy/{paragraphs.index(echo) + 1}#{sha256(echo['text'].encode('utf-8')).hexdigest()}",
+                "clause": policy_reference(paragraphs.index(echo) + 1, echo),
                 "role": "primary", "text": echo["text"], "chars": echo["chars"],
             }]
         if (claim["verdict"] == "ABSTAIN" and exact_echo_enabled and checkworthy
@@ -218,7 +229,7 @@ def verify(answer: str, policy: str, question: str = "", *,
                     "duration_comparison": duration_match[1],
                 }
                 claim["evidence"] = [{
-                    "clause": f"inline-policy/{paragraphs.index(duration_policy) + 1}#{sha256(duration_policy['text'].encode('utf-8')).hexdigest()}",
+                    "clause": policy_reference(paragraphs.index(duration_policy) + 1, duration_policy),
                     "role": "primary", "text": duration_policy["text"], "chars": duration_policy["chars"],
                 }]
         if text != source_text:

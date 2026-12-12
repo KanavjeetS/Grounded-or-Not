@@ -39,8 +39,8 @@ from grounded.policy_store import (
 )
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
 from grounded.contracts import (
-    GroundedVerificationRequest, GuardrailResponse, validate_action_analysis_request,
-    validate_action_analysis_response, validate_request,
+    ActiveGuardrailRequest, ActiveGuardrailResponse, GroundedVerificationRequest, GuardrailResponse,
+    validate_action_analysis_request, validate_action_analysis_response, validate_request,
 )
 from grounded.serialization import load_json, load_yaml
 from grounded.runtime_health import runtime_health
@@ -53,6 +53,7 @@ from grounded.request_auth import APIKeyAuthMiddleware
 from grounded.telemetry import configure_telemetry, end_request_span, record_http_metrics, start_request_span
 from grounded import batch_jobs, batch_webhooks
 from grounded.guardrail import decide_delivery
+from grounded.active_policy import load_tenant_policy_keyring, verify_active_publication
 from pathlib import Path
 from time import perf_counter
 
@@ -693,6 +694,37 @@ def guardrail_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except RuntimeError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.post("/v1/guardrail/active", response_model=ActiveGuardrailResponse)
+def guardrail_active_policy(request: ActiveGuardrailRequest, http_request: Request) -> dict[str, Any]:
+    """Verify with the authenticated tenant's currently active signed policy."""
+    if not getattr(http_request.state, "tenant_scoped", False):
+        raise HTTPException(status_code=403, detail="Active-policy guardrail requires tenant-scoped authentication.")
+    tenant_id = getattr(http_request.state, "tenant_id", None)
+    configured = os.environ.get("GROUNDED_POLICY_KEYRINGS_DIR", "").strip()
+    if not configured:
+        raise HTTPException(status_code=503, detail="Trusted tenant policy keyrings are not configured.")
+    keyring_root = Path(configured).expanduser()
+    try:
+        if not isinstance(tenant_id, str):
+            raise ValueError("Authenticated tenant identity is missing.")
+        keyring = load_tenant_policy_keyring(keyring_root, tenant_id)
+        active = verify_active_publication(
+            _policy_store_root(http_request), keyring, request.answer, request.question,
+            customer_context=request.customer_context,
+            conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
+            use_tier_a=(request.use_tier_a_decomposer if request.use_tier_a_decomposer is not None
+                        else os.environ.get("GROUNDED_TIER_A_DECOMPOSER") == "1"),
+        )
+        report = active.pop("report")
+        return {**active, "tenant_id": tenant_id, "report": report,
+                "delivery": decide_delivery(report)}
+    except HTTPException:
+        raise
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        logger.warning("Active tenant policy guardrail could not resolve a verified publication (%s).", type(error).__name__)
+        raise HTTPException(status_code=503, detail="A verified active tenant policy is unavailable.") from error
 
 
 _MAX_BATCH_UPLOAD_BYTES = 8 * 1024 * 1024

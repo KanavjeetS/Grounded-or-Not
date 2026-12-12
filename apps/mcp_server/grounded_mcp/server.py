@@ -18,13 +18,13 @@ from mcp.server.auth.settings import AuthSettings
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field
 
 from grounded.contracts import validate_report
+from grounded.active_policy import load_tenant_policy_keyring, verify_resolved_publication
 from grounded.claim_reasoning import diagnose_claim
+from grounded.guardrail import decide_delivery
 from grounded.oidc_auth import InvalidOIDCToken, OIDCProviderUnavailable, configured_oidc_authenticator
 from grounded.policy_store import resolve_publication_at
 from grounded.published_claim_diagnostic import diagnose_published_phrase_at
-from grounded.serialization import load_json
 from grounded.telemetry import configure_telemetry, end_request_span, record_http_metrics, start_request_span
-from grounded.verifier import verify
 from grounded_mcp.tasks import BatchRequest, BatchTasksExtension, fetch_batch_results
 
 logger = logging.getLogger("grounded_mcp")
@@ -161,17 +161,10 @@ def _tenant_directory(environment_name: str, tenant_id: str) -> Path:
 
 
 def _trusted_keyring(tenant_id: str) -> dict[str, Any]:
-    directory = _tenant_directory("GROUNDED_POLICY_KEYRINGS_DIR", tenant_id)
-    keyring_path = directory / "keyring.json"
-    if keyring_path.is_symlink() or not keyring_path.is_file():
-        raise FileNotFoundError("No trusted policy keyring is configured for this tenant.")
-    resolved_path = keyring_path.resolve(strict=True)
-    if not resolved_path.is_relative_to(directory):
-        raise RuntimeError("Tenant keyring resolves outside its configured directory.")
-    keyring = load_json(resolved_path.read_bytes())
-    if not isinstance(keyring, dict):
-        raise ValueError("The configured tenant keyring must be a JSON object.")
-    return keyring
+    configured = os.environ.get("GROUNDED_POLICY_KEYRINGS_DIR")
+    if not configured:
+        raise RuntimeError("GROUNDED_POLICY_KEYRINGS_DIR is required for tenant policy verification.")
+    return load_tenant_policy_keyring(Path(configured).expanduser(), tenant_id)
 
 
 def _resolve_publication(timestamp: str) -> dict[str, Any]:
@@ -251,32 +244,18 @@ def create_server() -> MCPServer:
         tenant_id = _tenant_id(token)
         _required_scope("policy:read")
         resolved = _resolve_publication(_current_timestamp())
-        snapshot = resolved["snapshot"]
-        clauses = snapshot["clauses"]
-        documents: list[dict[str, str]] = []
-        for index, clause in enumerate(clauses):
-            if not isinstance(clause, dict) or not isinstance(clause.get("text"), str) or not clause["text"].strip():
-                raise ValueError("The active publication contains a malformed clause.")
-            clause_id = clause.get("clause_id")
-            documents.append({"name": clause_id if isinstance(clause_id, str) else f"clause-{index + 1}",
-                              "text": clause["text"]})
-        if not documents:
-            raise ValueError("The active publication contains no policy clauses.")
-        report = verify(
-            request.answer,
-            "\n\n".join(f"## {document['name']}\n{document['text']}" for document in documents),
-            request.question,
-            customer_context=request.customer_context,
-            conversation=request.conversation,
+        verified = verify_resolved_publication(
+            resolved["resolved"], request.answer, request.question,
+            customer_context=request.customer_context, conversation=request.conversation,
             use_tier_a=request.use_tier_a_decomposer,
         )
-        validated_report = validate_report(report).model_dump(mode="json")
-        publication = resolved["publication"]
+        validated_report = verified["report"]
         return {
-            "publication_hash": publication["publication_hash"],
-            "snapshot_id": snapshot["snapshot_id"],
+            "publication_hash": verified["publication_hash"],
+            "snapshot_id": verified["snapshot_id"],
             "tenant_id": tenant_id,
             "report": validated_report,
+            "delivery": decide_delivery(validated_report),
         }
 
     if batch_tasks_enabled:

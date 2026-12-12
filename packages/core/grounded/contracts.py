@@ -375,6 +375,30 @@ class ConversationTurn(ContractModel):
     content: str = Field(max_length=100_000)
 
 
+class ActiveGuardrailRequest(BaseModel):
+    """Verification input that resolves policy only from the trusted tenant store."""
+
+    model_config = ConfigDict(extra="forbid")
+    answer: str = Field(min_length=1, max_length=100_000)
+    question: str = Field(default="", max_length=100_000)
+    conversation: list[ConversationTurn] | None = None
+    customer_context: dict[str, object] | None = None
+    use_tier_a_decomposer: bool | None = Field(default=None, strict=True)
+
+
+class ActiveGuardrailResponse(ContractModel):
+    """Guardrail report bound to a verified tenant publication."""
+
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    tenant_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+    resolved_at: AwareDatetime
+    publication_hash: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    snapshot_id: str = Field(min_length=1, max_length=200)
+    report: GroundedVerificationReport
+    delivery: GuardrailDelivery
+
+
 class GroundedVerificationRequest(BaseModel):
     """Typed request contract shared with schemas/request.schema.json."""
 

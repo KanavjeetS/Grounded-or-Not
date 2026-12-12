@@ -412,7 +412,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "UTF-8 policy text file.",
           "constraints": {
@@ -507,6 +507,52 @@
           "required": false,
           "multiple": false,
           "help": "Optional conversation JSON file.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "active_policy_store",
+          "kind": "option",
+          "flags": [
+            "--active-policy-store"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Verify using the signed publication active in this local policy store.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "keyring",
+          "kind": "option",
+          "flags": [
+            "--keyring"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Trusted public keyring for --active-policy-store.",
           "constraints": {
             "path": {
               "exists": true,
