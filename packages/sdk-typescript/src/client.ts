@@ -3,11 +3,17 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import formatsModule from 'ajv-formats';
 import requestSchema from './contracts/request.schema.json' with { type: 'json' };
 import reportSchema from './contracts/report.schema.json' with { type: 'json' };
+import actionAnalysisRequestSchema from './contracts/action-analysis-request.schema.json' with { type: 'json' };
+import actionAnalysisResponseSchema from './contracts/action-analysis-response.schema.json' with { type: 'json' };
 import type { GroundedVerificationRequest } from './contracts/request.generated.js';
 import type { GroundedVerificationReport } from './contracts/report.generated.js';
+import type { GroundedDraftActionAnalysisRequest } from './contracts/action-analysis-request.generated.js';
+import type { GroundedDraftActionAnalysisResponse as ActionAnalysisResponse } from './contracts/action-analysis-response.generated.js';
 
 export type { GroundedVerificationRequest } from './contracts/request.generated.js';
 export type { GroundedVerificationReport } from './contracts/report.generated.js';
+export type GroundedActionAnalysisRequest = GroundedDraftActionAnalysisRequest;
+export type GroundedActionAnalysisResponse = ActionAnalysisResponse;
 
 export class GroundedAPIError extends Error {
   readonly statusCode: number;
@@ -70,32 +76,6 @@ export interface GroundedReplayInputs {
   use_tier_a_decomposer?: boolean;
 }
 
-export interface GroundedActionAnalysisRequest {
-  snapshot: Record<string, unknown>;
-  rules: Record<string, unknown>;
-  subject: string;
-  action: string;
-  object: string;
-  customer_context?: Record<string, unknown> | null;
-  as_of?: string | null;
-  assumptions?: Array<Record<string, unknown>>;
-  favorable_open_exceptions?: boolean;
-  required_exception_ids?: string[] | null;
-  assume_exceptions_absent?: string[] | null;
-  assumption_alternatives?: Array<Array<Record<string, unknown>>> | null;
-}
-
-export interface GroundedActionAnalysisResponse {
-  schema_version: '0.1';
-  analysis_scope: 'supplied_rules';
-  coverage_verified: false;
-  status: string;
-  governing_rules: string[];
-  sources: Array<Record<string, unknown>>;
-  favorable_open_exceptions: boolean;
-  [key: string]: unknown;
-}
-
 export interface GroundedReplayResult {
   schema_version: '0.1';
   expected_hash: string;
@@ -112,65 +92,13 @@ const addFormats = (formatsModule as unknown as { default: (instance: Ajv2020) =
 addFormats(ajv);
 const validateRequest: ValidateFunction = ajv.compile(requestSchema);
 const validateReport: ValidateFunction = ajv.compile(reportSchema);
+const validateActionAnalysisRequest: ValidateFunction = ajv.compile(actionAnalysisRequestSchema);
+const validateActionAnalysisResponse: ValidateFunction = ajv.compile(actionAnalysisResponseSchema);
 
 function contractError(label: string, validate: ValidateFunction): GroundedContractError {
   const first = validate.errors?.[0];
   const location = first?.instancePath || '/';
   return new GroundedContractError(`${label} does not match the shared contract at ${location}: ${first?.message ?? 'invalid value'}`);
-}
-
-function validateActionAnalysisRequest(request: GroundedActionAnalysisRequest): void {
-  if (request === null || typeof request !== 'object' || Array.isArray(request)) {
-    throw new GroundedContractError('Action analysis request must be a JSON object');
-  }
-  const allowed = new Set([
-    'snapshot', 'rules', 'subject', 'action', 'object', 'customer_context', 'as_of', 'assumptions',
-    'favorable_open_exceptions', 'required_exception_ids', 'assume_exceptions_absent', 'assumption_alternatives',
-  ]);
-  if (Object.keys(request).some(key => !allowed.has(key))) {
-    throw new GroundedContractError('Action analysis request contains unsupported fields');
-  }
-  const plainObject = (value: unknown): value is Record<string, unknown> =>
-    value !== null && typeof value === 'object' && !Array.isArray(value);
-  if (!plainObject(request.snapshot) || !plainObject(request.rules)
-    || ![request.subject, request.action, request.object].every(value => typeof value === 'string' && value.trim())) {
-    throw new GroundedContractError('Action analysis needs snapshot and rules objects and nonempty subject, action, and object strings');
-  }
-  if (request.customer_context !== undefined && request.customer_context !== null && !plainObject(request.customer_context)) {
-    throw new GroundedContractError('Action analysis customer_context must be an object or null');
-  }
-  if (request.as_of !== undefined && request.as_of !== null && typeof request.as_of !== 'string') {
-    throw new GroundedContractError('Action analysis as_of must be a string or null');
-  }
-  if (request.assumptions !== undefined
-    && (!Array.isArray(request.assumptions) || request.assumptions.some(item => !plainObject(item)))) {
-    throw new GroundedContractError('Action analysis assumptions must be an array of objects');
-  }
-  if (request.favorable_open_exceptions !== undefined && typeof request.favorable_open_exceptions !== 'boolean') {
-    throw new GroundedContractError('Action analysis favorable_open_exceptions must be a boolean');
-  }
-  for (const field of ['required_exception_ids', 'assume_exceptions_absent'] as const) {
-    const identifiers = request[field];
-    if (identifiers !== undefined && identifiers !== null
-      && (!Array.isArray(identifiers) || identifiers.some(item => typeof item !== 'string'))) {
-      throw new GroundedContractError(`Action analysis ${field} must be an array of strings or null`);
-    }
-  }
-  const alternatives = request.assumption_alternatives;
-  if (alternatives !== undefined && alternatives !== null
-    && (!Array.isArray(alternatives) || alternatives.length === 0
-      || alternatives.some(group => !Array.isArray(group) || group.length === 0 || group.some(item => !plainObject(item))))) {
-    throw new GroundedContractError('Action analysis assumption_alternatives must be a nonempty array of nonempty object arrays or null');
-  }
-}
-
-function isActionAnalysisResponse(body: unknown): body is GroundedActionAnalysisResponse {
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) return false;
-  const result = body as Record<string, unknown>;
-  return result.schema_version === '0.1' && result.analysis_scope === 'supplied_rules'
-    && result.coverage_verified === false && typeof result.status === 'string'
-    && Array.isArray(result.governing_rules) && result.governing_rules.every(item => typeof item === 'string')
-    && Array.isArray(result.sources) && typeof result.favorable_open_exceptions === 'boolean';
 }
 
 export class GroundedClient {
@@ -205,12 +133,10 @@ export class GroundedClient {
     request: GroundedActionAnalysisRequest,
     options: RequestOptions = {},
   ): Promise<GroundedActionAnalysisResponse> {
-    validateActionAnalysisRequest(request);
+    if (!validateActionAnalysisRequest(request)) throw contractError('Action analysis request', validateActionAnalysisRequest);
     const body = await this.send('/v1/action-analysis', request, options);
-    if (!isActionAnalysisResponse(body)) {
-      throw new GroundedProtocolError('Action analysis response does not match the draft diagnostic contract');
-    }
-    return body;
+    if (!validateActionAnalysisResponse(body)) throw contractError('Action analysis response', validateActionAnalysisResponse);
+    return body as GroundedActionAnalysisResponse;
   }
 
   async replay(

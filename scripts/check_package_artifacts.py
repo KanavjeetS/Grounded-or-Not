@@ -17,6 +17,8 @@ REQUIRED_FILES = {
     "grounded/cli-interface.json",
     "grounded/cli-interface.schema.json",
     "grounded/request.schema.json",
+    "grounded/action-analysis-request.schema.json",
+    "grounded/action-analysis-response.schema.json",
     "grounded/claim-diagnostic.schema.json",
     "grounded/policy-ir.schema.json",
     "grounded/policy-publication.schema.json",
@@ -62,6 +64,8 @@ def main() -> int:
             contract_bytes = wheel.read("grounded/cli-interface.json")
             schema_bytes = wheel.read("grounded/cli-interface.schema.json")
             request_schema_bytes = wheel.read("grounded/request.schema.json")
+            action_analysis_request_schema_bytes = wheel.read("grounded/action-analysis-request.schema.json")
+            action_analysis_response_schema_bytes = wheel.read("grounded/action-analysis-response.schema.json")
             claim_diagnostic_schema_bytes = wheel.read("grounded/claim-diagnostic.schema.json")
             policy_ir_schema_bytes = wheel.read("grounded/policy-ir.schema.json")
             policy_publication_schema_bytes = wheel.read("grounded/policy-publication.schema.json")
@@ -158,6 +162,8 @@ def main() -> int:
     contract = json.loads(contract_bytes)
     schema = json.loads(schema_bytes)
     request_schema = json.loads(request_schema_bytes)
+    action_analysis_request_schema = json.loads(action_analysis_request_schema_bytes)
+    action_analysis_response_schema = json.loads(action_analysis_response_schema_bytes)
     claim_diagnostic_schema = json.loads(claim_diagnostic_schema_bytes)
     policy_ir_schema = json.loads(policy_ir_schema_bytes)
     policy_publication_schema = json.loads(policy_publication_schema_bytes)
@@ -166,6 +172,8 @@ def main() -> int:
     review_dataset_schema = json.loads(review_dataset_schema_bytes)
     Draft202012Validator.check_schema(schema)
     Draft202012Validator.check_schema(request_schema)
+    Draft202012Validator.check_schema(action_analysis_request_schema)
+    Draft202012Validator.check_schema(action_analysis_response_schema)
     Draft202012Validator.check_schema(claim_diagnostic_schema)
     Draft202012Validator.check_schema(policy_ir_schema)
     Draft202012Validator.check_schema(policy_publication_schema)
@@ -176,6 +184,8 @@ def main() -> int:
     repository_contract = (ROOT / "schemas" / "cli-interface.json").read_bytes()
     repository_schema = (ROOT / "schemas" / "cli-interface.schema.json").read_bytes()
     repository_request_schema = (ROOT / "schemas" / "request.schema.json").read_bytes()
+    repository_action_analysis_request_schema = (ROOT / "schemas" / "action-analysis-request.schema.json").read_bytes()
+    repository_action_analysis_response_schema = (ROOT / "schemas" / "action-analysis-response.schema.json").read_bytes()
     repository_claim_diagnostic_schema = (ROOT / "schemas" / "claim-diagnostic.schema.json").read_bytes()
     repository_policy_ir_schema = (ROOT / "schemas" / "policy-ir.schema.json").read_bytes()
     repository_policy_publication_schema = (ROOT / "schemas" / "policy-publication.schema.json").read_bytes()
@@ -186,9 +196,19 @@ def main() -> int:
         print("The packaged CLI interface artifacts differ from the repository contracts.", file=sys.stderr)
         return 1
     packaged_request_schema = (ROOT / "packages" / "core" / "grounded" / "request.schema.json").read_bytes()
+    packaged_action_analysis_request_schema = (ROOT / "packages" / "core" / "grounded" / "action-analysis-request.schema.json").read_bytes()
+    packaged_action_analysis_response_schema = (ROOT / "packages" / "core" / "grounded" / "action-analysis-response.schema.json").read_bytes()
     packaged_claim_diagnostic_schema = (ROOT / "packages" / "core" / "grounded" / "claim-diagnostic.schema.json").read_bytes()
     if request_schema_bytes != repository_request_schema or request_schema_bytes != packaged_request_schema:
         print("The packaged request schema differs from the shared or core package contract.", file=sys.stderr)
+        return 1
+    if (action_analysis_request_schema_bytes != repository_action_analysis_request_schema
+            or action_analysis_request_schema_bytes != packaged_action_analysis_request_schema):
+        print("The packaged action-analysis request schema differs from the shared or core package contract.", file=sys.stderr)
+        return 1
+    if (action_analysis_response_schema_bytes != repository_action_analysis_response_schema
+            or action_analysis_response_schema_bytes != packaged_action_analysis_response_schema):
+        print("The packaged action-analysis response schema differs from the shared or core package contract.", file=sys.stderr)
         return 1
     packaged_policy_ir_schema = (ROOT / "packages" / "core" / "grounded" / "policy-ir.schema.json").read_bytes()
     if policy_ir_schema_bytes != repository_policy_ir_schema or policy_ir_schema_bytes != packaged_policy_ir_schema:
@@ -215,7 +235,7 @@ def main() -> int:
     if claim_diagnostic_schema_bytes != repository_claim_diagnostic_schema or claim_diagnostic_schema_bytes != packaged_claim_diagnostic_schema:
         print("The packaged claim diagnostic schema differs from the shared or core package contract.", file=sys.stderr)
         return 1
-    print(f"{wheels[0].name} contains the CLI contract, HTTP request IDs, opt-in telemetry hooks, and Python SDK.")
+    print(f"{wheels[0].name} contains the CLI contract, action-analysis contracts, HTTP request IDs, opt-in telemetry hooks, and Python SDK.")
     return 0
 
 

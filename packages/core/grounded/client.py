@@ -9,6 +9,8 @@ from urllib.parse import urlsplit, urlunsplit
 from .contracts import (
     GroundedVerificationReport,
     GroundedVerificationRequest,
+    validate_action_analysis_request,
+    validate_action_analysis_response,
     validate_report,
 )
 
@@ -135,7 +137,7 @@ def _action_analysis_payload(request: GroundedActionAnalysisRequest | Mapping[st
                for group in alternatives)
     ):
         raise ValueError("Action analysis assumption_alternatives must be a nonempty array of nonempty object arrays or null.")
-    return dict(request)
+    return validate_action_analysis_request(dict(request))
 
 
 def _parse_action_analysis(response: Any) -> dict[str, Any]:
@@ -144,13 +146,10 @@ def _parse_action_analysis(response: Any) -> dict[str, Any]:
         body = response.json()
     except ValueError as error:
         raise GroundedProtocolError("Grounded API returned invalid JSON from /v1/action-analysis") from error
-    if (not isinstance(body, dict) or body.get("schema_version") != "0.1"
-            or body.get("analysis_scope") != "supplied_rules" or body.get("coverage_verified") is not False
-            or not isinstance(body.get("status"), str) or not isinstance(body.get("sources"), list)
-            or not isinstance(body.get("governing_rules"), list)
-            or type(body.get("favorable_open_exceptions")) is not bool):
-        raise GroundedProtocolError("Grounded API action analysis response does not match the draft diagnostic contract")
-    return body
+    try:
+        return cast(dict[str, Any], validate_action_analysis_response(body))
+    except (ValueError, TypeError) as error:
+        raise GroundedProtocolError(f"Grounded API action analysis response does not match its schema: {error}") from error
 
 
 def _replay_request_payload(request: GroundedReplayInputs | Mapping[str, Any]) -> dict[str, Any]:

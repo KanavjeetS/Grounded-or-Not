@@ -41,4 +41,4 @@ npm test
 npm pack
 ```
 
-The generated request and report types and runtime schemas are copied from the repository's shared contracts. Run `python scripts/sync_sdk_contracts.py` at the repository root after a schema change; CI runs the same command with `--check` to detect drift.
+The generated verification and action-analysis types and runtime schemas are copied from the repository's shared contracts. Run `python scripts/sync_sdk_contracts.py` at the repository root after a schema change; CI runs the same command with `--check` to detect drift.

@@ -6,7 +6,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 from starlette.responses import JSONResponse, Response
 import os
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 import yaml
 
 from grounded.verifier import verify
@@ -30,7 +30,9 @@ from grounded.policy_signing import prepare_approval, create_publication, verify
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
 from grounded.policy_store import activate_publication, install_publication, inspect_policy_store, resolve_publication_at
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
-from grounded.contracts import GroundedVerificationRequest, validate_request
+from grounded.contracts import (
+    GroundedVerificationRequest, validate_action_analysis_request, validate_action_analysis_response, validate_request,
+)
 from grounded.serialization import load_json, load_yaml
 from grounded.runtime_health import runtime_health
 from grounded.request_limits import RequestBodyLimitMiddleware, configured_max_request_bytes
@@ -652,14 +654,19 @@ def search(request: SearchRequest) -> dict[str, Any]:
 @app.post("/v1/action-analysis")
 def action_analysis(request: ActionAnalysisRequest) -> dict[str, Any]:
     try:
-        return analyze_action(request.snapshot, request.rules, request.subject, request.action,
-                              request.object, request.customer_context, request.as_of, request.assumptions,
-                              favorable_open_exceptions=request.favorable_open_exceptions,
-                              required_exception_ids=request.required_exception_ids,
-                              assume_exceptions_absent=request.assume_exceptions_absent,
-                              assumption_alternatives=request.assumption_alternatives)
+        validate_action_analysis_request(request.model_dump(mode="json"))
+        result = analyze_action(request.snapshot, request.rules, request.subject, request.action,
+                                request.object, request.customer_context, request.as_of, request.assumptions,
+                                favorable_open_exceptions=request.favorable_open_exceptions,
+                                required_exception_ids=request.required_exception_ids,
+                                assume_exceptions_absent=request.assume_exceptions_absent,
+                                assumption_alternatives=request.assumption_alternatives)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    try:
+        return cast(dict[str, Any], validate_action_analysis_response(result))
+    except ValueError as error:
+        raise RuntimeError("Action analysis produced a response outside its shared contract.") from error
 
 
 @app.post("/v1/claim-diagnostic")

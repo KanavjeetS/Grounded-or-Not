@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://grounded-or-not.dev/schemas/action-analysis-response.schema.json",
+  "title": "Grounded draft action analysis response",
+  "type": "object",
+  "required": ["schema_version", "snapshot_id", "snapshot_status", "analysis_scope", "coverage_verified", "subject", "action", "object", "as_of", "assumptions", "favorable_open_exceptions", "governing_rules", "sources", "status"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "0.1"},
+    "snapshot_id": {"type": "string", "minLength": 1},
+    "snapshot_status": {"type": "string", "minLength": 1},
+    "analysis_scope": {"const": "supplied_rules"},
+    "coverage_verified": {"const": false},
+    "subject": {"type": "string", "minLength": 1},
+    "action": {"type": "string", "minLength": 1},
+    "object": {"type": "string", "minLength": 1},
+    "as_of": {"type": ["string", "null"]},
+    "assumptions": {"type": "array", "items": {"type": "object"}},
+    "favorable_open_exceptions": {"type": "boolean"},
+    "governing_rules": {"type": "array", "items": {"type": "string"}},
+    "sources": {"type": "array", "items": {"$ref": "#/$defs/source"}},
+    "status": {"enum": ["UNSUPPORTED_RULESET", "INCONSISTENT_ASSUMPTIONS", "UNKNOWN", "UNGOVERNED", "INCONSISTENT_DEFAULTS", "AMBIGUOUS", "DEPENDS_ON_CONTEXT", "ALWAYS_ALLOWED", "ALWAYS_DENIED"]},
+    "reason": {"type": "string", "minLength": 1},
+    "source_metadata": {"type": "array", "items": {"type": "object"}},
+    "assumption_alternatives": {"type": "array", "items": {"type": "array", "items": {"type": "object"}}},
+    "conflicting_rules": {"type": "array", "items": {"type": "string"}},
+    "unresolved_metadata_rules": {"type": "array", "items": {"type": "string"}},
+    "exception_tree_depth": {"type": "integer", "minimum": 0},
+    "required_exceptions": {"type": "array", "items": {"type": "string"}},
+    "defaulted_exceptions": {"type": "array", "items": {"type": "string"}},
+    "assumed_absent_exceptions": {"type": "array", "items": {"type": "string"}},
+    "rule_conflict_resolutions": {"type": "array", "items": {"$ref": "#/$defs/conflictResolution"}},
+    "allowed_example": {"anyOf": [{"$ref": "#/$defs/scenario"}, {"type": "null"}]},
+    "denied_example": {"anyOf": [{"$ref": "#/$defs/scenario"}, {"type": "null"}]}
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "required": ["rule_id", "kind", "clause", "document", "chars", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "rule_id": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["PERMISSION", "OBLIGATION", "PROHIBITION", "DEFINITION", "FACT"]},
+        "clause": {"type": "string", "minLength": 1},
+        "document": {"type": "string", "minLength": 1},
+        "chars": {"$ref": "#/$defs/span"},
+        "text": {"type": "string"},
+        "page": {"type": "integer", "minimum": 1},
+        "source_path": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "source_regions": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "span": {"type": "array", "prefixItems": [{"type": "integer", "minimum": 0}, {"type": "integer", "minimum": 0}], "minItems": 2, "maxItems": 2},
+    "conflictResolution": {
+      "type": "object",
+      "required": ["higher_precedence_rule", "lower_precedence_rule", "resolution_basis", "higher_precedence", "lower_precedence"],
+      "additionalProperties": false,
+      "properties": {
+        "higher_precedence_rule": {"type": "string"},
+        "lower_precedence_rule": {"type": "string"},
+        "resolution_basis": {"enum": ["EXPLICIT_OVERRIDE", "RULE_SCOPE_SPECIFICITY", "DOCUMENT_PRECEDENCE", "LATER_EFFECTIVE_DATE"]},
+        "higher_precedence": {"type": ["integer", "null"]},
+        "lower_precedence": {"type": ["integer", "null"]}
+      }
+    },
+    "scenario": {
+      "type": "object",
+      "required": ["facts", "matching_rules", "blocking_exceptions"],
+      "additionalProperties": false,
+      "properties": {
+        "facts": {"type": "object"},
+        "matching_rules": {"type": "array", "items": {"type": "string"}},
+        "blocking_exceptions": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

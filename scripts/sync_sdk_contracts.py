@@ -10,6 +10,10 @@ COPIES = {
     ROOT / "apps/dashboard/src/contracts/report.generated.ts": ROOT / "packages/sdk-typescript/src/contracts/report.generated.ts",
     ROOT / "schemas/request.schema.json": ROOT / "packages/sdk-typescript/src/contracts/request.schema.json",
     ROOT / "schemas/report.schema.json": ROOT / "packages/sdk-typescript/src/contracts/report.schema.json",
+    ROOT / "schemas/action-analysis-request.schema.json": ROOT / "packages/sdk-typescript/src/contracts/action-analysis-request.schema.json",
+    ROOT / "schemas/action-analysis-response.schema.json": ROOT / "packages/sdk-typescript/src/contracts/action-analysis-response.schema.json",
+    ROOT / "apps/dashboard/src/contracts/action-analysis-request.generated.ts": ROOT / "packages/sdk-typescript/src/contracts/action-analysis-request.generated.ts",
+    ROOT / "apps/dashboard/src/contracts/action-analysis-response.generated.ts": ROOT / "packages/sdk-typescript/src/contracts/action-analysis-response.generated.ts",
 }
 
 

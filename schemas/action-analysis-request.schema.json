@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://grounded-or-not.dev/schemas/action-analysis-request.schema.json",
+  "title": "Grounded draft action analysis request",
+  "type": "object",
+  "required": ["snapshot", "rules", "subject", "action", "object"],
+  "additionalProperties": false,
+  "properties": {
+    "snapshot": {"type": "object"},
+    "rules": {"type": "object"},
+    "subject": {"type": "string", "minLength": 1, "maxLength": 500},
+    "action": {"type": "string", "minLength": 1, "maxLength": 500},
+    "object": {"type": "string", "minLength": 1, "maxLength": 500},
+    "customer_context": {"type": ["object", "null"]},
+    "as_of": {"type": ["string", "null"], "maxLength": 10},
+    "assumptions": {"type": "array", "items": {"type": "object"}},
+    "favorable_open_exceptions": {"type": "boolean", "default": false},
+    "required_exception_ids": {"anyOf": [{"type": "array", "items": {"type": "string"}, "uniqueItems": true, "maxItems": 1000}, {"type": "null"}]},
+    "assume_exceptions_absent": {"anyOf": [{"type": "array", "items": {"type": "string"}, "uniqueItems": true, "maxItems": 1000}, {"type": "null"}]},
+    "assumption_alternatives": {
+      "anyOf": [
+        {"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "array", "minItems": 1, "items": {"type": "object"}}},
+        {"type": "null"}
+      ]
+    }
+  }
+}

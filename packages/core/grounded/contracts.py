@@ -415,3 +415,41 @@ def validate_request(value: dict[str, object]) -> GroundedVerificationRequest:
         location = ".".join(str(part) for part in first.absolute_path) or "request"
         raise ValueError(f"Invalid verification request at {location}: {first.message}")
     return GroundedVerificationRequest.model_validate(value)
+
+
+@lru_cache(maxsize=1)
+def _action_analysis_request_validator() -> Draft202012Validator:
+    schema = json.loads(files("grounded").joinpath("action-analysis-request.schema.json").read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema)
+
+
+def validate_action_analysis_request(value: object) -> dict[str, object]:
+    """Validate the structured draft-action request against its shared schema."""
+    errors = list(_action_analysis_request_validator().iter_errors(value))
+    if errors:
+        first = errors[0]
+        location = ".".join(str(part) for part in first.absolute_path) or "request"
+        raise ValueError(f"Invalid action analysis request at {location}: {first.message}")
+    if not isinstance(value, dict):
+        raise ValueError("Invalid action analysis request: expected an object.")
+    return value
+
+
+@lru_cache(maxsize=1)
+def _action_analysis_response_validator() -> Draft202012Validator:
+    schema = json.loads(files("grounded").joinpath("action-analysis-response.schema.json").read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema)
+
+
+def validate_action_analysis_response(value: object) -> dict[str, object]:
+    """Validate the structured draft-action response against its shared schema."""
+    errors = list(_action_analysis_response_validator().iter_errors(value))
+    if errors:
+        first = errors[0]
+        location = ".".join(str(part) for part in first.absolute_path) or "response"
+        raise ValueError(f"Invalid action analysis response at {location}: {first.message}")
+    if not isinstance(value, dict):
+        raise ValueError("Invalid action analysis response: expected an object.")
+    return value
