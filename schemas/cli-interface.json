@@ -4731,6 +4731,103 @@
       }
     },
     {
+      "name": "eval-retrieval",
+      "help": "Measure candidate retrieval against relevant clauses; this does not score answers.",
+      "parameters": [
+        {
+          "name": "snapshot",
+          "kind": "argument",
+          "flags": [
+            "snapshot"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "dataset",
+          "kind": "option",
+          "flags": [
+            "--dataset"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "JSON query set with adjudicated relevant clause IDs.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "index_dir",
+          "kind": "option",
+          "flags": [
+            "--index-dir"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "k",
+          "kind": "option",
+          "flags": [
+            "--k"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": true,
+          "help": "Ranking cutoff; repeat to report multiple cutoffs.",
+          "constraints": {
+            "minimum": 1,
+            "maximum": 1000
+          }
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
       "name": "validate",
       "help": "Validate a saved report against the version 2.0 contract.",
       "parameters": [
