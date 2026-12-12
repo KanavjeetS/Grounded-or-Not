@@ -23,6 +23,7 @@ _IDEMPOTENT_ROUTES = frozenset({
     ("POST", "/v1/policy-store/install"), ("POST", "/v1/policy-store/activate"),
     ("POST", "/v1/policy-store/restore"),
 })
+_BATCH_MUTATION_ROUTE = re.compile(r"(?:POST /v1/batches/[0-9a-f]{32}/cancel|DELETE /v1/batches/[0-9a-f]{32})\Z")
 _KEY_PATTERN = re.compile(r"[A-Za-z0-9._~-]{1,128}\Z")
 _KEY_PREFIX_PATTERN = re.compile(r"[A-Za-z0-9:_-]{1,128}\Z")
 _MULTIPART_BOUNDARY = re.compile(rb"(?:^|;)\s*boundary=(?:\"([^\"]+)\"|([^;\s]+))", re.IGNORECASE)
@@ -89,7 +90,9 @@ class RequestIdempotencyMiddleware:
                 if self.redis is not None:
                     await self.redis.aclose()
             return
-        if scope["type"] != "http" or (scope.get("method"), scope.get("path")) not in _IDEMPOTENT_ROUTES:
+        route = f"{scope.get('method')} {scope.get('path')}"
+        if (scope["type"] != "http" or (scope.get("method"), scope.get("path")) not in _IDEMPOTENT_ROUTES
+                and not _BATCH_MUTATION_ROUTE.fullmatch(route)):
             await self.app(scope, receive, send)
             return
 

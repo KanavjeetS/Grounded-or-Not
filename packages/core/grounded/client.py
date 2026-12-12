@@ -633,24 +633,30 @@ class GroundedClient:
             raise ValueError("Batch item limit must be 1–10 and offset must be 0–500.")
         return self._batch_request("GET", batch_id, suffix=f"/items?limit={limit}&offset={offset}")
 
-    def cancel_batch(self, batch_id: str) -> dict[str, Any]:
+    def cancel_batch(self, batch_id: str, *, idempotency_key: str | None = None) -> dict[str, Any]:
         """Request cancellation between verification items."""
-        return self._batch_request("POST", batch_id, suffix="/cancel")
+        return self._batch_request("POST", batch_id, suffix="/cancel", idempotency_key=idempotency_key)
 
-    def delete_batch(self, batch_id: str) -> None:
+    def delete_batch(self, batch_id: str, *, idempotency_key: str | None = None) -> None:
         """Delete a terminal batch from the active store."""
-        response = self._batch_http("DELETE", batch_id)
+        response = self._batch_http("DELETE", batch_id, idempotency_key=idempotency_key)
         _raise_for_status(response)
 
-    def _batch_request(self, method: str, batch_id: str, *, suffix: str = "") -> dict[str, Any]:
-        response = self._batch_http(method, batch_id, suffix=suffix)
+    def _batch_request(
+        self, method: str, batch_id: str, *, suffix: str = "", idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        response = self._batch_http(method, batch_id, suffix=suffix, idempotency_key=idempotency_key)
         return _parse_object_response(response, "/v1/batches")
 
-    def _batch_http(self, method: str, batch_id: str, *, suffix: str = "") -> Any:
+    def _batch_http(
+        self, method: str, batch_id: str, *, suffix: str = "", idempotency_key: str | None = None,
+    ) -> Any:
         if not isinstance(batch_id, str) or not fullmatch(r"[0-9a-f]{32}", batch_id):
             raise ValueError("batch_id must be a 32-character lowercase hexadecimal ID.")
         try:
-            return self._http.request(method, f"v1/batches/{batch_id}{suffix}")
+            return self._http.request(
+                method, f"v1/batches/{batch_id}{suffix}", headers=_idempotency_headers(idempotency_key),
+            )
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
 

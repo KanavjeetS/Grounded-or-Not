@@ -133,11 +133,12 @@ def show_batch(
 def cancel_batch(
     batch_id: str = typer.Argument(...),
     base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
+    idempotency_key: str | None = typer.Option(None, "--idempotency-key", help="Reuse this key when retrying the same cancellation."),
 ) -> None:
     """Request that a running batch stop between verification items."""
     def cancel() -> dict[str, Any]:
         with _batch_client(base_url) as client:
-            return client.cancel_batch(batch_id)
+            return client.cancel_batch(batch_id, idempotency_key=idempotency_key)
     _batch_output(cancel)
 
 
@@ -145,11 +146,12 @@ def cancel_batch(
 def delete_batch(
     batch_id: str = typer.Argument(...),
     base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
+    idempotency_key: str | None = typer.Option(None, "--idempotency-key", help="Reuse this key when retrying the same deletion."),
 ) -> None:
     """Delete a terminal batch from the active store."""
     def delete() -> None:
         with _batch_client(base_url) as client:
-            client.delete_batch(batch_id)
+            client.delete_batch(batch_id, idempotency_key=idempotency_key)
     _batch_output(delete)
     typer.echo("Batch deleted.")
 
