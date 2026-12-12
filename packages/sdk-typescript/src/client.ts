@@ -87,6 +87,24 @@ export interface GroundedReplayResult {
   replica_guarantee_verified: false;
 }
 
+export interface GroundedPreparedApproval {
+  bundle_hash: string;
+  merkle_root: string;
+  message_base64: string;
+}
+
+export interface GroundedPolicyPublication extends Record<string, unknown> {
+  publication_hash: string;
+  bundle_hash: string;
+  merkle_root: string;
+}
+
+export interface GroundedPublicationVerification {
+  valid: true;
+  publication_hash: string;
+  reviewers: string[];
+}
+
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 const addFormats = (formatsModule as unknown as { default: (instance: Ajv2020) => Ajv2020 }).default;
 addFormats(ajv);
@@ -137,6 +155,61 @@ export class GroundedClient {
     const body = await this.send('/v1/action-analysis', request, options);
     if (!validateActionAnalysisResponse(body)) throw contractError('Action analysis response', validateActionAnalysisResponse);
     return body as GroundedActionAnalysisResponse;
+  }
+
+  async prepareApprovalMessage(
+    snapshot: Record<string, unknown>,
+    rules: Record<string, unknown>,
+    asOf?: string,
+    options: RequestOptions = {},
+  ): Promise<GroundedPreparedApproval> {
+    if (asOf !== undefined && !asOf.trim()) throw new GroundedContractError('asOf must be a non-empty date string');
+    const body = asRecord(await this.send('/v1/approval-message', {
+      snapshot, rules, ...(asOf ? { as_of: asOf } : {}),
+    }, options), 'Approval response');
+    if (!isSha256(body.bundle_hash) || !isSha256(body.merkle_root)
+      || typeof body.message_base64 !== 'string' || !isBase64(body.message_base64)) {
+      throw new GroundedProtocolError('Approval response does not match the canonical signing contract');
+    }
+    return body as unknown as GroundedPreparedApproval;
+  }
+
+  async verifyPublication(
+    publication: Record<string, unknown>,
+    keyring: Record<string, unknown>,
+    options: RequestOptions = {},
+  ): Promise<GroundedPublicationVerification> {
+    const body = asRecord(await this.send('/v1/policy-publication/verify', { publication, keyring }, options), 'Publication verification response');
+    if (body.valid !== true || !isSha256(body.publication_hash)
+      || !Array.isArray(body.reviewers) || body.reviewers.length < 2
+      || body.reviewers.some(item => typeof item !== 'string' || !item)
+      || new Set(body.reviewers).size !== body.reviewers.length) {
+      throw new GroundedProtocolError('Publication verification response does not match its contract');
+    }
+    return body as unknown as GroundedPublicationVerification;
+  }
+
+  async createPolicyPublication(
+    snapshot: Record<string, unknown>,
+    rules: Record<string, unknown>,
+    approvals: Record<string, unknown>,
+    keyring: Record<string, unknown>,
+    asOf?: string,
+    options: RequestOptions = {},
+  ): Promise<GroundedPolicyPublication> {
+    if (asOf !== undefined && !asOf.trim()) throw new GroundedContractError('asOf must be a non-empty date string');
+    const body = asRecord(await this.send('/v1/policy-publication', {
+      snapshot, rules, approvals, keyring, ...(asOf ? { as_of: asOf } : {}),
+    }, options), 'Policy publication');
+    if (!isSha256(body.publication_hash) || !isSha256(body.bundle_hash) || !isSha256(body.merkle_root)) {
+      throw new GroundedProtocolError('Policy publication does not contain canonical hashes');
+    }
+    const publication = body as GroundedPolicyPublication;
+    const verified = await this.verifyPublication(publication, keyring, options);
+    if (verified.publication_hash !== publication.publication_hash) {
+      throw new GroundedProtocolError('Created publication did not match its independent verification response');
+    }
+    return publication;
   }
 
   async replay(
@@ -243,5 +316,25 @@ export class GroundedClient {
     }
     if (payload === undefined) throw new GroundedProtocolError('Grounded API returned an empty response');
     return payload;
+  }
+}
+
+function asRecord(value: unknown, label: string): Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new GroundedProtocolError(`${label} must be a JSON object`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function isSha256(value: unknown): value is string {
+  return typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value);
+}
+
+function isBase64(value: string): boolean {
+  if (!value || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) return false;
+  try {
+    return atob(value).length > 0;
+  } catch {
+    return false;
   }
 }

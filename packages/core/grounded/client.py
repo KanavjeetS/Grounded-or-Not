@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 from collections.abc import Mapping
 from re import fullmatch
 from typing import Any, Literal, NotRequired, TypedDict, cast
@@ -184,6 +186,68 @@ def _replay_report_payload(report: GroundedVerificationReport | Mapping[str, Any
     return validate_report(candidate).model_dump(mode="json", exclude_unset=True)
 
 
+def _policy_bundle_payload(
+    snapshot: Mapping[str, Any], rules: Mapping[str, Any], as_of: str | None,
+) -> dict[str, Any]:
+    if not isinstance(snapshot, Mapping) or not isinstance(rules, Mapping):
+        raise ValueError("Policy snapshot and rules must be JSON objects.")
+    payload: dict[str, Any] = {"snapshot": dict(snapshot), "rules": dict(rules)}
+    if as_of is not None:
+        if not isinstance(as_of, str) or not as_of.strip():
+            raise ValueError("as_of must be a non-empty date string when supplied.")
+        payload["as_of"] = as_of
+    return payload
+
+
+def _parse_object_response(response: Any, endpoint: str) -> dict[str, Any]:
+    _raise_for_status(response)
+    try:
+        result = response.json()
+    except ValueError as error:
+        raise GroundedProtocolError(f"Grounded API returned invalid JSON from {endpoint}") from error
+    if not isinstance(result, dict):
+        raise GroundedProtocolError(f"Grounded API response from {endpoint} must be a JSON object")
+    return result
+
+
+def _parse_prepared_approval(response: Any) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/approval-message")
+    for field in ("bundle_hash", "merkle_root"):
+        if not isinstance(result.get(field), str) or not fullmatch(r"sha256:[0-9a-f]{64}", result[field]):
+            raise GroundedProtocolError(f"Approval response contains an invalid {field}")
+    message = result.get("message_base64")
+    if not isinstance(message, str):
+        raise GroundedProtocolError("Approval response does not contain a base64 message")
+    try:
+        if not base64.b64decode(message, validate=True):
+            raise ValueError("empty message")
+    except (binascii.Error, ValueError) as error:
+        raise GroundedProtocolError("Approval response contains invalid base64 message bytes") from error
+    return result
+
+
+def _parse_policy_publication(response: Any) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/policy-publication")
+    for field in ("publication_hash", "bundle_hash", "merkle_root"):
+        if not isinstance(result.get(field), str) or not fullmatch(r"sha256:[0-9a-f]{64}", result[field]):
+            raise GroundedProtocolError(f"Publication response contains an invalid {field}")
+    return result
+
+
+def _parse_publication_verification(response: Any) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/policy-publication/verify")
+    if result.get("valid") is not True or not isinstance(result.get("publication_hash"), str):
+        raise GroundedProtocolError("Publication verification response is not valid")
+    if not fullmatch(r"sha256:[0-9a-f]{64}", result["publication_hash"]):
+        raise GroundedProtocolError("Publication verification response contains an invalid publication hash")
+    reviewers = result.get("reviewers")
+    if (not isinstance(reviewers, list) or len(reviewers) < 2
+            or any(not isinstance(item, str) or not item for item in reviewers)
+            or len(set(reviewers)) != len(reviewers)):
+        raise GroundedProtocolError("Publication verification response contains invalid reviewer IDs")
+    return result
+
+
 class GroundedClient:
     """Synchronous API client. Install with ``pip install 'grounded-or-not[sdk]'``."""
 
@@ -229,6 +293,55 @@ class GroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_action_analysis(response)
+
+    def prepare_approval_message(
+        self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], *, as_of: str | None = None,
+    ) -> dict[str, Any]:
+        """Prepare canonical policy bytes for external reviewer signing."""
+        payload = _policy_bundle_payload(snapshot, rules, as_of)
+        try:
+            response = self._http.post("v1/approval-message", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_prepared_approval(response)
+
+    def verify_publication(
+        self, publication: Mapping[str, Any], keyring: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Verify a signed policy publication against a caller-trusted public keyring."""
+        if not isinstance(publication, Mapping) or not isinstance(keyring, Mapping):
+            raise ValueError("Publication and keyring must be JSON objects.")
+        try:
+            response = self._http.post(
+                "v1/policy-publication/verify", json={"publication": dict(publication), "keyring": dict(keyring)},
+            )
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_publication_verification(response)
+
+    def create_policy_publication(
+        self,
+        snapshot: Mapping[str, Any],
+        rules: Mapping[str, Any],
+        approvals: Mapping[str, Any],
+        keyring: Mapping[str, Any],
+        *,
+        as_of: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a signed publication and independently verify its returned envelope."""
+        if not isinstance(approvals, Mapping) or not isinstance(keyring, Mapping):
+            raise ValueError("Approvals and keyring must be JSON objects.")
+        payload = _policy_bundle_payload(snapshot, rules, as_of)
+        payload.update({"approvals": dict(approvals), "keyring": dict(keyring)})
+        try:
+            response = self._http.post("v1/policy-publication", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        publication = _parse_policy_publication(response)
+        verified = self.verify_publication(publication, keyring)
+        if verified["publication_hash"] != publication["publication_hash"]:
+            raise GroundedProtocolError("Created publication did not match its independent verification response")
+        return publication
 
     def replay(
         self,
@@ -330,6 +443,55 @@ class AsyncGroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_action_analysis(response)
+
+    async def prepare_approval_message(
+        self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], *, as_of: str | None = None,
+    ) -> dict[str, Any]:
+        """Prepare canonical policy bytes for external reviewer signing."""
+        payload = _policy_bundle_payload(snapshot, rules, as_of)
+        try:
+            response = await self._http.post("v1/approval-message", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_prepared_approval(response)
+
+    async def verify_publication(
+        self, publication: Mapping[str, Any], keyring: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Verify a signed policy publication against a caller-trusted public keyring."""
+        if not isinstance(publication, Mapping) or not isinstance(keyring, Mapping):
+            raise ValueError("Publication and keyring must be JSON objects.")
+        try:
+            response = await self._http.post(
+                "v1/policy-publication/verify", json={"publication": dict(publication), "keyring": dict(keyring)},
+            )
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_publication_verification(response)
+
+    async def create_policy_publication(
+        self,
+        snapshot: Mapping[str, Any],
+        rules: Mapping[str, Any],
+        approvals: Mapping[str, Any],
+        keyring: Mapping[str, Any],
+        *,
+        as_of: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a signed publication and independently verify its returned envelope."""
+        if not isinstance(approvals, Mapping) or not isinstance(keyring, Mapping):
+            raise ValueError("Approvals and keyring must be JSON objects.")
+        payload = _policy_bundle_payload(snapshot, rules, as_of)
+        payload.update({"approvals": dict(approvals), "keyring": dict(keyring)})
+        try:
+            response = await self._http.post("v1/policy-publication", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        publication = _parse_policy_publication(response)
+        verified = await self.verify_publication(publication, keyring)
+        if verified["publication_hash"] != publication["publication_hash"]:
+            raise GroundedProtocolError("Created publication did not match its independent verification response")
+        return publication
 
     async def replay(
         self,
