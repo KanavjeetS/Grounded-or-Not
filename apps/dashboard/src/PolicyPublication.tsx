@@ -1,5 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { parseJsonStrict } from './contracts/json';
+import { parsePolicyTestRun } from './contracts/policyTestRun';
+import type { ReviewedStructuredPolicyTestRun as PolicyTestRun } from './contracts/policy-test-run.generated';
 import { apiErrorMessage, apiFetch } from './api';
 
 type JsonObject = Record<string, unknown>;
@@ -24,14 +26,6 @@ type PolicyTestReviewDraft = {
   reviewerOneId: string; reviewerOneVerdict: string;
   reviewerTwoId: string; reviewerTwoVerdict: string;
   adjudicatorId: string; adjudicatedVerdict: string; rationale: string;
-};
-type PolicyTestRun = {
-  suite_hash: string; status: 'PASS' | 'FAIL'; publication_gate_passed: boolean;
-  summary: { total: number; passed: number; failed: number };
-  reviewer_identities_authenticated: false; coverage_verified: false;
-  registry_review_verified: false; natural_language_coverage: false;
-  results: { case_id: string; expected_diagnostic_verdict: string; observed_diagnostic_verdict: string;
-    status: 'PASS' | 'FAIL'; adjudicated: boolean; adjudicator_id: string | null }[];
 };
 const POLICY_DIAGNOSTIC_VERDICTS = ['SUPPORTED', 'CONDITION_OMITTED', 'CONTRADICTED', 'ABSTAIN'];
 type StoreState = {
@@ -439,21 +433,10 @@ export default function PolicyPublication() {
       });
       const body: unknown = await response.json();
       if (!response.ok) throw new Error(apiErrorMessage(body, 'Reviewed policy tests could not run.'));
-      if (!isJsonObject(body) || typeof body.suite_hash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(body.suite_hash)
-        || (body.status !== 'PASS' && body.status !== 'FAIL') || typeof body.publication_gate_passed !== 'boolean'
-        || body.reviewer_identities_authenticated !== false || body.coverage_verified !== false
-        || body.registry_review_verified !== false || body.natural_language_coverage !== false
-        || !isJsonObject(body.summary) || !Number.isInteger(body.summary.total) || !Number.isInteger(body.summary.passed)
-        || !Number.isInteger(body.summary.failed) || !Array.isArray(body.results)
-        || body.results.some(result => !isJsonObject(result) || typeof result.case_id !== 'string'
-          || typeof result.expected_diagnostic_verdict !== 'string' || typeof result.observed_diagnostic_verdict !== 'string'
-          || (result.status !== 'PASS' && result.status !== 'FAIL') || typeof result.adjudicated !== 'boolean'
-          || (result.adjudicated ? typeof result.adjudicator_id !== 'string' : result.adjudicator_id !== null))) {
-        throw new Error('The policy test run response did not match its review and execution contract.');
-      }
+      const validatedRun = parsePolicyTestRun(body);
       if (currentRequest === policyTestRunRequestId.current) {
-        setPolicyTestRun(body as unknown as PolicyTestRun);
-        if (body.publication_gate_passed !== true) { setPrepared(null); setApprovals(null); setPublication(null); }
+        setPolicyTestRun(validatedRun);
+        if (validatedRun.publication_gate_passed !== true) { setPrepared(null); setApprovals(null); setPublication(null); }
       }
     } catch (cause) {
       if (currentRequest === policyTestRunRequestId.current) {

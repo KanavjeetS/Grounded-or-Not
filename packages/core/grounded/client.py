@@ -5,9 +5,15 @@ from __future__ import annotations
 import base64
 import binascii
 from collections.abc import Mapping
+from functools import lru_cache
+import json
+from importlib.resources import files
 from re import fullmatch
 from typing import Any, Literal, NotRequired, TypedDict, cast
 from urllib.parse import urlsplit, urlunsplit
+
+from jsonschema import Draft202012Validator
+
 from .contracts import (
     GroundedVerificationReport,
     GroundedVerificationRequest,
@@ -15,6 +21,21 @@ from .contracts import (
     validate_action_analysis_response,
     validate_report,
 )
+
+
+@lru_cache(maxsize=1)
+def _policy_test_request_validator() -> Draft202012Validator:
+    schema = json.loads(files("grounded").joinpath("policy-tests-run-request.schema.json").read_text(encoding="utf-8"))
+    return Draft202012Validator(schema)
+
+
+def _validate_policy_test_request(payload: dict[str, Any]) -> None:
+    errors = sorted(_policy_test_request_validator().iter_errors(payload),
+                    key=lambda error: list(map(str, error.absolute_path)))
+    if errors:
+        error = errors[0]
+        location = ".".join(map(str, error.absolute_path)) or "root"
+        raise ValueError(f"Invalid policy test request at {location}: {error.message}")
 
 
 class GroundedAPIError(RuntimeError):
@@ -536,6 +557,8 @@ class GroundedClient:
         """Run a two-reviewer structured policy test suite; reviewer identities are not authenticated."""
         if not all(isinstance(item, Mapping) for item in (snapshot, rules, registry, candidate_suite)):
             raise ValueError("Snapshot, rules, registry, and candidate suite must be JSON objects.")
+        if customer_context is not None and not isinstance(customer_context, Mapping):
+            raise ValueError("customer_context must be a JSON object.")
         payload: dict[str, Any] = {
             "snapshot": dict(snapshot), "rules": dict(rules), "registry": dict(registry),
             "candidate_suite": dict(candidate_suite),
@@ -544,6 +567,7 @@ class GroundedClient:
         }
         if as_of is not None and (not isinstance(as_of, str) or not as_of.strip()):
             raise ValueError("as_of must be a non-empty date string when supplied.")
+        _validate_policy_test_request(payload)
         snapshot_id = snapshot.get("snapshot_id")
         if not isinstance(snapshot_id, str):
             raise ValueError("Snapshot must contain a string snapshot_id.")
@@ -960,6 +984,8 @@ class AsyncGroundedClient:
         """Run a two-reviewer structured policy test suite; reviewer identities are not authenticated."""
         if not all(isinstance(item, Mapping) for item in (snapshot, rules, registry, candidate_suite)):
             raise ValueError("Snapshot, rules, registry, and candidate suite must be JSON objects.")
+        if customer_context is not None and not isinstance(customer_context, Mapping):
+            raise ValueError("customer_context must be a JSON object.")
         payload: dict[str, Any] = {
             "snapshot": dict(snapshot), "rules": dict(rules), "registry": dict(registry),
             "candidate_suite": dict(candidate_suite),
@@ -968,6 +994,7 @@ class AsyncGroundedClient:
         }
         if as_of is not None and (not isinstance(as_of, str) or not as_of.strip()):
             raise ValueError("as_of must be a non-empty date string when supplied.")
+        _validate_policy_test_request(payload)
         snapshot_id = snapshot.get("snapshot_id")
         if not isinstance(snapshot_id, str):
             raise ValueError("Snapshot must contain a string snapshot_id.")

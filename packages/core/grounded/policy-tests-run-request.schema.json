@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://grounded-or-not.dev/schemas/policy-tests-run-request-0.1.json",
+  "title": "Reviewed structured policy test run request",
+  "type": "object",
+  "required": ["snapshot", "rules", "registry", "candidate_suite"],
+  "properties": {
+    "snapshot": {"type": "object"},
+    "rules": {"type": "object"},
+    "registry": {"type": "object"},
+    "candidate_suite": {"$ref": "#/$defs/candidateSuite"},
+    "customer_context": {"type": "object"},
+    "as_of": {"type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "verdict": {"enum": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "ABSTAIN"]},
+    "review": {
+      "type": "object",
+      "required": ["reviewer_decisions", "adjudication"],
+      "properties": {
+        "reviewer_decisions": {
+          "type": "array", "minItems": 2, "maxItems": 2,
+          "items": {
+            "type": "object", "required": ["reviewer_id", "verdict"],
+            "properties": {
+              "reviewer_id": {"type": "string", "minLength": 1, "maxLength": 100},
+              "verdict": {"$ref": "#/$defs/verdict"}
+            },
+            "additionalProperties": false
+          }
+        },
+        "adjudication": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object", "required": ["reviewer_id", "verdict", "rationale"],
+              "properties": {
+                "reviewer_id": {"type": "string", "minLength": 1, "maxLength": 100},
+                "verdict": {"$ref": "#/$defs/verdict"},
+                "rationale": {"type": "string", "minLength": 1, "maxLength": 10000}
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "candidate": {
+      "type": "object",
+      "required": [
+        "case_id", "rule_id", "scenario", "expected_diagnostic_verdict", "observed_diagnostic_verdict",
+        "claim", "review_status", "diagnostic_scope", "coverage_verified", "registry_review_verified", "review"
+      ],
+      "properties": {
+        "case_id": {"type": "string", "minLength": 1},
+        "rule_id": {"type": "string", "minLength": 1},
+        "scenario": {"enum": ["support", "required_condition_omission", "condition_contradiction"]},
+        "expected_diagnostic_verdict": {"$ref": "#/$defs/verdict"},
+        "observed_diagnostic_verdict": {"$ref": "#/$defs/verdict"},
+        "claim": {"type": "object"},
+        "review_status": {"const": "DRAFT_REQUIRES_POLICY_OWNER_REVIEW"},
+        "diagnostic_scope": {"const": "supplied_rules_and_registry"},
+        "coverage_verified": {"const": false},
+        "registry_review_verified": {"const": false},
+        "review": {"$ref": "#/$defs/review"}
+      },
+      "additionalProperties": false
+    },
+    "candidateSuite": {
+      "type": "object",
+      "required": [
+        "schema_version", "snapshot_id", "generation_status", "scope", "coverage_verified",
+        "registry_review_verified", "natural_language_coverage", "cases", "excluded_candidates", "summary"
+      ],
+      "properties": {
+        "schema_version": {"const": "0.1"},
+        "snapshot_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "generation_status": {"const": "DRAFT_REQUIRES_POLICY_OWNER_REVIEW"},
+        "scope": {"const": "structured_rules_registry_and_diagnostic_only"},
+        "coverage_verified": {"const": false},
+        "registry_review_verified": {"const": false},
+        "natural_language_coverage": {"const": false},
+        "cases": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/candidate"}},
+        "excluded_candidates": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["case_id", "reason"],
+            "properties": {
+              "case_id": {"type": "string", "minLength": 1},
+              "reason": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
+          }
+        },
+        "summary": {
+          "type": "object", "required": ["generated", "excluded"],
+          "properties": {
+            "generated": {"type": "integer", "minimum": 1},
+            "excluded": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

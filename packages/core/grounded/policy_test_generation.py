@@ -2,11 +2,64 @@
 
 from copy import deepcopy
 from hashlib import sha256
+from functools import lru_cache
+import json
+from importlib.resources import files
 from typing import Any
 
+from jsonschema import Draft202012Validator
 import rfc8785
 
 from grounded.claim_reasoning import diagnose_claim
+
+
+@lru_cache(maxsize=1)
+def _policy_test_run_validator() -> Draft202012Validator:
+    schema = json.loads(files("grounded").joinpath("policy-test-run.schema.json").read_text(encoding="utf-8"))
+    return Draft202012Validator(schema)
+
+
+@lru_cache(maxsize=1)
+def _policy_test_run_request_validator() -> Draft202012Validator:
+    schema = json.loads(files("grounded").joinpath("policy-tests-run-request.schema.json").read_text(encoding="utf-8"))
+    return Draft202012Validator(schema)
+
+
+def validate_policy_test_run(result: dict[str, Any]) -> dict[str, Any]:
+    """Validate a reviewed test run against the shared cross-language response contract."""
+    errors = sorted(_policy_test_run_validator().iter_errors(result),
+                    key=lambda error: list(map(str, error.absolute_path)))
+    if errors:
+        error = errors[0]
+        location = ".".join(map(str, error.absolute_path)) or "root"
+        raise ValueError(f"Invalid policy test run at {location}: {error.message}")
+    summary = result["summary"]
+    cases = result["results"]
+    if (summary["total"] != len(cases) or summary["passed"] + summary["failed"] != summary["total"]
+            or summary["failed"] != sum(case["status"] == "FAIL" for case in cases)
+            or result["status"] != ("PASS" if summary["failed"] == 0 else "FAIL")):
+        raise ValueError("Policy test run status, cases, and summary do not agree.")
+    if any(case["status"] != ("PASS" if case["expected_diagnostic_verdict"] == case["observed_diagnostic_verdict"] else "FAIL")
+           for case in cases):
+        raise ValueError("Policy test run contains a case status that disagrees with its verdicts.")
+    return result
+
+
+def validate_policy_test_run_request(
+    snapshot: dict[str, Any], rule_set: dict[str, Any], registry: dict[str, Any],
+    candidate_suite: dict[str, Any], context: dict[str, Any] | None = None, as_of: str | None = None,
+) -> None:
+    """Validate the request envelope against the shared cross-language contract."""
+    request = {
+        "snapshot": snapshot, "rules": rule_set, "registry": registry, "candidate_suite": candidate_suite,
+        "customer_context": context or {}, "as_of": as_of,
+    }
+    errors = sorted(_policy_test_run_request_validator().iter_errors(request),
+                    key=lambda error: list(map(str, error.absolute_path)))
+    if errors:
+        error = errors[0]
+        location = ".".join(map(str, error.absolute_path)) or "root"
+        raise ValueError(f"Invalid policy test run request at {location}: {error.message}")
 
 
 def _contradicting_condition(condition: dict[str, Any], ontology: dict[str, Any]) -> dict[str, Any] | None:
@@ -108,7 +161,7 @@ def generate_policy_test_candidates(
             add_candidate(rule, f"{prefix}:contradict:{index}", "condition_contradiction", claim, "CONTRADICTED")
             break
 
-    return {
+    result = {
         "schema_version": "0.1",
         "snapshot_id": snapshot.get("snapshot_id"),
         "generation_status": "DRAFT_REQUIRES_POLICY_OWNER_REVIEW",
@@ -120,6 +173,7 @@ def generate_policy_test_candidates(
         "excluded_candidates": excluded,
         "summary": {"generated": len(cases), "excluded": len(excluded)},
     }
+    return result
 
 
 def run_reviewed_policy_tests(
@@ -135,6 +189,7 @@ def run_reviewed_policy_tests(
     Review identities are caller supplied and are not authenticated. Results are
     structured diagnostic regression checks, not natural-language or coverage evidence.
     """
+    validate_policy_test_run_request(snapshot, rule_set, registry, candidate_suite, context, as_of)
     if not isinstance(candidate_suite, dict) or candidate_suite.get("generation_status") != "DRAFT_REQUIRES_POLICY_OWNER_REVIEW":
         raise ValueError("Policy test suite must be a generated candidate bundle requiring owner review.")
     if candidate_suite.get("scope") != "structured_rules_registry_and_diagnostic_only":
@@ -244,7 +299,7 @@ def run_reviewed_policy_tests(
     except (rfc8785.CanonicalizationError, TypeError, ValueError) as error:
         raise ValueError(f"Policy test suite cannot be canonically fingerprinted: {error}") from error
     failed = sum(item["status"] == "FAIL" for item in results)
-    return {
+    result = {
         "schema_version": "0.1",
         "snapshot_id": snapshot["snapshot_id"],
         "suite_hash": suite_hash,
@@ -257,3 +312,4 @@ def run_reviewed_policy_tests(
         "registry_review_verified": False,
         "natural_language_coverage": False,
     }
+    return validate_policy_test_run(result)

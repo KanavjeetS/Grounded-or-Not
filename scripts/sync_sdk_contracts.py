@@ -14,6 +14,10 @@ COPIES = {
     ROOT / "schemas/action-analysis-response.schema.json": ROOT / "packages/sdk-typescript/src/contracts/action-analysis-response.schema.json",
     ROOT / "apps/dashboard/src/contracts/action-analysis-request.generated.ts": ROOT / "packages/sdk-typescript/src/contracts/action-analysis-request.generated.ts",
     ROOT / "apps/dashboard/src/contracts/action-analysis-response.generated.ts": ROOT / "packages/sdk-typescript/src/contracts/action-analysis-response.generated.ts",
+    ROOT / "apps/dashboard/src/contracts/policy-test-run.generated.ts": ROOT / "packages/sdk-typescript/src/contracts/policy-test-run.generated.ts",
+    ROOT / "schemas/policy-test-run.schema.json": ROOT / "packages/sdk-typescript/src/contracts/policy-test-run.schema.json",
+    ROOT / "apps/dashboard/src/contracts/policy-tests-run-request.generated.ts": ROOT / "packages/sdk-typescript/src/contracts/policy-tests-run-request.generated.ts",
+    ROOT / "schemas/policy-tests-run-request.schema.json": ROOT / "packages/sdk-typescript/src/contracts/policy-tests-run-request.schema.json",
 }
 
 

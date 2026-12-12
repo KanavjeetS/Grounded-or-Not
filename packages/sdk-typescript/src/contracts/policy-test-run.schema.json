@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://grounded-or-not.dev/schemas/policy-test-run-0.1.json",
+  "title": "Reviewed structured policy test run",
+  "type": "object",
+  "required": [
+    "schema_version", "snapshot_id", "suite_hash", "status", "publication_gate_passed",
+    "summary", "results", "reviewer_identities_authenticated", "coverage_verified",
+    "registry_review_verified", "natural_language_coverage"
+  ],
+  "properties": {
+    "schema_version": {"const": "0.1"},
+    "snapshot_id": {"$ref": "#/$defs/hash"},
+    "suite_hash": {"$ref": "#/$defs/hash"},
+    "status": {"enum": ["PASS", "FAIL"]},
+    "publication_gate_passed": {"type": "boolean"},
+    "summary": {"$ref": "#/$defs/summary"},
+    "results": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/result"}},
+    "reviewer_identities_authenticated": {"const": false},
+    "coverage_verified": {"const": false},
+    "registry_review_verified": {"const": false},
+    "natural_language_coverage": {"const": false}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"status": {"const": "PASS"}}, "required": ["status"]},
+      "then": {
+        "properties": {
+          "publication_gate_passed": {"const": true},
+          "summary": {"properties": {"failed": {"const": 0}}}
+        }
+      },
+      "else": {
+        "properties": {
+          "publication_gate_passed": {"const": false},
+          "summary": {"properties": {"failed": {"minimum": 1}}}
+        }
+      }
+    }
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "summary": {
+      "type": "object",
+      "required": ["total", "passed", "failed"],
+      "properties": {
+        "total": {"type": "integer", "minimum": 1},
+        "passed": {"type": "integer", "minimum": 0},
+        "failed": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "case_id", "expected_diagnostic_verdict", "observed_diagnostic_verdict", "status",
+        "reviewer_ids", "adjudicated", "adjudicator_id"
+      ],
+      "properties": {
+        "case_id": {"type": "string", "minLength": 1},
+        "expected_diagnostic_verdict": {"enum": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "ABSTAIN"]},
+        "observed_diagnostic_verdict": {"enum": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "ABSTAIN"]},
+        "status": {"enum": ["PASS", "FAIL"]},
+        "reviewer_ids": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 2, "maxItems": 2, "uniqueItems": true},
+        "adjudicated": {"type": "boolean"},
+        "adjudicator_id": {"type": ["string", "null"], "minLength": 1}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"adjudicated": {"const": true}}, "required": ["adjudicated"]},
+          "then": {"properties": {"adjudicator_id": {"type": "string", "minLength": 1}}},
+          "else": {"properties": {"adjudicator_id": {"const": null}}}
+        },
+        {
+          "if": {"properties": {"expected_diagnostic_verdict": {"const": "SUPPORTED"}}, "required": ["expected_diagnostic_verdict"]},
+          "then": {"properties": {"observed_diagnostic_verdict": {"enum": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "ABSTAIN"]}}}
+        }
+      ],
+      "additionalProperties": false
+    }
+  }
+}
