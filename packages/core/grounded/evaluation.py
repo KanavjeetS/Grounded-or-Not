@@ -354,12 +354,23 @@ def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[s
                 raise ValueError("Gate require_label_split must be 'held_out'.")
             provenance = result.get("label_provenance")
             measured = provenance.get("split") if isinstance(provenance, dict) else None
-            passed = measured == "held_out"
+            claim_result = result.get("claim_metrics")
+            reviewed_claims = provenance.get("reviewed_claims") if isinstance(provenance, dict) else None
+            complete_claim_labels = (
+                isinstance(claim_result, dict)
+                and claim_result.get("claim_annotation_coverage") == 1
+                and type(reviewed_claims) is int
+                and reviewed_claims > 0
+                and reviewed_claims == claim_result.get("expected_claims")
+            )
+            passed = measured == "held_out" and complete_claim_labels
             check = {"gate": name, "threshold": threshold, "measured": measured, "passed": passed}
             if any(case["status"] == "skipped" for case in result["cases"]):
                 check.update({"passed": False, "reason": "The suite contains skipped cases."})
-            elif not passed:
+            elif measured != "held_out":
                 check["reason"] = "This gate requires adjudicated held-out claim-label provenance."
+            elif not complete_claim_labels:
+                check["reason"] = "This gate requires complete exact-span claim labels whose reviewed count matches the suite."
             checks.append(check)
             continue
         if name == "require_answer_labels":
@@ -367,12 +378,26 @@ def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[s
                 raise ValueError("Gate require_answer_labels must be true.")
             provenance = result.get("label_provenance")
             included = provenance.get("answer_labels_included") is True if isinstance(provenance, dict) else False
-            measured = included
+            reviewed_answers = provenance.get("reviewed_answers") if isinstance(provenance, dict) else None
+            evaluation_metrics = result["metrics"]
+            expected_answer_count = len(result["cases"])
+            complete_answer_labels = (
+                included
+                and type(reviewed_answers) is int
+                and reviewed_answers == expected_answer_count
+                and evaluation_metrics.get("evaluated_answers") == expected_answer_count
+                and evaluation_metrics.get("explicit_material_labels") == expected_answer_count
+                and evaluation_metrics.get("material_label_coverage") == 1
+                and evaluation_metrics.get("answer_accuracy") is not None
+            )
+            measured = complete_answer_labels
             check = {"gate": name, "threshold": True, "measured": measured, "passed": measured}
             if any(case["status"] == "skipped" for case in result["cases"]):
                 check.update({"passed": False, "reason": "The suite contains skipped cases."})
             elif not included:
                 check["reason"] = "This gate requires direct adjudicated answer labels for every case."
+            elif not complete_answer_labels:
+                check["reason"] = "Direct answer label count and explicit material labels must cover every evaluated case."
             checks.append(check)
             continue
         if name == "min_material_violation_answers":
