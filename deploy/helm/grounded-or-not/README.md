@@ -49,7 +49,9 @@ api:
 
 When quotas are enabled, the chart requires the named Secret. API requests receive `503` with `Retry-After` while the quota service is unavailable. Use a TLS URL and externally managed Redis/Valkey in deployed environments.
 
-For OIDC API bearer validation, set `api.oidc.issuer`, `api.oidc.audience`, and `api.oidc.jwksUrl` together in protected values. The API validates signed bearer tokens and maps configured tenant and scope claims. Do not also configure `api.existingApiKeySecret`; the chart rejects mixed auth modes. This is token validation only, not an interactive dashboard sign-in flow.
+To enable idempotent policy install and activation writes, configure `api.idempotency.existingRedisSecret.name` and `.key` with a Redis/Valkey URL Secret. The quota and idempotency features can reference the same Secret. Idempotency records are tenant-scoped and retained for 24 hours by default; set `api.idempotency.ttlSeconds` between 60 and 604800 seconds. API clients send an `Idempotency-Key` and reuse it only for retries of the same request.
+
+For OIDC API bearer validation, set `api.oidc.issuer`, `api.oidc.audience`, and `api.oidc.jwksUrl` together in protected values. The API validates signed bearer tokens and maps configured tenant and scope claims. Do not also configure `api.existingApiKeySecret`; the chart rejects mixed auth modes. The dashboard image can include its public-client PKCE settings using `VITE_OIDC_ISSUER` and `VITE_OIDC_CLIENT_ID` build arguments; register its same-origin redirect URI with the identity provider. These settings are public and must not include a client secret.
 
 ```yaml
 api:

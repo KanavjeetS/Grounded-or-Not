@@ -39,6 +39,7 @@ from grounded.serialization import load_json, load_yaml
 from grounded.runtime_health import runtime_health
 from grounded.request_limits import RequestBodyLimitMiddleware, configured_max_request_bytes
 from grounded.request_quota import RequestQuotaMiddleware, configured_request_quota
+from grounded.request_idempotency import RequestIdempotencyMiddleware, configured_idempotency
 from grounded.request_ids import RequestIDMiddleware
 from grounded.response_security import NoStoreMiddleware
 from grounded.request_auth import APIKeyAuthMiddleware
@@ -341,6 +342,7 @@ class StrictJSONRoute(APIRoute):
 
 
 app = FastAPI(title="Grounded local development API", version="0.1.0")
+app.add_middleware(RequestIdempotencyMiddleware, config=configured_idempotency())
 app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=configured_max_request_bytes())
 app.add_middleware(RequestQuotaMiddleware, config=configured_request_quota())
 app.add_middleware(APIKeyAuthMiddleware)

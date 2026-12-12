@@ -62,6 +62,7 @@ export interface GroundedClientOptions {
 
 export interface RequestOptions {
   signal?: AbortSignal;
+  idempotencyKey?: string;
 }
 
 export interface GroundedSnapshotReviewOptions extends RequestOptions {
@@ -428,12 +429,18 @@ export class GroundedClient {
   }
 
   private async send(path: string, body: unknown, options: RequestOptions): Promise<unknown> {
+    if (options.idempotencyKey !== undefined && !/^[A-Za-z0-9._~-]{1,128}$/.test(options.idempotencyKey)) {
+      throw new GroundedContractError('idempotencyKey must contain 1–128 URL-safe characters');
+    }
     let response: Response;
     try {
       const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
       const signal = options.signal ? AbortSignal.any([timeoutSignal, options.signal]) : timeoutSignal;
       const headers = new Headers(this.headers);
       if (body !== undefined) headers.set('content-type', 'application/json');
+      if (options.idempotencyKey !== undefined) {
+        headers.set('idempotency-key', options.idempotencyKey);
+      }
       response = await this.fetchImpl(`${this.baseUrl}${path}`, {
         method: body === undefined ? 'GET' : 'POST',
         headers,

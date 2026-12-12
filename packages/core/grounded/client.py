@@ -324,6 +324,14 @@ def _policy_store_object(value: Mapping[str, Any], name: str) -> dict[str, Any]:
     return dict(value)
 
 
+def _idempotency_headers(value: str | None) -> dict[str, str]:
+    if value is None:
+        return {}
+    if not isinstance(value, str) or not fullmatch(r"[A-Za-z0-9._~-]{1,128}", value):
+        raise ValueError("idempotency_key must contain 1–128 URL-safe characters.")
+    return {"Idempotency-Key": value}
+
+
 class GroundedClient:
     """Synchronous API client. Install with ``pip install 'grounded-or-not[sdk]'``."""
 
@@ -485,13 +493,14 @@ class GroundedClient:
         return publication
 
     def install_policy_publication(
-        self, publication: Mapping[str, Any], keyring: Mapping[str, Any],
+        self, publication: Mapping[str, Any], keyring: Mapping[str, Any], *, idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Install and activate a signed publication in the configured local policy store."""
         payload = {"publication": _policy_store_object(publication, "Publication"),
                    "keyring": _policy_store_object(keyring, "Keyring")}
         try:
-            response = self._http.post("v1/policy-store/install", json=payload)
+            response = self._http.post("v1/policy-store/install", json=payload,
+                                       headers=_idempotency_headers(idempotency_key))
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/policy-store/install")
@@ -505,7 +514,7 @@ class GroundedClient:
         return _parse_object_response(response, "/v1/policy-store/inspect")
 
     def activate_policy_publication(
-        self, publication_hash: str, keyring: Mapping[str, Any],
+        self, publication_hash: str, keyring: Mapping[str, Any], *, idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Roll back or activate an already installed publication by content hash."""
         if not isinstance(publication_hash, str) or not fullmatch(r"sha256:[0-9a-f]{64}", publication_hash):
@@ -513,7 +522,7 @@ class GroundedClient:
         try:
             response = self._http.post("v1/policy-store/activate", json={
                 "publication_hash": publication_hash, "keyring": _policy_store_object(keyring, "Keyring"),
-            })
+            }, headers=_idempotency_headers(idempotency_key))
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/policy-store/activate")
@@ -772,13 +781,14 @@ class AsyncGroundedClient:
         return publication
 
     async def install_policy_publication(
-        self, publication: Mapping[str, Any], keyring: Mapping[str, Any],
+        self, publication: Mapping[str, Any], keyring: Mapping[str, Any], *, idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Install and activate a signed publication in the configured local policy store."""
         payload = {"publication": _policy_store_object(publication, "Publication"),
                    "keyring": _policy_store_object(keyring, "Keyring")}
         try:
-            response = await self._http.post("v1/policy-store/install", json=payload)
+            response = await self._http.post("v1/policy-store/install", json=payload,
+                                             headers=_idempotency_headers(idempotency_key))
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/policy-store/install")
@@ -792,7 +802,7 @@ class AsyncGroundedClient:
         return _parse_object_response(response, "/v1/policy-store/inspect")
 
     async def activate_policy_publication(
-        self, publication_hash: str, keyring: Mapping[str, Any],
+        self, publication_hash: str, keyring: Mapping[str, Any], *, idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Roll back or activate an already installed publication by content hash."""
         if not isinstance(publication_hash, str) or not fullmatch(r"sha256:[0-9a-f]{64}", publication_hash):
@@ -800,7 +810,7 @@ class AsyncGroundedClient:
         try:
             response = await self._http.post("v1/policy-store/activate", json={
                 "publication_hash": publication_hash, "keyring": _policy_store_object(keyring, "Keyring"),
-            })
+            }, headers=_idempotency_headers(idempotency_key))
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/policy-store/activate")

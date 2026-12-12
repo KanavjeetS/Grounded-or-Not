@@ -18,6 +18,12 @@ api:
     maxRequestsPerWindow: 0
     windowSeconds: 60
     keyPrefix: grounded:api:quota
+  idempotency:
+    existingRedisSecret:
+      name: ""
+      key: redis-url
+    ttlSeconds: 86400
+    keyPrefix: grounded:api:idempotency
   existingApiKeySecret:
     name: ""
     key: api-key

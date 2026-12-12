@@ -17,6 +17,11 @@ type StoreState = {
   events: { sequence: number; action: string; publication_hash: string; recorded_at: string; event_hash: string }[];
 };
 
+async function requestFingerprint(value: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 function asObject(value: unknown): JsonObject {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Expected a JSON object.');
   return value as JsonObject;
@@ -52,6 +57,7 @@ export default function PolicyPublication() {
   const [status, setStatus] = useState('');
   const readIds = useRef(new Map<string, number>());
   const readinessRequestId = useRef(0);
+  const idempotencyKeys = useRef(new Map<string, string>());
 
   async function readFile(file: File | undefined, field: string, setter: (value: JsonObject | null) => void, changesBundle = false) {
     const current = (readIds.current.get(field) ?? 0) + 1;
@@ -119,12 +125,33 @@ export default function PolicyPublication() {
   }
 
   async function request(path: string, body: JsonObject) {
-    const response = await apiFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const bodyJson = JSON.stringify(body);
+    const write = path === '/v1/policy-store/install' || path === '/v1/policy-store/activate';
+    const operation = write ? `${path}:${await requestFingerprint(bodyJson)}` : '';
+    let idempotencyKey: string | undefined;
+    if (write) {
+      idempotencyKey = idempotencyKeys.current.get(operation);
+      if (!idempotencyKey) {
+        idempotencyKey = crypto.randomUUID();
+        if (idempotencyKeys.current.size >= 32) {
+          const oldest = idempotencyKeys.current.keys().next().value;
+          if (oldest) idempotencyKeys.current.delete(oldest);
+        }
+        idempotencyKeys.current.set(operation, idempotencyKey);
+      }
+    }
+    const response = await apiFetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
+      body: bodyJson,
+    });
     const result: unknown = await response.json();
     if (!response.ok) {
       throw new Error(apiErrorMessage(result, `Request failed (${response.status}).`));
     }
-    return asObject(result);
+    const object = asObject(result);
+    if (write) idempotencyKeys.current.delete(operation);
+    return object;
   }
 
   async function prepare(event: React.FormEvent) {
