@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 const snapshot = { snapshot_id: 'refunds@draft', clauses: [{ clause_id: 'refunds.txt/1#c1' }] };
-const rules = { rules: [{ rule_id: 'refunds/R-4.2' }] };
+const rules = { rules: [{ rule_id: 'refunds/R-4.2' }], claim_bindings: [{ binding_id: 'refunds/phrase-30-days' }] };
 const approvals = { schema_version: '0.1', bundle_hash: 'sha256:abc', approvals: [] };
 const keyring = { reviewers: {} };
 const publication = { publication_hash: 'sha256:def', bundle_hash: 'sha256:abc', merkle_root: 'sha256:123',
@@ -35,12 +35,16 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
     await route.fulfill({ json: publication });
   });
   await page.route('**/v1/policy-publication/proof', async route => {
-    expect(route.request().postDataJSON()).toMatchObject({ kind: 'clause', item_id: 'refunds.txt/1#c1' });
+    const body = route.request().postDataJSON() as { kind: string; item_id: string };
+    expect(['clause', 'claim_binding']).toContain(body.kind);
+    expect(body.item_id).toBe(body.kind === 'clause' ? 'refunds.txt/1#c1' : 'refunds/phrase-30-days');
     await route.fulfill({ json: { schema_version: '0.1', merkle_root: publication.merkle_root,
-      proof: { schema_version: '0.1', kind: 'clause', item_id: 'refunds.txt/1#c1' } } });
+      proof: { schema_version: '0.1', kind: body.kind, item_id: body.item_id } } });
   });
   await page.route('**/v1/policy-publication/proof/verify', async route => {
-    await route.fulfill({ json: { valid: true, merkle_root: publication.merkle_root } });
+    const body = route.request().postDataJSON() as { proof: { kind: string; item_id: string } };
+    await route.fulfill({ json: { valid: true, merkle_root: publication.merkle_root,
+      kind: body.proof.kind, item_id: body.proof.item_id } });
   });
   await page.route('**/v1/policy-store/install', async route => {
     expect(route.request().postDataJSON()).toEqual({ publication, keyring });
@@ -95,6 +99,13 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   const proofDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download verified inclusion proof' }).click();
   expect((await proofDownload).suggestedFilename()).toBe('policy-clause-refunds.txt_1_c1-proof.json');
+  await page.getByLabel('INCLUSION PROOF ITEM TYPE').selectOption('claim_binding');
+  await page.getByLabel('POLICY ITEM').selectOption('refunds/phrase-30-days');
+  await page.getByRole('button', { name: 'Create inclusion proof' }).click();
+  await expect(page.locator('.policy-publication').getByRole('status')).toContainText('Verified claim_binding inclusion');
+  const bindingProofDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download verified inclusion proof' }).click();
+  expect((await bindingProofDownload).suggestedFilename()).toBe('policy-claim_binding-refunds_phrase-30-days-proof.json');
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download publication JSON' }).click();
   expect((await download).suggestedFilename()).toBe('policy-publication-abc.json');
