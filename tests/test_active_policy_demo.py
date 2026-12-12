@@ -4,11 +4,14 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
+from typer.testing import CliRunner
 
 from grounded.api import app
 from grounded.active_policy import verify_active_publication
+from grounded.cli import app as cli_app
 
 
 def test_synthetic_active_policy_demo_generates_only_public_signers_and_verifies(
@@ -60,13 +63,22 @@ def test_synthetic_active_policy_demo_generates_only_public_signers_and_verifies
     for variable in ("GROUNDED_API_KEY", "GROUNDED_API_KEY_FILE", "GROUNDED_OIDC_ISSUER",
                      "GROUNDED_OIDC_AUDIENCE", "GROUNDED_OIDC_JWKS_URL"):
         monkeypatch.delenv(variable, raising=False)
+    resolved_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    cli_result = CliRunner().invoke(cli_app, [
+        "check", "--answer", str(demo / "answer.txt"), "--context", str(demo / "context.json"),
+        "--active-policy-store", str(demo / "policy-store" / "synthetic-tenant"),
+        "--keyring", str(demo / "keyring.json"), "--resolved-at", resolved_at,
+    ])
+    assert cli_result.exit_code == 30, cli_result.output
+    cli_report = json.loads(cli_result.output)["report"]
     with TestClient(app) as client:
         response = client.post(
             "/v1/guardrail/active", headers={"Authorization": f"Bearer {token}"},
-            json={"answer": answer, "customer_context": context},
+            json={"answer": answer, "customer_context": context, "resolved_at": resolved_at},
         )
     assert response.status_code == 200, response.text
     assert response.json()["policy_coverage"]["policy_coverage_verified"] is True
     assert response.json()["report"]["answer_verdict"] == "POLICY_VIOLATION"
     assert response.json()["report"]["claims"][0]["verdict"] == "CONTRADICTED"
     assert response.json()["delivery"]["action"] == "handoff"
+    assert response.json()["report"]["provenance"]["report_hash"] == cli_report["provenance"]["report_hash"]
