@@ -76,6 +76,8 @@ jobs:
           PY
       - name: Apply the PostgreSQL batch schema
         run: uv run --locked --extra server python -m grounded.batch_postgres migrate
+      - name: Verify PostgreSQL batch migration is idempotent
+        run: uv run --locked --extra server python -m grounded.batch_postgres migrate
       - name: Verify PostgreSQL row security and durable worker behavior
         run: uv run --locked --extra dev --extra server pytest -q tests/test_batch_jobs_postgres.py
   dashboard:
