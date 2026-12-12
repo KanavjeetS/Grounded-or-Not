@@ -6,12 +6,15 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
-from grounded.api import app
 from grounded.active_policy import verify_active_publication
+from grounded.api import guardrail_active_policy
 from grounded.cli import app as cli_app
+from grounded.contracts import ActiveGuardrailResponse
+from grounded.request_auth import APIKeyAuthMiddleware
 
 
 def test_synthetic_active_policy_demo_generates_only_public_signers_and_verifies(
@@ -71,7 +74,13 @@ def test_synthetic_active_policy_demo_generates_only_public_signers_and_verifies
     ])
     assert cli_result.exit_code == 30, cli_result.output
     cli_report = json.loads(cli_result.output)["report"]
-    with TestClient(app) as client:
+    test_api = FastAPI()
+    test_api.add_middleware(APIKeyAuthMiddleware)
+    test_api.add_api_route(
+        "/v1/guardrail/active", guardrail_active_policy, methods=["POST"],
+        response_model=ActiveGuardrailResponse, response_model_exclude_unset=True,
+    )
+    with TestClient(test_api) as client:
         response = client.post(
             "/v1/guardrail/active", headers={"Authorization": f"Bearer {token}"},
             json={"answer": answer, "customer_context": context, "resolved_at": resolved_at},
