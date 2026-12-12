@@ -27,6 +27,11 @@ def validate_rule_set(
                 errors.append(f"{rule['rule_id']}: rule is not approved.")
             elif len(rule["review"]["by"]) < 2:
                 errors.append(f"{rule['rule_id']}: approval requires two distinct reviewer IDs.")
+        for binding in rule_set.get("claim_bindings", []):
+            if binding["review"]["status"] != "approved":
+                errors.append(f"{binding['binding_id']}: claim phrase binding is not approved.")
+            elif len(binding["review"]["by"]) < 2:
+                errors.append(f"{binding['binding_id']}: phrase binding approval requires two distinct reviewer IDs.")
         errors.extend(validate_exception_graph(rule_set))
         if errors:
             return errors

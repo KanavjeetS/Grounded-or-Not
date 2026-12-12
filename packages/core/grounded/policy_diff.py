@@ -110,8 +110,13 @@ def compare_snapshots(
 
         result["rules"] = changes({item["rule_id"]: item for item in before_rules["rules"]},
                                   {item["rule_id"]: item for item in after_rules["rules"]}, "rule_id")
+        result["claim_bindings"] = changes(
+            {item["binding_id"]: item for item in before_rules.get("claim_bindings", [])},
+            {item["binding_id"]: item for item in after_rules.get("claim_bindings", [])}, "binding_id",
+        )
         result["ontology"] = changes(before_rules["ontology"], after_rules["ontology"], "variable")
         result["rule_matching"] = "exact_rule_id_and_structural_fields"
+        result["binding_matching"] = "exact_binding_id_and_structural_fields"
     if impact_reviews is not None:
         if not isinstance(impact_reviews, list) or len(impact_reviews) > 1000:
             raise ValueError("Impact reviews must be an array of at most 1000 snapshot review artifacts.")

@@ -42,6 +42,7 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "inspect-policy-store": {"success": 0, "invalid_input": 2},
     "resolve-publication": {"success": 0, "invalid_input": 2},
     "diagnose-published-claim": {"success": 0, "invalid_input": 2},
+    "diagnose-published-phrase": {"success": 0, "invalid_input": 2},
     "analyze-rules": {"success": 0, "invalid_input": 2},
     "inspect-evidence": {"success": 0, "invalid_input": 2},
     "index": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
@@ -148,7 +149,7 @@ def build_contract() -> dict[str, Any]:
             "exit_codes": COMMAND_EXIT_CODES[name],
         })
     return {
-        "spec_version": "1.7.0",
+        "spec_version": "1.8.0",
         "program": "grounded",
         "global_parameters": [_parameter_contract("global", parameter) for parameter in command_group.params],
         "help_flags": ["--help"],

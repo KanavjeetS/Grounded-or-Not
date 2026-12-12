@@ -20,6 +20,7 @@ from typing import Any, cast
 from jsonschema import Draft202012Validator, FormatChecker
 import rfc8785
 
+from grounded.claim_binding import validate_claim_binding_references
 from grounded.serialization import load_json
 
 
@@ -412,6 +413,9 @@ def validate_rules(rule_set: dict[str, Any], snapshot: dict[str, Any]) -> list[s
         effective = rule.get("effective")
         if effective and effective["to"] is not None and effective["from"] >= effective["to"]:
             errors.append(f"{rule_id}: effective end must be later than start.")
+    errors.extend(validate_claim_binding_references(rule_set))
+    for binding in rule_set.get("claim_bindings", []):
+        errors.extend(_condition_errors(binding["claim"]["conditions"], ontology, binding["binding_id"]))
     return errors
 
 

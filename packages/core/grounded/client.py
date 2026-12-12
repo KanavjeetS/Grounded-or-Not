@@ -565,6 +565,30 @@ class GroundedClient:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/policy-store/claim-diagnostic")
 
+    def diagnose_published_phrase(
+        self,
+        timestamp: str,
+        keyring: Mapping[str, Any],
+        answer: str,
+        *,
+        customer_context: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Diagnose an exact phrase binding in the signed policy active at a historical instant."""
+        if not isinstance(timestamp, str) or not timestamp.strip():
+            raise ValueError("timestamp must be a non-empty UTC timestamp.")
+        if not isinstance(answer, str) or not answer.strip() or len(answer) > 100_000:
+            raise ValueError("answer must be non-empty and at most 100000 characters.")
+        payload: dict[str, Any] = {
+            "timestamp": timestamp, "keyring": _policy_store_object(keyring, "Keyring"), "answer": answer,
+        }
+        if customer_context is not None:
+            payload["customer_context"] = _policy_store_object(customer_context, "Customer context")
+        try:
+            response = self._http.post("v1/policy-store/phrase-diagnostic", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/phrase-diagnostic")
+
     def replay(
         self,
         report: GroundedVerificationReport | Mapping[str, Any],
@@ -852,6 +876,30 @@ class AsyncGroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/policy-store/claim-diagnostic")
+
+    async def diagnose_published_phrase(
+        self,
+        timestamp: str,
+        keyring: Mapping[str, Any],
+        answer: str,
+        *,
+        customer_context: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Diagnose an exact phrase binding in the signed policy active at a historical instant."""
+        if not isinstance(timestamp, str) or not timestamp.strip():
+            raise ValueError("timestamp must be a non-empty UTC timestamp.")
+        if not isinstance(answer, str) or not answer.strip() or len(answer) > 100_000:
+            raise ValueError("answer must be non-empty and at most 100000 characters.")
+        payload: dict[str, Any] = {
+            "timestamp": timestamp, "keyring": _policy_store_object(keyring, "Keyring"), "answer": answer,
+        }
+        if customer_context is not None:
+            payload["customer_context"] = _policy_store_object(customer_context, "Customer context")
+        try:
+            response = await self._http.post("v1/policy-store/phrase-diagnostic", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/phrase-diagnostic")
 
     async def replay(
         self,

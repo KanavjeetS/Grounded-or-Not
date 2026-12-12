@@ -20,7 +20,7 @@ from grounded.retrieval import search_index
 from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
 from grounded.policy_test_generation import generate_policy_test_candidates
-from grounded.published_claim_diagnostic import diagnose_published_claim_at
+from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
 from grounded.grounding_diagnostic import LocalGroundingService, ModelUnavailable
@@ -185,6 +185,11 @@ class PolicyStoreResolveRequest(PolicyStoreInspectRequest):
 class PolicyStoreClaimDiagnosticRequest(PolicyStoreResolveRequest):
     claim: dict[str, Any]
     registry: dict[str, Any]
+    customer_context: dict[str, Any] | None = None
+
+
+class PolicyStorePhraseDiagnosticRequest(PolicyStoreResolveRequest):
+    answer: str = Field(min_length=1, max_length=100_000)
     customer_context: dict[str, Any] | None = None
 
 
@@ -669,6 +674,22 @@ def diagnose_claim_against_historical_policy(
     try:
         return diagnose_published_claim_at(_policy_store_root(http_request), request.timestamp, request.keyring,
                                            request.claim, request.registry, request.customer_context)
+    except PolicyStoreLockTimeout as error:
+        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-store/phrase-diagnostic")
+def diagnose_phrase_against_published_policy(
+    request: PolicyStorePhraseDiagnosticRequest, http_request: Request,
+) -> dict[str, Any]:
+    try:
+        return diagnose_published_phrase_at(
+            _policy_store_root(http_request), request.timestamp, request.keyring,
+            request.answer, request.customer_context,
+        )
     except PolicyStoreLockTimeout as error:
         raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
                             headers={"Retry-After": "1"}) from error

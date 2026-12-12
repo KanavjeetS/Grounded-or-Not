@@ -26,7 +26,8 @@
         "additionalProperties": false
       }
     },
-    "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}}
+    "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}},
+    "claim_bindings": {"type": "array", "items": {"$ref": "#/$defs/claimBinding"}}
   },
   "additionalProperties": false,
   "$defs": {
@@ -59,6 +60,36 @@
         "materiality": {"enum": ["money", "time_limit", "eligibility", "legal_right", "procedure", "informational"]},
         "source": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["clause", "chars"], "properties": {"clause": {"type": "string", "minLength": 1}, "chars": {"type": "array", "prefixItems": [{"type": "integer", "minimum": 0}, {"type": "integer", "minimum": 0}], "minItems": 2, "maxItems": 2}}, "additionalProperties": false}},
         "review": {"type": "object", "required": ["status", "by"], "properties": {"status": {"enum": ["proposed", "approved", "rejected"]}, "by": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "pattern": "\\S"}}}, "additionalProperties": false}
+      },
+      "additionalProperties": false
+    },
+    "claimBinding": {
+      "type": "object",
+      "required": ["binding_id", "phrase", "claim", "registry", "review"],
+      "properties": {
+        "binding_id": {"type": "string", "minLength": 1, "maxLength": 200, "pattern": "\\S"},
+        "phrase": {"type": "string", "minLength": 1, "maxLength": 2000, "pattern": "\\S"},
+        "claim": {
+          "type": "object",
+          "required": ["subject", "action", "object", "conditions"],
+          "properties": {
+            "subject": {"type": "string", "minLength": 1, "pattern": "\\S"},
+            "action": {"type": "string", "minLength": 1, "pattern": "\\S"},
+            "object": {"type": "string", "minLength": 1, "pattern": "\\S"},
+            "conditions": {"type": "array", "items": {"$ref": "#/$defs/condition"}}
+          },
+          "additionalProperties": false
+        },
+        "registry": {"type": "object"},
+        "review": {
+          "type": "object",
+          "required": ["status", "by"],
+          "properties": {
+            "status": {"enum": ["proposed", "approved", "rejected"]},
+            "by": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "pattern": "\\S"}}
+          },
+          "additionalProperties": false
+        }
       },
       "additionalProperties": false
     }

@@ -154,6 +154,13 @@ def _verify_approvals(
         missing = sorted(signers - set(rule["review"]["by"]))
         if missing:
             raise ValueError(f"Rule {rule['rule_id']!r} is not approved by signing reviewer(s): {', '.join(missing)}.")
+    for binding in rule_set.get("claim_bindings", []):
+        missing = sorted(signers - set(binding["review"]["by"]))
+        if missing:
+            raise ValueError(
+                f"Claim phrase binding {binding['binding_id']!r} is not approved by signing reviewer(s): "
+                f"{', '.join(missing)}."
+            )
     return sorted(verified, key=lambda item: item["reviewer_id"])
 
 

@@ -27,6 +27,10 @@ function asObject(value: unknown): JsonObject {
   return value as JsonObject;
 }
 
+function isJsonObject(value: unknown): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export default function PolicyPublication() {
   const [snapshot, setSnapshot] = useState<JsonObject | null>(null);
   const [rules, setRules] = useState<JsonObject | null>(null);
@@ -49,6 +53,8 @@ export default function PolicyPublication() {
   const [resolvedPublication, setResolvedPublication] = useState<Publication | null>(null);
   const [historicalClaim, setHistoricalClaim] = useState('{"subject":"customer","action":"receive_refund","object":"item","conditions":[]}');
   const [historicalRegistry, setHistoricalRegistry] = useState('{"conditions":[],"exception_ids":[]}');
+  const [historicalAnswer, setHistoricalAnswer] = useState('');
+  const [historicalContext, setHistoricalContext] = useState('{}');
   const [historicalDiagnostic, setHistoricalDiagnostic] = useState<JsonObject | null>(null);
   const [diagnosticBusy, setDiagnosticBusy] = useState(false);
   const [storeBusy, setStoreBusy] = useState(false);
@@ -282,6 +288,20 @@ export default function PolicyPublication() {
     } finally { setDiagnosticBusy(false); }
   }
 
+  async function diagnosePhraseAtResolvedPolicy(event: React.FormEvent) {
+    event.preventDefault();
+    if (!keyring || !resolutionAt || !resolvedPublication || !historicalAnswer.trim()) return;
+    setDiagnosticBusy(true); setError(''); setHistoricalDiagnostic(null);
+    try {
+      const parsedContext = asObject(parseJsonStrict(historicalContext));
+      setHistoricalDiagnostic(await request('/v1/policy-store/phrase-diagnostic', {
+        keyring, timestamp: new Date(resolutionAt).toISOString(), answer: historicalAnswer, customer_context: parsedContext,
+      }));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to diagnose the phrase against the historical policy.');
+    } finally { setDiagnosticBusy(false); }
+  }
+
   function download() {
     if (!publication) return;
     const url = URL.createObjectURL(new Blob([`${JSON.stringify(publication, null, 2)}\n`], { type: 'application/json' }));
@@ -392,7 +412,7 @@ export default function PolicyPublication() {
               <button disabled={!resolutionAt || storeBusy}>{storeBusy ? 'Resolving…' : 'Resolve historical publication'}</button>
             </form>
             {resolvedPublication && <div className="evidence"><span>HISTORICAL POLICY · {resolvedPublication.publication_hash}</span>
-              <p className="sub">Resolved publication snapshot {String((resolvedPublication.snapshot as JsonObject).snapshot_id)}. Structured diagnostics use the signed rules active at this instant, while claim binding and required-facts registry review remain unverified.</p>
+              <p className="sub">Resolved publication snapshot {String((resolvedPublication.snapshot as JsonObject).snapshot_id)}. Exact phrase diagnostics use only two-reviewer bindings contained in the verified signed rule set. Findings remain candidates because policy coverage is not yet verified.</p>
               <button type="button" onClick={() => {
                 const url = URL.createObjectURL(new Blob([`${JSON.stringify(resolvedPublication, null, 2)}\n`], { type: 'application/json' }));
                 const link = document.createElement('a'); link.href = url; link.download = `historical-policy-${resolvedPublication.bundle_hash.slice(7, 19)}.json`;
@@ -405,7 +425,14 @@ export default function PolicyPublication() {
                 <textarea id="historical-registry" value={historicalRegistry} onChange={event => { setHistoricalRegistry(event.target.value); setHistoricalDiagnostic(null); }} rows={4} />
                 <button disabled={!keyring || diagnosticBusy}>{diagnosticBusy ? 'Diagnosing…' : 'Diagnose at this historical policy'}</button>
               </form>
-              {historicalDiagnostic && <div className="scenario" role="status"><strong>Diagnostic candidate · {String(((historicalDiagnostic.claim_diagnostic as JsonObject).diagnostic_verdict) ?? 'unknown').replaceAll('_', ' ').toLowerCase()}</strong><p className="sub">Store integrity and signatures verified against the supplied keyring. Natural-language mapping, source coverage, registry completeness, and keyring ownership remain unverified.</p></div>}
+              <form onSubmit={diagnosePhraseAtResolvedPolicy}>
+                <label htmlFor="historical-answer">COMPLETE SINGLE-CLAIM ANSWER</label>
+                <textarea id="historical-answer" value={historicalAnswer} onChange={event => { setHistoricalAnswer(event.target.value); setHistoricalDiagnostic(null); }} rows={3} maxLength={100000} />
+                <label htmlFor="historical-context">CUSTOMER CONTEXT JSON</label>
+                <textarea id="historical-context" value={historicalContext} onChange={event => { setHistoricalContext(event.target.value); setHistoricalDiagnostic(null); }} rows={3} />
+                <button disabled={!keyring || !historicalAnswer.trim() || diagnosticBusy}>{diagnosticBusy ? 'Diagnosing…' : 'Match signed phrase and diagnose'}</button>
+              </form>
+              {historicalDiagnostic && <div className="scenario" role="status"><strong>{String(historicalDiagnostic.diagnostic_status ?? 'Diagnostic candidate').replaceAll('_', ' ')} · {String((isJsonObject(historicalDiagnostic.claim_diagnostic) ? historicalDiagnostic.claim_diagnostic.diagnostic_verdict : undefined) ?? 'no verdict').replaceAll('_', ' ').toLowerCase()}</strong><p className="sub">Store integrity and publication signatures were checked against the supplied keyring. {historicalDiagnostic.natural_language_mapping_verified === true ? 'The approved exact phrase and registry mapping were verified.' : 'Natural-language mapping and registry review remain unverified.'} Source coverage, policy coverage, answer-level verdict, and keyring ownership remain unverified.</p>{isJsonObject(historicalDiagnostic.binding) && <p className="sub">Binding {String(historicalDiagnostic.binding.binding_id)} · reviewers {String(Array.isArray(historicalDiagnostic.binding.reviewers) ? historicalDiagnostic.binding.reviewers.join(', ') : 'unknown')}</p>}{isJsonObject(historicalDiagnostic.claim_diagnostic) && <details><summary>Structured diagnostic and counterexample</summary><pre>{JSON.stringify(historicalDiagnostic.claim_diagnostic, null, 2)}</pre></details>}</div>}
             </div>}
           </>}
         </div>
@@ -425,7 +452,7 @@ export default function PolicyPublication() {
     </div><div>
       <p className="label">REVIEWER WORKFLOW</p>
       <ol><li>Load or paste a draft snapshot and rules, then edit the JSON in place.</li><li>Prepare the canonical approval message and send the bytes to each authorized reviewer’s signing tool.</li><li>Load the approval signatures and trusted public-key registry.</li><li>Verify all signatures and download the immutable publication envelope.</li></ol>
-      <p className="sub">All signers must be listed in every rule’s <code>review.by</code>. The keyring is trusted only because you supplied it; this prototype does not authenticate key ownership or manage rotation and revocation.</p>
+      <p className="sub">All signers must be listed in every rule and claim phrase binding’s <code>review.by</code>. The keyring is trusted only because you supplied it; this prototype does not authenticate key ownership or manage rotation and revocation.</p>
     </div></div>
   </section>;
 }

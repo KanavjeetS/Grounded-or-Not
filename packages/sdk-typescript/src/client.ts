@@ -359,6 +359,21 @@ export class GroundedClient {
     }, options), 'Historical claim diagnostic response');
   }
 
+  async diagnosePublishedPhrase(
+    timestamp: string,
+    keyring: Record<string, unknown>,
+    answer: string,
+    customerContext?: Record<string, unknown>,
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    if (!timestamp.trim()) throw new GroundedContractError('timestamp must be a non-empty UTC timestamp');
+    if (!answer.trim() || answer.length > 100_000) throw new GroundedContractError('answer must be non-empty and at most 100000 characters');
+    return asRecord(await this.send('/v1/policy-store/phrase-diagnostic', {
+      timestamp, keyring, answer,
+      ...(customerContext === undefined ? {} : { customer_context: customerContext }),
+    }, options), 'Historical phrase diagnostic response');
+  }
+
   async replay(
     report: GroundedVerificationReport,
     request: GroundedReplayInputs,

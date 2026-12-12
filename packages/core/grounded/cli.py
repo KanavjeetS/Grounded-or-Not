@@ -28,7 +28,7 @@ from grounded.retrieval import build_index, search_index
 from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
 from grounded.policy_test_generation import generate_policy_test_candidates
-from grounded.published_claim_diagnostic import diagnose_published_claim_at
+from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
@@ -619,6 +619,27 @@ def diagnose_claim_against_stored_policy(
                                             _read_json(registry), _read_json(context) if context else {})
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to diagnose claim against historical policy: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("diagnose-published-phrase")
+def diagnose_phrase_against_stored_policy(
+    answer: Path = typer.Option(..., "--answer", exists=True, dir_okay=False, readable=True,
+                                help="Complete single-claim answer text to match exactly."),
+    keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
+    store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    at: str = typer.Option(..., "--at", help="ISO-8601 UTC instant for policy activation and evaluation."),
+    context: Path = typer.Option(None, "--context", exists=True, dir_okay=False, readable=True),
+) -> None:
+    """Diagnose an exactly bound phrase against the signed publication active at a time."""
+    try:
+        result = diagnose_published_phrase_at(
+            store, at, _read_json(keyring), answer.read_bytes().decode("utf-8"),
+            _read_json(context) if context else {},
+        )
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
+        typer.echo(f"Unable to diagnose phrase against historical policy: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 

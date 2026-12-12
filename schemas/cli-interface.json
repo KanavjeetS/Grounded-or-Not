@@ -1,5 +1,5 @@
 {
-  "spec_version": "1.7.0",
+  "spec_version": "1.8.0",
   "program": "grounded",
   "global_parameters": [
     {
@@ -1893,6 +1893,122 @@
           "required": true,
           "multiple": false,
           "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "keyring",
+          "kind": "option",
+          "flags": [
+            "--keyring"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "store",
+          "kind": "option",
+          "flags": [
+            "--store"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Existing local publication store.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "at",
+          "kind": "option",
+          "flags": [
+            "--at"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "ISO-8601 UTC instant for policy activation and evaluation.",
+          "default": null
+        },
+        {
+          "name": "context",
+          "kind": "option",
+          "flags": [
+            "--context"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "diagnose-published-phrase",
+      "help": "Diagnose an exactly bound phrase against the signed publication active at a time.",
+      "parameters": [
+        {
+          "name": "answer",
+          "kind": "option",
+          "flags": [
+            "--answer"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Complete single-claim answer text to match exactly.",
           "constraints": {
             "path": {
               "exists": true,
