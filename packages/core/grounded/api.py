@@ -245,6 +245,7 @@ class APIIdentityResponse(BaseModel):
     key_id: str
     scopes: list[str]
     expires_at: str | None
+    idempotency_enabled: bool
 
 
 class ReviewAgreementRequest(BaseModel):
@@ -360,7 +361,8 @@ class StrictJSONRoute(APIRoute):
 
 
 app = FastAPI(title="Grounded local development API", version="0.1.0")
-app.add_middleware(RequestIdempotencyMiddleware, config=configured_idempotency())
+_IDEMPOTENCY_CONFIG = configured_idempotency()
+app.add_middleware(RequestIdempotencyMiddleware, config=_IDEMPOTENCY_CONFIG)
 app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=configured_max_request_bytes())
 app.add_middleware(RequestQuotaMiddleware, config=configured_request_quota())
 app.add_middleware(APIKeyAuthMiddleware)
@@ -398,6 +400,7 @@ def auth_identity(request: Request) -> dict[str, Any]:
         "key_id": getattr(request.state, "api_key_id", "local"),
         "scopes": getattr(request.state, "api_scopes", ["api:admin"]),
         "expires_at": getattr(request.state, "api_key_expires_at", None),
+        "idempotency_enabled": _IDEMPOTENCY_CONFIG is not None,
     }
 
 

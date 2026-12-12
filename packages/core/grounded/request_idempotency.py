@@ -18,7 +18,10 @@ from redis.exceptions import RedisError
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-_IDEMPOTENT_ROUTES = frozenset({("POST", "/v1/policy-store/install"), ("POST", "/v1/policy-store/activate")})
+_IDEMPOTENT_ROUTES = frozenset({
+    ("POST", "/v1/policy-store/install"), ("POST", "/v1/policy-store/activate"),
+    ("POST", "/v1/policy-store/restore"),
+})
 _KEY_PATTERN = re.compile(r"[A-Za-z0-9._~-]{1,128}\Z")
 _KEY_PREFIX_PATTERN = re.compile(r"[A-Za-z0-9:_-]{1,128}\Z")
 _MAX_CACHED_RESPONSE_BYTES = 1024 * 1024

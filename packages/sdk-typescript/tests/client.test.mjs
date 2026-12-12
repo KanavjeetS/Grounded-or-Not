@@ -108,12 +108,15 @@ test('backs up and stages a policy store through the API', async () => {
     fetch: async (input, init) => {
       const path = new URL(input).pathname;
       paths.push(path);
-      if (path.endsWith('/restore')) assert.deepEqual(JSON.parse(String(init?.body)), { backup, keyring: { reviewers: {} } });
+      if (path.endsWith('/restore')) {
+        assert.deepEqual(JSON.parse(String(init?.body)), { backup, keyring: { reviewers: {} } });
+        assert.equal(new Headers(init?.headers).get('Idempotency-Key'), 'restore-attempt-1');
+      }
       return Response.json(path.endsWith('/backup') ? backup : restored);
     },
   });
   assert.deepEqual(await client.backupPolicyStore({ reviewers: {} }), backup);
-  assert.deepEqual(await client.restorePolicyStore(backup, { reviewers: {} }), restored);
+  assert.deepEqual(await client.restorePolicyStore(backup, { reviewers: {} }, { idempotencyKey: 'restore-attempt-1' }), restored);
   assert.deepEqual(paths, ['/v1/policy-store/backup', '/v1/policy-store/restore']);
 });
 

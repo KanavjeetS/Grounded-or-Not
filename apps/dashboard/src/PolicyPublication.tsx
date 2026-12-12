@@ -133,10 +133,21 @@ export default function PolicyPublication() {
 
   async function request(path: string, body: JsonObject) {
     const bodyJson = JSON.stringify(body);
-    const write = path === '/v1/policy-store/install' || path === '/v1/policy-store/activate';
-    const operation = write ? `${path}:${await requestFingerprint(bodyJson)}` : '';
-    let idempotencyKey: string | undefined;
+    const write = path === '/v1/policy-store/install' || path === '/v1/policy-store/activate'
+      || path === '/v1/policy-store/restore';
+    let idempotencySupported = false;
     if (write) {
+      try {
+        const capabilityResponse = await apiFetch('/v1/auth/identity');
+        const capability: unknown = await capabilityResponse.json();
+        idempotencySupported = capabilityResponse.ok && isJsonObject(capability) && capability.idempotency_enabled === true;
+      } catch {
+        // Keep the write available when capability discovery is unavailable; omit the optional header.
+      }
+    }
+    const operation = write && idempotencySupported ? `${path}:${await requestFingerprint(bodyJson)}` : '';
+    let idempotencyKey: string | undefined;
+    if (operation) {
       idempotencyKey = idempotencyKeys.current.get(operation);
       if (!idempotencyKey) {
         idempotencyKey = crypto.randomUUID();
@@ -157,7 +168,7 @@ export default function PolicyPublication() {
       throw new Error(apiErrorMessage(result, `Request failed (${response.status}).`));
     }
     const object = asObject(result);
-    if (write) idempotencyKeys.current.delete(operation);
+    if (operation) idempotencyKeys.current.delete(operation);
     return object;
   }
 

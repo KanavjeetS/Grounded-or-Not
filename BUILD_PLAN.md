@@ -48,7 +48,7 @@ The structured claim diagnostic now emits a deterministic minimized core of requ
 
 ## Phase 3 — Enterprise service and operations, weeks 19–26
 
-A Redis/Valkey-backed per-tenant fixed-window request quota now works across API workers and fails closed when its configured backend is unavailable. Optional Redis idempotency now protects policy install and activation retries per tenant; broader idempotency coverage, tier-specific queues, and weighted compute budgets remain open.
+A Redis/Valkey-backed per-tenant fixed-window request quota now works across API workers and fails closed when its configured backend is unavailable. Optional Redis idempotency now protects policy install, activation, and staged restore retries per tenant; the API identity endpoint advertises capability and the dashboard omits keys when Redis support is disabled. Broader idempotency coverage, tier-specific queues, and weighted compute budgets remain open.
 
 The API can also validate OIDC bearer JWTs against a configured HTTPS issuer and JWKS endpoint, enforce audience and expiry, and map signed tenant and API-scope claims. The dashboard now supports public-client authorization-code/PKCE sign-in, verifies ID-token signature/issuer/audience/nonce, keeps the API access token in memory, and still accepts manual tenant credentials. SAML, SCIM, group-to-role mapping, and full tenant data ownership remain open.
 

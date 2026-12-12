@@ -577,6 +577,10 @@ def test_policy_store_backup_api_returns_verified_bundle(signed_policy_case, tmp
     monkeypatch.setenv("GROUNDED_POLICY_STORE_DIR", str(store))
     monkeypatch.setenv("GROUNDED_POLICY_STORE_RESTORE_DIR", str(recovery))
 
+    identity = TestClient(app).get("/v1/auth/identity")
+    assert identity.status_code == 200
+    assert isinstance(identity.json()["idempotency_enabled"], bool)
+
     response = TestClient(app).post("/v1/policy-store/backup", json={"keyring": keyring})
 
     assert response.status_code == 200

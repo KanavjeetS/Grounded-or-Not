@@ -77,10 +77,11 @@ def test_sync_sdk_exports_and_stages_a_policy_store_backup() -> None:
 
     with GroundedClient("https://example.test", transport=httpx.MockTransport(handle)) as client:
         assert client.backup_policy_store(keyring) == backup
-        assert client.restore_policy_store(backup, keyring) == restored
+        assert client.restore_policy_store(backup, keyring, idempotency_key="restore-test") == restored
 
     assert [request.url.path for request in received] == ["/v1/policy-store/backup", "/v1/policy-store/restore"]
     assert json.loads(received[1].content) == {"backup": backup, "keyring": keyring}
+    assert received[1].headers["Idempotency-Key"] == "restore-test"
 
 
 def test_sdk_rejects_invalid_requests_before_network_io() -> None:
@@ -191,11 +192,12 @@ def test_async_sdk_exports_and_stages_a_policy_store_backup() -> None:
     async def run() -> None:
         async with AsyncGroundedClient("https://example.test", transport=httpx.MockTransport(handle)) as client:
             assert await client.backup_policy_store(keyring) == backup
-            assert await client.restore_policy_store(backup, keyring) == restored
+            assert await client.restore_policy_store(backup, keyring, idempotency_key="restore-test") == restored
 
     asyncio.run(run())
     assert [request.url.path for request in received] == ["/v1/policy-store/backup", "/v1/policy-store/restore"]
     assert json.loads(received[1].content) == {"backup": backup, "keyring": keyring}
+    assert received[1].headers["Idempotency-Key"] == "restore-test"
 
 
 def test_sync_sdk_validates_liveness_document() -> None:

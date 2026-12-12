@@ -10,6 +10,7 @@ type TenantIdentity = {
   key_id: string;
   scopes: string[];
   expires_at: string | null;
+  idempotency_enabled: boolean;
 };
 
 function isIdentity(value: unknown): value is TenantIdentity {
@@ -22,6 +23,7 @@ function isIdentity(value: unknown): value is TenantIdentity {
     && typeof identity.key_id === 'string'
     && Array.isArray(identity.scopes)
     && identity.scopes.every(scope => typeof scope === 'string')
+    && typeof identity.idempotency_enabled === 'boolean'
     && (identity.expires_at === null
       || typeof identity.expires_at === 'string' && !Number.isNaN(Date.parse(identity.expires_at)));
 }

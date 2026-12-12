@@ -7,6 +7,7 @@ const keyring = { reviewers: {} };
 const publication = { publication_hash: 'sha256:def', bundle_hash: 'sha256:abc', merkle_root: 'sha256:123',
   schema_version: '1.1', status: 'published', snapshot: { snapshot_id: 'refunds@draft' }, rules };
 let activePublication = 'sha256:old';
+let idempotencyEnabled = false;
 let expectedHistoricalTimestamp = '';
 const history = [
   { sequence: 1, action: 'publish', publication_hash: 'sha256:old', recorded_at: '2026-12-09T12:00:00Z', event_hash: 'sha256:event1' },
@@ -20,11 +21,17 @@ function storeState() {
 
 test('prepares, verifies, and downloads a signed policy publication', async ({ page }) => {
   activePublication = 'sha256:old';
+  idempotencyEnabled = false;
   history.splice(0, history.length,
     { sequence: 1, action: 'publish', publication_hash: 'sha256:old', recorded_at: '2026-12-09T12:00:00Z', event_hash: 'sha256:event1' });
   await page.route('**/v1/approval-message', async route => {
     expect(route.request().postDataJSON()).toEqual({ snapshot, rules });
     await route.fulfill({ json: { bundle_hash: 'sha256:abc', merkle_root: 'sha256:123', message_base64: 'eyJwdXJwb3NlIjoidGVzdCJ9' } });
+  });
+  await page.route('**/v1/auth/identity', async route => {
+    await route.fulfill({ json: { schema_version: '0.1', tenant_id: 'local', tenant_scoped: false,
+      auth_mode: 'local', key_id: 'local', scopes: ['api:admin'], expires_at: null,
+      idempotency_enabled: idempotencyEnabled } });
   });
   await page.route('**/v1/policy-publication/verify', async route => {
     expect(route.request().postDataJSON()).toEqual({ publication, keyring });
@@ -47,6 +54,7 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
       kind: body.proof.kind, item_id: body.proof.item_id } });
   });
   await page.route('**/v1/policy-store/install', async route => {
+    expect(route.request().headers()['idempotency-key']).toBeUndefined();
     expect(route.request().postDataJSON()).toEqual({ publication, keyring });
     activePublication = publication.publication_hash;
     history.push({ sequence: history.length + 1, action: 'publish', publication_hash: activePublication,
@@ -63,6 +71,7 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
       events: history, publications: [{ publication_hash: publication.publication_hash, publication }] } });
   });
   await page.route('**/v1/policy-store/restore', async route => {
+    expect(route.request().headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
     expect(route.request().postDataJSON()).toMatchObject({ keyring,
       backup: { backup_hash: `sha256:${'b'.repeat(64)}` } });
     await route.fulfill({ json: { restored: true, configured_store_dir: '/var/lib/grounded/policy-recovery', restart_required: true } });
@@ -138,6 +147,7 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   const backup = { schema_version: '0.1', backup_hash: `sha256:${'b'.repeat(64)}`,
     events: history, publications: [{ publication_hash: publication.publication_hash, publication }] };
   await page.locator('#policy-store-backup-file').setInputFiles({ name: 'store-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
+  idempotencyEnabled = true;
   await page.getByRole('button', { name: 'Restore backup to staging' }).click();
   await expect(page.locator('.policy-publication').getByText(/Backup verified and restored to/))
     .toContainText('Point GROUNDED_POLICY_STORE_DIR there and restart the API');
