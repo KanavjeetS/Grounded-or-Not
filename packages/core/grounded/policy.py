@@ -1,7 +1,7 @@
-"""Build draft snapshots from text, PDF, DOCX, and HTML source documents.
+"""Compile and validate local policy snapshots and draft rule sets.
 
-The text parser uses provisional paragraph and numbered-heading boundaries. Rule extraction,
-review and publication are separate stages that have not been implemented yet.
+Document boundaries and extracted layout are versioned compiler outputs that
+require human review. Approval, signing, and publication are separate workflows.
 Offsets are zero-based Unicode code-point offsets in decoded or extracted text.
 """
 

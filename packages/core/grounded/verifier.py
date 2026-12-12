@@ -228,7 +228,7 @@ def verify(answer: str, policy: str, question: str = "", *,
                 and isinstance(syntax_by_claim[index - 1], list)):
             claim["syntactic_slots"] = syntax_by_claim[index - 1]
         if checkworthy and claim["verdict"] == "ABSTAIN":
-            claim["no_evidence_reason"] = "Policy compilation and evidence verification are not available yet."
+            claim["no_evidence_reason"] = "Semantic policy binding and evidence verification are not available for this claim."
         if checkworthy and not retrieval_attached:
             claim["candidate_retrieval"] = {"method": "exhaustive_paragraphs", "status": "complete" if exhaustive else "limit_exceeded",
                                             "total_clauses": len(paragraphs), "candidates": candidates}
