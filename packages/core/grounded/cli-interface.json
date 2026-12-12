@@ -1,5 +1,5 @@
 {
-  "spec_version": "1.8.0",
+  "spec_version": "1.9.0",
   "program": "grounded",
   "global_parameters": [
     {
@@ -5344,6 +5344,68 @@
       "exit_codes": {
         "success": 0,
         "invalid_input": 2
+      }
+    },
+    {
+      "name": "validate-eval-splits",
+      "help": "Check split-level leakage using opaque source-interaction group IDs.",
+      "parameters": [
+        {
+          "name": "datasets",
+          "kind": "argument",
+          "flags": [
+            "datasets"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "At least two frozen review datasets with declared split assignments.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "allow_missing_source_groups",
+          "kind": "option",
+          "flags": [
+            "--allow-missing-source-groups"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Report incomplete source grouping without failing the split gate.",
+          "default": false
+        },
+        {
+          "name": "allow_missing_splits",
+          "kind": "option",
+          "flags": [
+            "--allow-missing-splits"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Allow exploratory audits that do not include all three splits.",
+          "default": false
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "failed_evaluation_gate": 10
       }
     },
     {

@@ -62,7 +62,7 @@ def _load_review_dataset(
         by_case[case_id].append(item)
 
     for case_id, items in by_case.items():
-        for field in ("answer", "question", "domain"):
+        for field in ("answer", "question", "domain", "source_group_id"):
             if any(field in item for item in items) and any(item.get(field) != items[0].get(field) for item in items[1:]):
                 raise ValueError(f"Claims in case {case_id} disagree on case-level {field}.")
     return dataset, "sha256:" + sha256(dataset_bytes).hexdigest(), by_case
@@ -78,6 +78,75 @@ def inspect_review_dataset(dataset_bytes: bytes, *, require_evaluation_ready: bo
                         and all("answer" in item and "answer_span" in item for item in claims))
     return {"valid": True, "dataset_id": dataset_id, "claims": len(claims), "cases": len(by_case),
             "split": dataset.get("split"), "evaluation_ready": evaluation_ready}
+
+
+def validate_evaluation_splits(
+    datasets: list[tuple[str, bytes]], *, require_source_groups: bool = True, require_all_splits: bool = True,
+) -> dict[str, Any]:
+    """Audit frozen reviewer corpora for source-group leakage between splits.
+
+    ``source_group_id`` must be an opaque, non-PII identifier for the source
+    interaction or customer episode that produced a case. The same group may
+    occur in multiple files within one split, but never across fitting,
+    calibration, and held-out splits.
+    """
+    if not isinstance(datasets, list) or len(datasets) < 2:
+        raise ValueError("Evaluation split validation requires at least two frozen datasets.")
+    if type(require_source_groups) is not bool:
+        raise ValueError("Source-group requirement must be a boolean.")
+    if type(require_all_splits) is not bool:
+        raise ValueError("All-splits requirement must be a boolean.")
+
+    split_cases: dict[str, int] = {"fitting": 0, "calibration": 0, "held_out": 0}
+    manifests: list[dict[str, Any]] = []
+    group_splits: dict[str, set[str]] = defaultdict(set)
+    ungrouped_cases = 0
+    total_cases = 0
+
+    for _, dataset_bytes in datasets:
+        dataset, dataset_id, by_case = _load_review_dataset(dataset_bytes, require_evaluation_ready=True)
+        split = dataset["split"]
+        split_cases[split] += len(by_case)
+        total_cases += len(by_case)
+        domains = sorted({
+            items[0]["domain"] for items in by_case.values() if isinstance(items[0].get("domain"), str)
+        })
+        manifests.append({
+            "dataset_id": dataset_id,
+            "split": split,
+            "cases": len(by_case),
+            "claims": len(dataset["claims"]),
+            "domains": domains,
+        })
+        for items in by_case.values():
+            source_group_id = items[0].get("source_group_id")
+            if source_group_id is None:
+                ungrouped_cases += 1
+            else:
+                group_splits[source_group_id].add(split)
+
+    cross_split_groups = sum(1 for splits in group_splits.values() if len(splits) > 1)
+    source_groups_complete = ungrouped_cases == 0
+    missing_splits = [split for split, cases in split_cases.items() if cases == 0]
+    all_splits_present = not missing_splits
+    return {
+        "valid": True,
+        "leakage_free": cross_split_groups == 0,
+        "source_groups_complete": source_groups_complete,
+        "source_group_requirement_enabled": require_source_groups,
+        "all_splits_present": all_splits_present,
+        "missing_splits": missing_splits,
+        "all_splits_requirement_enabled": require_all_splits,
+        "split_cases": split_cases,
+        "datasets": manifests,
+        "total_cases": total_cases,
+        "source_groups": len(group_splits),
+        "ungrouped_cases": ungrouped_cases,
+        "cross_split_source_groups": cross_split_groups,
+        "passed": cross_split_groups == 0
+        and (source_groups_complete or not require_source_groups)
+        and (all_splits_present or not require_all_splits),
+    }
 
 
 def build_claim_evaluation_suite(

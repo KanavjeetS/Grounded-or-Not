@@ -70,6 +70,7 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "verify-adjudication": {"success": 0, "invalid_input": 2},
     "compile-review-eval": {"success": 0, "invalid_input": 2},
     "validate-review-dataset": {"success": 0, "invalid_input": 2},
+    "validate-eval-splits": {"success": 0, "invalid_input": 2, "failed_evaluation_gate": 10},
     "eval": {"success": 0, "invalid_input": 2, "failed_or_skipped_cases": 10, "runtime_failure": 3},
     "eval-retrieval": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
     "validate": {"valid": 0, "invalid": 2},
@@ -165,7 +166,7 @@ def build_contract() -> dict[str, Any]:
             "exit_codes": COMMAND_EXIT_CODES[name],
         })
     return {
-        "spec_version": "1.8.0",
+        "spec_version": "1.9.0",
         "program": "grounded",
         "global_parameters": [_parameter_contract("global", parameter) for parameter in command_group.params],
         "help_flags": ["--help"],

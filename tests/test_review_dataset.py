@@ -12,7 +12,7 @@ import yaml
 from grounded.cli import app
 from grounded.evaluation import evaluate_suite
 from grounded.review_agreement import adjudicate_reviews
-from grounded.review_dataset import build_claim_evaluation_suite, inspect_review_dataset
+from grounded.review_dataset import build_claim_evaluation_suite, inspect_review_dataset, validate_evaluation_splits
 
 
 def fixture_data():
@@ -31,6 +31,16 @@ def fixture_data():
     right = {**left, "reviewer_id": "reviewer-b", "labels": [dict(item) for item in left["labels"]]}
     artifact = adjudicate_reviews(left, right, "adjudicator-c", [])
     return dataset, dataset_bytes, artifact
+
+
+def split_fixture(split, case_id, source_group_id=None):
+    dataset, _, _ = fixture_data()
+    dataset["split"] = split
+    for item in dataset["claims"]:
+        item["case_id"] = case_id
+        if source_group_id is not None:
+            item["source_group_id"] = source_group_id
+    return (json.dumps(dataset, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
 
 
 def test_frozen_review_dataset_schema_is_valid_and_shared_with_package():
@@ -187,6 +197,73 @@ def test_inspect_review_dataset_reports_contract_and_evaluation_readiness():
         "split": "held_out",
         "evaluation_ready": True,
     }
+
+
+def test_evaluation_split_audit_rejects_source_groups_shared_across_splits():
+    result = validate_evaluation_splits([
+        ("fitting", split_fixture("fitting", "fit-1", "opaque-episode-a")),
+        ("held-out", split_fixture("held_out", "held-1", "opaque-episode-a")),
+    ])
+
+    assert result["valid"] is True
+    assert result["leakage_free"] is False
+    assert result["source_groups_complete"] is True
+    assert result["cross_split_source_groups"] == 1
+    assert result["passed"] is False
+    assert "opaque-episode-a" not in json.dumps(result)
+
+
+def test_evaluation_split_audit_accepts_distinct_groups_and_counts_splits():
+    result = validate_evaluation_splits([
+        ("fitting", split_fixture("fitting", "fit-1", "episode-fit")),
+        ("calibration", split_fixture("calibration", "cal-1", "episode-cal")),
+        ("held-out", split_fixture("held_out", "held-1", "episode-held")),
+    ])
+
+    assert result["leakage_free"] is True
+    assert result["source_groups_complete"] is True
+    assert result["split_cases"] == {"fitting": 1, "calibration": 1, "held_out": 1}
+    assert result["passed"] is True
+
+
+def test_evaluation_split_audit_fails_closed_on_unassigned_source_groups():
+    datasets = [
+        ("fitting", split_fixture("fitting", "fit-1")),
+        ("held-out", split_fixture("held_out", "held-1")),
+    ]
+
+    strict = validate_evaluation_splits(datasets)
+    permissive = validate_evaluation_splits(
+        datasets, require_source_groups=False, require_all_splits=False,
+    )
+
+    assert strict["source_groups_complete"] is False
+    assert strict["ungrouped_cases"] == 2
+    assert strict["passed"] is False
+    assert permissive["passed"] is True
+    assert permissive["source_groups_complete"] is False
+
+
+def test_evaluation_split_audit_requires_all_three_splits_by_default():
+    result = validate_evaluation_splits([
+        ("fitting", split_fixture("fitting", "fit-1", "episode-fit")),
+        ("held-out", split_fixture("held_out", "held-1", "episode-held")),
+    ])
+
+    assert result["all_splits_present"] is False
+    assert result["missing_splits"] == ["calibration"]
+    assert result["passed"] is False
+
+
+def test_validate_eval_splits_cli_returns_gate_failure_for_cross_split_group(tmp_path):
+    fitting, held_out = tmp_path / "fitting.json", tmp_path / "held-out.json"
+    fitting.write_bytes(split_fixture("fitting", "fit-1", "episode-shared"))
+    held_out.write_bytes(split_fixture("held_out", "held-1", "episode-shared"))
+
+    result = CliRunner().invoke(app, ["validate-eval-splits", str(fitting), str(held_out)])
+
+    assert result.exit_code == 10
+    assert json.loads(result.stdout)["cross_split_source_groups"] == 1
 
 
 def test_validate_review_dataset_cli_accepts_legacy_labels_but_can_require_eval_ready(tmp_path):

@@ -43,7 +43,7 @@ from grounded.active_policy import replay_resolved_publication
 from grounded.policy_diff import compare_snapshots
 from grounded.source_citation_review import review_source_citations
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
-from grounded.review_dataset import build_claim_evaluation_suite, inspect_review_dataset
+from grounded.review_dataset import build_claim_evaluation_suite, inspect_review_dataset, validate_evaluation_splits
 from grounded.factcg import FactCGScorer, benchmark_cases, validate_benchmark_cases
 from grounded.grounding_diagnostic import score_support
 from grounded.slot_validation import compare_durations
@@ -1526,6 +1526,31 @@ def validate_review_dataset_file(
         typer.echo(f"Unable to validate review dataset: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps(result, ensure_ascii=False))
+
+
+@app.command("validate-eval-splits")
+def validate_eval_splits_command(
+    datasets: list[Path] = typer.Argument(..., exists=True, dir_okay=False, readable=True,
+                                          help="At least two frozen review datasets with declared split assignments."),
+    allow_missing_source_groups: bool = typer.Option(
+        False, "--allow-missing-source-groups",
+        help="Report incomplete source grouping without failing the split gate."),
+    allow_missing_splits: bool = typer.Option(
+        False, "--allow-missing-splits", help="Allow exploratory audits that do not include all three splits."),
+) -> None:
+    """Check split-level leakage using opaque source-interaction group IDs."""
+    try:
+        result = validate_evaluation_splits(
+            [(path.name, path.read_bytes()) for path in datasets],
+            require_source_groups=not allow_missing_source_groups,
+            require_all_splits=not allow_missing_splits,
+        )
+    except (OSError, UnicodeError, ValueError, TypeError) as error:
+        typer.echo(f"Unable to validate evaluation splits: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, ensure_ascii=False))
+    if not result["passed"]:
+        raise typer.Exit(10)
 
 
 @app.command("eval")

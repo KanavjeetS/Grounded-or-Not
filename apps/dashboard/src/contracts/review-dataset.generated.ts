@@ -20,6 +20,10 @@ export interface GroundedReviewDataset {
       case_id: Id;
       claim_id: Id;
       claim_text: string;
+      /**
+       * Opaque, non-PII identifier shared by cases derived from the same source interaction or customer episode, used to keep groups in one evaluation split.
+       */
+      source_group_id?: string;
       answer?: string;
       /**
        * @minItems 2
@@ -33,6 +37,10 @@ export interface GroundedReviewDataset {
       case_id: Id;
       claim_id: Id;
       claim_text: string;
+      /**
+       * Opaque, non-PII identifier shared by cases derived from the same source interaction or customer episode, used to keep groups in one evaluation split.
+       */
+      source_group_id?: string;
       answer?: string;
       /**
        * @minItems 2

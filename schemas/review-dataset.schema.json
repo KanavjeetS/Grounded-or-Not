@@ -17,6 +17,7 @@
           "case_id": { "$ref": "#/$defs/id" },
           "claim_id": { "$ref": "#/$defs/id" },
           "claim_text": { "type": "string", "minLength": 1, "maxLength": 10000, "pattern": "\\S" },
+          "source_group_id": { "$ref": "#/$defs/id", "description": "Opaque, non-PII identifier shared by cases derived from the same source interaction or customer episode, used to keep groups in one evaluation split." },
           "answer": { "type": "string", "minLength": 1, "pattern": "\\S" },
           "answer_span": { "type": "array", "minItems": 2, "maxItems": 2,
             "items": { "type": "integer", "minimum": 0 } },
