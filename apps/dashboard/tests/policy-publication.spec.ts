@@ -231,3 +231,29 @@ test('generates review-only policy test candidates inside Policy Studio', async 
   await panel.getByRole('button', { name: 'Download candidate JSON' }).click();
   expect((await downloadPromise).suggestedFilename()).toBe('grounded-policy-test-candidates.json');
 });
+
+test('discards policy test results when the draft changes during generation', async ({ page }) => {
+  let releaseResponse!: () => void;
+  const responseGate = new Promise<void>(resolve => { releaseResponse = resolve; });
+  await page.route('**/v1/policy-test-candidates', async route => {
+    await responseGate;
+    await route.fulfill({ json: {
+      generation_status: 'DRAFT_REQUIRES_POLICY_OWNER_REVIEW', coverage_verified: false,
+      registry_review_verified: false, natural_language_coverage: false,
+      summary: { generated: 1, excluded: 0 },
+      cases: [{ case_id: 'old-draft', scenario: 'support', expected_diagnostic_verdict: 'SUPPORTED',
+        claim: { conditions: [] }, review_status: 'DRAFT_REQUIRES_POLICY_OWNER_REVIEW' }], excluded_candidates: [],
+    } });
+  });
+  await page.goto('/');
+  await page.locator('#publication-snapshot').setInputFiles({ name: 'snapshot.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+  await page.locator('#publication-rules').setInputFiles({ name: 'rules.json', mimeType: 'application/json', buffer: Buffer.from('{"rules":[]}') });
+  const panel = page.locator('.policy-test-review');
+  const candidateRequest = page.waitForRequest(request => request.url().includes('/v1/policy-test-candidates'));
+  await panel.getByRole('button', { name: 'Generate draft policy tests' }).click();
+  await candidateRequest;
+  await page.locator('#publication-snapshot-editor').fill('{"snapshot_id":"new-draft"}');
+  releaseResponse();
+  await expect(panel.getByText('Draft policy tests · 1 generated · 0 excluded')).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Generate draft policy tests' })).toBeEnabled();
+});

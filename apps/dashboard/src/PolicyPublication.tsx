@@ -80,6 +80,7 @@ export default function PolicyPublication() {
   const [status, setStatus] = useState('');
   const readIds = useRef(new Map<string, number>());
   const readinessRequestId = useRef(0);
+  const policyTestsRequestId = useRef(0);
   const idempotencyKeys = useRef(new Map<string, string>());
 
   async function readFile(file: File | undefined, field: string, setter: (value: JsonObject | null) => void, changesBundle = false) {
@@ -87,8 +88,9 @@ export default function PolicyPublication() {
     readIds.current.set(field, current);
     if (changesBundle) {
       readinessRequestId.current += 1;
+      policyTestsRequestId.current += 1;
       setReadiness(null); setReadinessBusy(false); setReadinessError(''); setPrepared(null); setApprovals(null); setKeyring(null);
-      setPolicyTests(null); setPolicyTestsError('');
+      setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(false);
     }
     setPublication(null); setProof(null); setStatus(''); setError('');
     setter(null);
@@ -118,8 +120,9 @@ export default function PolicyPublication() {
   function updateDraft(kind: 'snapshot' | 'rules', source: string) {
     readIds.current.set(kind, (readIds.current.get(kind) ?? 0) + 1);
     readinessRequestId.current += 1;
+    policyTestsRequestId.current += 1;
     setReadiness(null); setReadinessBusy(false); setReadinessError('');
-    setPolicyTests(null); setPolicyTestsError('');
+    setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(false);
     if (kind === 'snapshot') setSnapshotDraft(source); else setRulesDraft(source);
     setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
     try {
@@ -267,6 +270,7 @@ export default function PolicyPublication() {
   async function generatePolicyTests() {
     if (!snapshot || !rules) return;
     setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(true);
+    const currentRequest = ++policyTestsRequestId.current;
     try {
       const registry: unknown = parseJsonStrict(testRegistry);
       if (!isJsonObject(registry)) throw new Error('The required-facts registry must be a JSON object.');
@@ -279,10 +283,10 @@ export default function PolicyPublication() {
       if (!isJsonObject(body) || !isJsonObject(body.summary) || !Array.isArray(body.cases) || !Array.isArray(body.excluded_candidates)) {
         throw new Error('The policy test response did not match the expected format.');
       }
-      setPolicyTests(body as unknown as PolicyTestCandidates);
+      if (currentRequest === policyTestsRequestId.current) setPolicyTests(body as unknown as PolicyTestCandidates);
     } catch (cause) {
-      setPolicyTestsError(cause instanceof Error ? cause.message : 'Unable to generate policy test candidates.');
-    } finally { setPolicyTestsBusy(false); }
+      if (currentRequest === policyTestsRequestId.current) setPolicyTestsError(cause instanceof Error ? cause.message : 'Unable to generate policy test candidates.');
+    } finally { if (currentRequest === policyTestsRequestId.current) setPolicyTestsBusy(false); }
   }
 
   function downloadPolicyTests() {
@@ -713,7 +717,7 @@ export default function PolicyPublication() {
         <label htmlFor="publication-as-of">POLICY EFFECTIVE DATE (OPTIONAL)</label>
         <input id="publication-as-of" type="date" value={asOf} onChange={event => {
           readinessRequestId.current += 1; setReadiness(null); setReadinessBusy(false); setReadinessError('');
-          setPolicyTests(null); setPolicyTestsError('');
+          policyTestsRequestId.current += 1; setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(false);
           setAsOf(event.target.value); setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
         }} />
         <section className="evidence policy-test-review" aria-label="Policy test candidates">
@@ -721,7 +725,7 @@ export default function PolicyPublication() {
           <p className="sub">Generate structured test candidates from these rules and a required-facts registry. They are review material, not policy-coverage or natural-language evaluation evidence.</p>
           <label htmlFor="publication-test-registry">REQUIRED-FACTS REGISTRY JSON</label>
           <textarea id="publication-test-registry" value={testRegistry} rows={4} spellCheck={false} onChange={event => {
-            setTestRegistry(event.target.value); setPolicyTests(null); setPolicyTestsError('');
+            policyTestsRequestId.current += 1; setTestRegistry(event.target.value); setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(false);
           }} />
           <button type="button" disabled={!snapshot || !rules || policyTestsBusy || hasNestedEditorErrors} onClick={generatePolicyTests}>
             {policyTestsBusy ? 'Generating…' : 'Generate draft policy tests'}
