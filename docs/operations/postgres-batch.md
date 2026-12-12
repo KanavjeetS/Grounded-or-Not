@@ -43,7 +43,7 @@ Do not pass the migration URL through Helm values, command-line arguments, or th
 
 ## Deploy API and workers
 
-Create a runtime Secret containing two keys: `database-url` for the runtime role and `worker-database-url` for the worker role. With Helm, enable `api.batchJobs.enabled` and set `api.batchJobs.database.existingSecret.name`. To enable external workers, also set `api.batchJobs.worker.enabled: true`, use `api.persistence.accessModes: [ReadWriteMany]`, and configure shared model PVCs if local models are enabled. The chart configures the API for external mode and deploys the requested number of workers.
+Create a runtime Secret containing two keys: `database-url` for the runtime role and `worker-database-url` for the worker role. With Helm, enable `api.batchJobs.enabled` and set `api.batchJobs.database.existingSecret.name`. Optionally configure a separate Secret containing `migration-database-url`, set `api.batchJobs.database.migration.enabled: true`, and set `api.batchJobs.database.migration.existingSecretName` to run migration as a pre-install/pre-upgrade hook. Keep the migration URL in its own Secret; the API and worker never receive it. To enable external workers, also set `api.batchJobs.worker.enabled: true`, use `api.persistence.accessModes: [ReadWriteMany]`, and configure shared model PVCs if local models are enabled. The chart configures the API for external mode and deploys the requested number of workers.
 
 For Compose, create a network with database egress restricted by the host or network policy, set the runtime/worker URLs and `GROUNDED_BATCH_NETWORK`, then run:
 

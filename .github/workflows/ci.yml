@@ -138,12 +138,17 @@ jobs:
           rendered="$(helm template grounded deploy/helm/grounded-or-not --namespace grounded \
             --set api.batchJobs.enabled=true \
             --set api.batchJobs.database.existingSecret.name=grounded-batch-database \
+            --set api.batchJobs.database.migration.enabled=true \
+            --set api.batchJobs.database.migration.existingSecretName=grounded-batch-migration \
             --set api.batchJobs.worker.enabled=true \
             --set api.persistence.accessModes[0]=ReadWriteMany)"
           grep -Fq 'app.kubernetes.io/component: batch-worker' <<< "$rendered"
           grep -Fq 'command: ["grounded-batch-worker"]' <<< "$rendered"
           grep -Fq 'name: GROUNDED_BATCH_WORKER_MODE' <<< "$rendered"
           grep -Fq 'value: external' <<< "$rendered"
+          grep -Fq 'name: GROUNDED_BATCH_MIGRATION_DATABASE_URL' <<< "$rendered"
+          grep -Fq 'name: grounded-batch-migration' <<< "$rendered"
+          grep -Fq 'helm.sh/hook: pre-install,pre-upgrade' <<< "$rendered"
           if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
             --set api.batchJobs.enabled=true \
             --set api.batchJobs.worker.enabled=true \
@@ -156,6 +161,13 @@ jobs:
             --set api.batchJobs.database.existingSecret.name=grounded-batch-database \
             --set api.batchJobs.worker.enabled=true; then
             echo 'External workers must require shared ReadWriteMany policy storage.' >&2
+            exit 1
+          fi
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.batchJobs.enabled=true \
+            --set api.batchJobs.database.existingSecret.name=grounded-batch-database \
+            --set api.batchJobs.database.migration.enabled=true; then
+            echo 'The migration hook must require a separate migration Secret.' >&2
             exit 1
           fi
       - name: Render OAuth-protected MCP deployment

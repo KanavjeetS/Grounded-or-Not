@@ -1,0 +1,73 @@
+{{- if .Values.api.batchJobs.database.migration.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "grounded-or-not.fullname" . }}-batch-migration
+  labels:
+    {{- include "grounded-or-not.labels" . | nindent 4 }}
+    app.kubernetes.io/component: batch-migration
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        {{- include "grounded-or-not.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: batch-migration
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.api.securityContext.runAsUser }}
+        runAsGroup: {{ .Values.api.securityContext.runAsGroup }}
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: batch-migration
+          image: {{ include "grounded-or-not.image" .Values.api.image | quote }}
+          imagePullPolicy: {{ .Values.api.image.pullPolicy }}
+          command: ["python", "-m", "grounded.batch_postgres", "migrate"]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ .Values.api.securityContext.runAsUser }}
+            runAsGroup: {{ .Values.api.securityContext.runAsGroup }}
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: GROUNDED_BATCH_MIGRATION_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.batchJobs.database.migration.existingSecretName | quote }}
+                  key: {{ .Values.api.batchJobs.database.migration.migrationUrlKey | quote }}
+                  optional: false
+            - name: GROUNDED_BATCH_RUNTIME_DATABASE_ROLE
+              value: {{ .Values.api.batchJobs.database.migration.runtimeRoleName | quote }}
+            - name: GROUNDED_BATCH_WORKER_DATABASE_ROLE
+              value: {{ .Values.api.batchJobs.database.migration.workerRoleName | quote }}
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 32Mi
+{{- end }}

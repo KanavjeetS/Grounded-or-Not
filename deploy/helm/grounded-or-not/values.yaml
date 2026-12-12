@@ -42,6 +42,12 @@ api:
         name: ""
         runtimeUrlKey: database-url
         workerUrlKey: worker-database-url
+      migration:
+        enabled: false
+        existingSecretName: ""
+        migrationUrlKey: migration-database-url
+        runtimeRoleName: grounded_batch_runtime
+        workerRoleName: grounded_batch_worker
     webhooks:
       existingSecret:
         name: ""

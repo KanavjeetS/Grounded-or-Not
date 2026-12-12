@@ -1,6 +1,6 @@
 # Grounded or Not Helm chart
 
-This chart installs a **single-tenant** API and dashboard, with an optional stateless MCP service, into an existing Kubernetes cluster. The API and MCP service can validate OIDC bearer tokens and scope policy access by tenant claim, but the chart remains a deployment baseline, not the PRD's complete SaaS platform: it uses one API replica and a persistent filesystem policy store, with no database migrations, managed key custody, or remote backup controller.
+This chart installs a **single-tenant** API and dashboard, with optional stateless MCP and batch-worker services, into an existing Kubernetes cluster. The API and MCP service can validate OIDC bearer tokens and scope policy access by tenant claim, but the chart remains a deployment baseline, not the PRD's complete SaaS platform: it uses one API replica and a persistent filesystem policy store, with optional PostgreSQL batch migrations, no managed key custody, and no remote backup controller.
 
 ## Build and publish images
 
@@ -112,6 +112,8 @@ api:
 Durable batch jobs are optional. Enable `api.batchJobs.enabled` to use either tenant-scoped SQLite on a separate PVC or PostgreSQL through `api.batchJobs.database.existingSecret.name`. The Secret must contain the restricted runtime URL under `runtimeUrlKey` and the worker URL under `workerUrlKey`; the distinct worker role is granted a table-specific RLS policy for cross-tenant queue recovery and webhook delivery and does not need `BYPASSRLS`. Apply schema changes separately with the migration command and a schema-owner credential; do not put migration credentials in the API deployment. PostgreSQL enables and forces row-level security on batch, item, and webhook tables. Without the database Secret, configure `api.batchJobs.persistence.size`, `.storageClassName`, and `.accessModes` for SQLite. Jobs contain submitted answers and verification reports; the retention period defaults to 14 days and is configurable from 1 to 365.
 
 See the [PostgreSQL batch operations guide](../../../docs/operations/postgres-batch.md) for database role provisioning and the separate migration procedure.
+
+An optional Helm pre-install/pre-upgrade hook can run the idempotent batch migration. Create a separate migration Secret containing the schema-owner URL under `migrationUrlKey`, set `api.batchJobs.database.migration.enabled: true` and `api.batchJobs.database.migration.existingSecretName`, then install or upgrade. The hook passes only the migration role names and migration URL to its short-lived Job; neither the API nor worker receives the schema-owner URL. Leave this disabled when migrations are managed by a separate deployment pipeline.
 
 Signed completion hooks are optional. Put the protected per-tenant configuration JSON in a Kubernetes Secret under the `batch-webhooks.json` key, enable batch jobs, and set `api.batchJobs.webhooks.existingSecret.name`. The API mounts the file read-only, signs bounded completion metadata with each tenant's key, and retries from the durable SQLite outbox. The cluster must allow egress only to the intended HTTPS destinations. See the root README for the payload, signature, and receiver guidance.
 

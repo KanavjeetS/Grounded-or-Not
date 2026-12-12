@@ -90,6 +90,18 @@
 {{- if or (lt (int .Values.api.batchJobs.worker.leaseSeconds) 30) (gt (int .Values.api.batchJobs.worker.leaseSeconds) 3600) -}}
 {{- fail "api.batchJobs.worker.leaseSeconds must be between 30 and 3600" -}}
 {{- end -}}
+{{- if and .Values.api.batchJobs.database.migration.enabled (not .Values.api.batchJobs.enabled) -}}
+{{- fail "api.batchJobs.enabled is required when the PostgreSQL migration hook is enabled" -}}
+{{- end -}}
+{{- if and .Values.api.batchJobs.database.migration.enabled (empty .Values.api.batchJobs.database.existingSecret.name) -}}
+{{- fail "api.batchJobs.database.existingSecret.name is required for the PostgreSQL migration hook" -}}
+{{- end -}}
+{{- if and .Values.api.batchJobs.database.migration.enabled (empty .Values.api.batchJobs.database.migration.existingSecretName) -}}
+{{- fail "api.batchJobs.database.migration.existingSecretName is required when the migration hook is enabled" -}}
+{{- end -}}
+{{- if and .Values.api.batchJobs.database.migration.enabled (or (not (regexMatch "^[A-Za-z_][A-Za-z0-9_]{0,62}$" .Values.api.batchJobs.database.migration.runtimeRoleName)) (not (regexMatch "^[A-Za-z_][A-Za-z0-9_]{0,62}$" .Values.api.batchJobs.database.migration.workerRoleName)) (eq .Values.api.batchJobs.database.migration.runtimeRoleName .Values.api.batchJobs.database.migration.workerRoleName)) -}}
+{{- fail "PostgreSQL migration role names must be valid, distinct identifiers" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
