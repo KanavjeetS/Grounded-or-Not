@@ -442,12 +442,19 @@ class ActivePolicyCoverageSummary(ContractModel):
 
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal["0.1"]
-    answer_claim_count: int = Field(ge=0)
-    uniquely_bound_claim_count: int = Field(ge=0)
-    ambiguous_binding_claim_count: int = Field(ge=0)
-    unbound_claim_count: int = Field(ge=0)
+    answer_claim_count: int = Field(ge=0, strict=True)
+    uniquely_bound_claim_count: int = Field(ge=0, strict=True)
+    ambiguous_binding_claim_count: int = Field(ge=0, strict=True)
+    unbound_claim_count: int = Field(ge=0, strict=True)
     exact_phrase_matching_only: Literal[True]
     policy_coverage_verified: Literal[False]
+
+    @model_validator(mode="after")
+    def match_counts_cover_answer_claims(self) -> "ActivePolicyCoverageSummary":
+        if (self.uniquely_bound_claim_count + self.ambiguous_binding_claim_count +
+                self.unbound_claim_count != self.answer_claim_count):
+            raise ValueError("Phrase-match counts must sum to the answer claim count.")
+        return self
 
 
 class ActiveGuardrailResponse(ContractModel):
