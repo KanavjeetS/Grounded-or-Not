@@ -285,6 +285,16 @@ def restore_policy_store(root: Path, backup: object, keyring: object) -> dict[st
     }
 
 
+def verify_policy_store_backup(backup: object, keyring: object) -> dict[str, Any]:
+    """Run the full restore validation in a private temporary directory without activation."""
+    with tempfile.TemporaryDirectory(prefix="grounded-policy-backup-check-") as temporary:
+        result = restore_policy_store(Path(temporary) / "verified-store", backup, keyring)
+    return {
+        "schema_version": "0.1", "valid": True, "backup_hash": result["backup_hash"],
+        "event_count": result["event_count"], "publication_count": result["publication_count"],
+    }
+
+
 def install_publication(root: Path, artifact: dict[str, Any], keyring: object) -> dict[str, Any]:
     """Verify and immutably install a signed publication, activating it locally."""
     summary = verify_publication(artifact, keyring)

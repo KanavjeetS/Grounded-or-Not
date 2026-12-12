@@ -18,7 +18,7 @@ from grounded.policy_signing import approval_message, canonical_bundle_bytes, cr
 from grounded.merkle import create_inclusion_proof, merkle_root, verify_inclusion_proof
 from grounded.policy_store import (
     activate_publication, export_policy_store, install_publication, inspect_policy_store,
-    resolve_publication_at, restore_policy_store,
+    resolve_publication_at, restore_policy_store, verify_policy_store_backup,
 )
 from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
 
@@ -532,6 +532,13 @@ def test_policy_store_backup_restores_verified_history_and_cli_round_trips(signe
     backup = export_policy_store(source_store, keyring)
     restored_store = tmp_path / "restored-store"
 
+    verification = verify_policy_store_backup(backup, keyring)
+
+    assert verification == {
+        "schema_version": "0.1", "valid": True, "backup_hash": backup["backup_hash"],
+        "event_count": 1, "publication_count": 1,
+    }
+
     result = restore_policy_store(restored_store, backup, keyring)
 
     assert result["restored"] is True
@@ -550,6 +557,11 @@ def test_policy_store_backup_restores_verified_history_and_cli_round_trips(signe
         "--out", str(tmp_path / "cli-backup.json"),
     ])
     assert cli_backup.exit_code == 0, cli_backup.output
+    cli_verify = CliRunner().invoke(cli_app, [
+        "verify-policy-store-backup", str(backup_path), "--keyring", str(keyring_path),
+    ])
+    assert cli_verify.exit_code == 0, cli_verify.output
+    assert json.loads(cli_verify.stdout)["valid"] is True
     cli_restore_store = tmp_path / "cli-restored-store"
     cli_restore = CliRunner().invoke(cli_app, [
         "restore-policy-store", str(backup_path), "--keyring", str(keyring_path),

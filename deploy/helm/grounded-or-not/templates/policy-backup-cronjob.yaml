@@ -45,10 +45,17 @@ spec:
               args:
                 - |
                   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+                  backup_file="/var/backups/grounded-policy-store-${stamp}.json"
                   grounded backup-policy-store \
                     --keyring /run/grounded/keyring.json \
                     --store /var/lib/grounded/policies \
-                    --out "/var/backups/grounded-policy-store-${stamp}.json"{{ if .Values.api.backups.s3.enabled }} --s3-uri {{ .Values.api.backups.s3.uriPrefix | quote }}{{ end }}
+                    --out "$backup_file"{{ if .Values.api.backups.s3.enabled }} --s3-uri "$GROUNDED_BACKUP_S3_URI_PREFIX"{{ end }}
+                  grounded verify-policy-store-backup "$backup_file" --keyring /run/grounded/keyring.json
+                  {{ if .Values.api.backups.s3.enabled }}
+                  backup_hash="$(python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["backup_hash"][7:])' "$backup_file")"
+                  remote_uri="$(python -c 'import sys; print(sys.argv[1].rstrip("/") + "/policy-store-" + sys.argv[2] + ".json")' "$GROUNDED_BACKUP_S3_URI_PREFIX" "$backup_hash")"
+                  grounded verify-policy-store-backup "$remote_uri" --keyring /run/grounded/keyring.json
+                  {{ end }}
                   python -c 'import glob,os,sys; files=sorted(glob.glob("/var/backups/grounded-policy-store-*.json"), key=os.path.getmtime, reverse=True); [os.remove(path) for path in files[int(sys.argv[1]):]]' {{ .Values.api.backups.retentionCount }}
               env:
                 - name: GROUNDED_POLICY_STORE_DIR
@@ -57,6 +64,12 @@ spec:
                   value: "1"
                 - name: PYTHONUNBUFFERED
                   value: "1"
+                - name: TMPDIR
+                  value: /var/backups
+                {{ if .Values.api.backups.s3.enabled }}
+                - name: GROUNDED_BACKUP_S3_URI_PREFIX
+                  value: {{ .Values.api.backups.s3.uriPrefix | quote }}
+                {{ end }}
                 {{ with .Values.api.backups.s3.endpointUrl }}
                 - name: GROUNDED_BACKUP_S3_ENDPOINT_URL
                   value: {{ . | quote }}

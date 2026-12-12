@@ -1948,6 +1948,53 @@
       }
     },
     {
+      "name": "verify-policy-store-backup",
+      "help": "Verify a backup by exercising the full restore path in a temporary store.",
+      "parameters": [
+        {
+          "name": "backup",
+          "kind": "argument",
+          "flags": [
+            "backup"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Local backup JSON file or s3://bucket/key object.",
+          "default": null
+        },
+        {
+          "name": "keyring",
+          "kind": "option",
+          "flags": [
+            "--keyring"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
       "name": "resolve-publication",
       "help": "Resolve and return the signed policy publication active at a UTC instant.",
       "parameters": [

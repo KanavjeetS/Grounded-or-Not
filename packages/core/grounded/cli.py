@@ -22,7 +22,7 @@ from grounded.policy_signing import create_publication, prepare_approval, verify
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
 from grounded.policy_store import (
     activate_publication, export_policy_store, install_publication, inspect_policy_store,
-    resolve_publication_at, restore_policy_store,
+    resolve_publication_at, restore_policy_store, verify_policy_store_backup,
 )
 from grounded.remote_backup import download_policy_backup, upload_policy_backup
 from grounded.rule_analysis import analyze_rules
@@ -633,6 +633,24 @@ def restore_stored_policies(
         result = restore_policy_store(store, backup_data, _read_json(keyring))
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to restore policy store: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@app.command("verify-policy-store-backup")
+def verify_stored_policy_backup(
+    backup: str = typer.Argument(..., help="Local backup JSON file or s3://bucket/key object."),
+    keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
+) -> None:
+    """Verify a backup by exercising the full restore path in a temporary store."""
+    try:
+        if backup.startswith("s3://"):
+            backup_data = json.loads(download_policy_backup(backup))
+        else:
+            backup_data = _read_json(Path(backup))
+        result = verify_policy_store_backup(backup_data, _read_json(keyring))
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
+        typer.echo(f"Unable to verify policy store backup: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 

@@ -100,6 +100,21 @@ jobs:
           --set api.backups.existingKeyringConfigMap.name=grounded-policy-keyring
           --set api.backups.s3.enabled=true
           --set api.backups.s3.uriPrefix=s3://grounded-recovery/policy/
+      - name: Check rendered backup job shell syntax
+        shell: bash
+        run: |
+          helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.backups.enabled=true \
+            --set api.backups.existingKeyringConfigMap.name=grounded-policy-keyring \
+            --set api.backups.s3.enabled=true \
+            --set api.backups.s3.uriPrefix=s3://grounded-recovery/policy/ > rendered-backup.yaml
+          awk '
+            /^              args:$/ { in_args=1; next }
+            in_args && /^              env:$/ { exit }
+            in_args && /^                - \|$/ { next }
+            in_args { sub(/^                  /, ""); print }
+          ' rendered-backup.yaml > policy-backup-job.sh
+          bash -n policy-backup-job.sh
       - name: Require a trusted keyring for scheduled backups
         run: >-
           if helm template grounded deploy/helm/grounded-or-not --namespace grounded
