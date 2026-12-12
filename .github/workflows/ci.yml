@@ -151,7 +151,7 @@ jobs:
           grep -Fq 'command: ["grounded-batch-worker"]' <<< "$rendered"
           grep -Fq 'value: grounded-batch-worker' <<< "$rendered"
           grep -Fq 'name: OTEL_EXPORTER_OTLP_METRICS_ENDPOINT' <<< "$rendered"
-          grep -Fq 'value: http://otel:4318/v1/metrics' <<< "$rendered"
+          grep -Fq 'value: "http://otel:4318/v1/metrics"' <<< "$rendered"
           grep -Fq 'name: "grounded-otel-headers"' <<< "$rendered"
           grep -Fq 'name: GROUNDED_BATCH_WORKER_MODE' <<< "$rendered"
           grep -Fq 'value: external' <<< "$rendered"
