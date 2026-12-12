@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 from collections.abc import Mapping
@@ -1499,6 +1500,77 @@ class AsyncGroundedClient:
         return _parse_replay_result(
             response, payload["report"], expected_scope="historical_signed_publication", identity=identity,
         )
+
+    async def submit_batch(self, path: str | Path, *, idempotency_key: str | None = None) -> dict[str, Any]:
+        """Submit a bounded JSON Lines file to the durable verification queue."""
+        source = Path(path)
+        if source.suffix.lower() not in {".jsonl", ".ndjson"}:
+            raise ValueError("Batch input must use the .jsonl or .ndjson extension.")
+        try:
+            size = await asyncio.to_thread(lambda: source.stat().st_size)
+            if size > 8 * 1024 * 1024:
+                raise ValueError("Batch input must not exceed 8 MiB.")
+            payload = await asyncio.to_thread(source.read_bytes)
+            if len(payload) > 8 * 1024 * 1024:
+                raise ValueError("Batch input must not exceed 8 MiB.")
+            response = await self._http.post(
+                "v1/batches", files={"file": (source.name, payload, "application/x-ndjson")},
+                headers=_idempotency_headers(idempotency_key),
+            )
+        except ValueError:
+            raise
+        except (OSError, self._http_error_type()) as error:
+            if isinstance(error, self._http_error_type()):
+                raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+            raise ValueError(f"Unable to read batch input: {error}") from error
+        return _parse_object_response(response, "/v1/batches")
+
+    async def list_batches(self, *, limit: int = 50, offset: int = 0) -> dict[str, Any]:
+        """List this credential's retained verification batches."""
+        if not 1 <= limit <= 100 or not 0 <= offset <= 100_000:
+            raise ValueError("Batch list limit must be 1–100 and offset must be 0–100000.")
+        try:
+            response = await self._http.get("v1/batches", params={"limit": limit, "offset": offset})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/batches")
+
+    async def get_batch(self, batch_id: str) -> dict[str, Any]:
+        """Read one tenant-owned batch status."""
+        return await self._batch_request("GET", batch_id)
+
+    async def get_batch_items(self, batch_id: str, *, limit: int = 10, offset: int = 0) -> dict[str, Any]:
+        """Read a bounded page of tenant-owned batch results."""
+        if not 1 <= limit <= 10 or not 0 <= offset <= 500:
+            raise ValueError("Batch item limit must be 1–10 and offset must be 0–500.")
+        return await self._batch_request("GET", batch_id, suffix=f"/items?limit={limit}&offset={offset}")
+
+    async def cancel_batch(self, batch_id: str, *, idempotency_key: str | None = None) -> dict[str, Any]:
+        """Request cancellation between verification items."""
+        return await self._batch_request("POST", batch_id, suffix="/cancel", idempotency_key=idempotency_key)
+
+    async def delete_batch(self, batch_id: str, *, idempotency_key: str | None = None) -> None:
+        """Delete a terminal batch from the active store."""
+        response = await self._batch_http("DELETE", batch_id, idempotency_key=idempotency_key)
+        _raise_for_status(response)
+
+    async def _batch_request(
+        self, method: str, batch_id: str, *, suffix: str = "", idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        response = await self._batch_http(method, batch_id, suffix=suffix, idempotency_key=idempotency_key)
+        return _parse_object_response(response, "/v1/batches")
+
+    async def _batch_http(
+        self, method: str, batch_id: str, *, suffix: str = "", idempotency_key: str | None = None,
+    ) -> Any:
+        if not isinstance(batch_id, str) or not fullmatch(r"[0-9a-f]{32}", batch_id):
+            raise ValueError("batch_id must be a 32-character lowercase hexadecimal ID.")
+        try:
+            return await self._http.request(
+                method, f"v1/batches/{batch_id}{suffix}", headers=_idempotency_headers(idempotency_key),
+            )
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
 
     async def health_ready(self) -> dict[str, Any]:
         try:
