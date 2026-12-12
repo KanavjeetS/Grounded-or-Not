@@ -7,6 +7,7 @@ from importlib.metadata import PackageNotFoundError, version as package_version
 import os
 from importlib.resources import files
 from pathlib import Path
+import tempfile
 from typing import Any, Literal
 
 from filelock import Timeout as LockTimeout
@@ -24,7 +25,7 @@ from grounded.policy_store import (
     activate_publication, export_policy_store, install_publication, inspect_policy_store,
     resolve_publication_at, restore_policy_store, verify_policy_store_backup,
 )
-from grounded.remote_backup import download_policy_backup, upload_policy_backup
+from grounded.remote_backup import download_policy_backup, download_policy_sources, upload_policy_backup
 from grounded.rule_analysis import analyze_rules
 from grounded.evidence import close_evidence
 from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
@@ -563,6 +564,40 @@ def compile_policy(
         typer.echo(str(error), err=True)
         raise typer.Exit(2) from error
     typer.echo(f"Created draft snapshot {snapshot['snapshot_id']} at {out}")
+
+
+@app.command("compile-s3")
+def compile_s3_policy(
+    source: str = typer.Argument(..., help="S3-compatible policy prefix, for example s3://bucket/policies/."),
+    out: Path = typer.Option(..., "--out", help="New snapshot JSON file."),
+    metadata: Path = typer.Option(None, "--metadata", exists=True, dir_okay=False, readable=True,
+                                  help="Local JSON manifest keyed by paths relative to the S3 prefix."),
+    no_rules: bool = typer.Option(False, "--no-rules", help="Create an unapproved draft without extracted rules."),
+    pdf_parser: str = typer.Option("pypdf", "--pdf-parser", help="PDF parser: pypdf or docling (local OCR and layout extraction)."),
+    pdf_fallback: str = typer.Option("none", "--pdf-fallback", help="Optional Docling fallback: none or granite_docling."),
+    docling_artifacts: Path = typer.Option(None, "--docling-artifacts", exists=True, file_okay=False, readable=True,
+                                           help="Pre-fetched local Docling model artifacts directory."),
+) -> None:
+    """Download a bounded S3 policy prefix and compile it into an unapproved draft."""
+    if not no_rules:
+        typer.echo("Rule extraction is not available. Use --no-rules to create a draft.", err=True)
+        raise typer.Exit(2)
+    try:
+        metadata_manifest = _read_json(metadata) if metadata else None
+        if metadata is not None and not isinstance(metadata_manifest, dict):
+            raise ValueError("Policy metadata manifest root must be a JSON object.")
+        with tempfile.TemporaryDirectory(prefix="grounded-s3-policies-") as staging:
+            source_directory = Path(staging)
+            source_connector = download_policy_sources(source, source_directory)
+            snapshot = compile_text_policies(source_directory, include_pdf=True, metadata=metadata_manifest,
+                                             pdf_parser=pdf_parser, docling_artifacts=docling_artifacts,
+                                             pdf_fallback=pdf_fallback, source_connector=source_connector)
+            output = (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            create_new_file_atomic(out, output)
+    except (OSError, UnicodeError, ValueError, RuntimeError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(2) from error
+    typer.echo(f"Created draft snapshot {snapshot['snapshot_id']} from {source} at {out}")
 
 
 @app.command("adjust-clause-span")

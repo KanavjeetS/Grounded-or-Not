@@ -166,7 +166,7 @@ def policy_clauses(text: str) -> list[dict[str, Any]]:
 def compile_text_policies(
     directory: Path, *, include_pdf: bool = False, metadata: dict[str, Any] | None = None,
     pdf_parser: str = "pypdf", docling_artifacts: Path | None = None,
-    pdf_fallback: str = "none",
+    pdf_fallback: str = "none", source_connector: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a reproducible, unapproved snapshot from supported documents.
 
@@ -324,6 +324,8 @@ def compile_text_policies(
         "rules": [],
         "limitations": limitations,
     }
+    if source_connector is not None:
+        snapshot["source_connector"] = source_connector
     has_pdf = any(path.suffix.lower() == ".pdf" for path in files)
     if has_pdf:
         if pdf_parser == "docling":
@@ -587,6 +589,32 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                     raise ValueError(f"Invalid {inferred_format.upper()} block mapping.")
             documents[document_id] = text
             document_records[document_id] = document
+        if "source_connector" in snapshot:
+            connector = snapshot["source_connector"]
+            if (not isinstance(connector, dict) or connector.get("type") != "s3" or
+                not isinstance(connector.get("bucket"), str) or not connector["bucket"] or
+                not isinstance(connector.get("prefix"), str) or not connector["prefix"].endswith("/") or
+                not isinstance(connector.get("objects"), list)):
+                raise ValueError("Invalid source connector provenance.")
+            source_objects: dict[str, dict[str, Any]] = {}
+            for source_object in connector["objects"]:
+                if (not isinstance(source_object, dict) or
+                    not isinstance(source_object.get("document_id"), str) or
+                    source_object["document_id"] in source_objects or
+                    not isinstance(source_object.get("source_sha256"), str) or
+                    not re.fullmatch(r"[0-9a-f]{64}", source_object["source_sha256"]) or
+                    type(source_object.get("size_bytes")) is not int or source_object["size_bytes"] <= 0 or
+                    (source_object.get("etag") is not None and not isinstance(source_object.get("etag"), str))):
+                    raise ValueError("Invalid source connector object provenance.")
+                source_objects[source_object["document_id"]] = source_object
+            if set(source_objects) != set(documents):
+                raise ValueError("Source connector objects do not match the snapshot documents.")
+            if any(
+                "source_sha256" in document_records[document_id] and
+                document_records[document_id]["source_sha256"] != source_object["source_sha256"]
+                for document_id, source_object in source_objects.items()
+            ):
+                raise ValueError("Source connector hashes do not match the document source hashes.")
         clause_ids = set()
         for clause in snapshot["clauses"]:
             clause_id = clause["clause_id"]

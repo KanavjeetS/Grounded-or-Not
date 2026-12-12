@@ -4,12 +4,19 @@ from __future__ import annotations
 
 import os
 import re
+from hashlib import sha256
 from importlib import import_module
+from pathlib import Path, PurePosixPath
 from typing import Any, cast
 from urllib.parse import urlsplit
 
 
 _SHA256 = re.compile(r"^sha256:[0-9a-f]{64}$")
+_POLICY_SOURCE_SUFFIXES = frozenset({".txt", ".pdf", ".docx", ".html", ".htm"})
+_MAX_POLICY_SOURCE_OBJECTS = 500
+_MAX_POLICY_SOURCE_OBJECT_BYTES = 67_108_864
+_MAX_POLICY_SOURCE_TOTAL_BYTES = 536_870_912
+_WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{number}" for number in range(1, 10)), *(f"LPT{number}" for number in range(1, 10))}
 
 
 def parse_s3_uri(uri: str, *, prefix: bool = False) -> tuple[str, str]:
@@ -86,3 +93,82 @@ def download_policy_backup(uri: str, *, max_bytes: int = 536_870_912) -> bytes:
     if len(payload) > max_bytes:
         raise ValueError(f"Remote policy backup exceeds the {max_bytes}-byte download limit.")
     return cast(bytes, payload)
+
+
+def download_policy_sources(uri: str, destination: Path) -> dict[str, Any]:
+    """Download a bounded S3 policy prefix into a fresh local staging directory."""
+    bucket, requested_prefix = parse_s3_uri(uri, prefix=True)
+    prefix = requested_prefix.rstrip("/") + "/"
+    if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
+        raise ValueError("S3 policy source staging directory must be empty.")
+    destination.mkdir(parents=True, exist_ok=True)
+    root = destination.resolve(strict=True)
+    objects: list[dict[str, Any]] = []
+    total_bytes = 0
+    seen_keys: set[str] = set()
+    try:
+        client = _client()
+        paginator = client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+            for item in page.get("Contents", []):
+                key, size, etag = item.get("Key"), item.get("Size"), item.get("ETag")
+                if not isinstance(key, str) or not key.startswith(prefix):
+                    raise ValueError("S3 policy listing returned an invalid object key.")
+                relative = key[len(prefix):]
+                if not relative or relative.endswith("/"):
+                    continue
+                path = PurePosixPath(relative)
+                invalid_parts = any(
+                    not part or part in {".", ".."} or part.endswith((".", " ")) or
+                    any(character in part for character in '<>:"|?*') or
+                    part.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES
+                    for part in path.parts
+                )
+                if (path.is_absolute() or path.as_posix() != relative or "\\" in relative or "\0" in relative
+                        or len(path.parts) > 64 or invalid_parts or key in seen_keys):
+                    raise ValueError("S3 policy object key is not a safe relative path.")
+                seen_keys.add(key)
+                if path.suffix.lower() not in _POLICY_SOURCE_SUFFIXES:
+                    raise ValueError(f"Unsupported S3 policy source file type: {path.suffix or '(none)'}.")
+                if type(size) is not int or size <= 0 or size > _MAX_POLICY_SOURCE_OBJECT_BYTES:
+                    raise ValueError("S3 policy source object has an invalid size or exceeds the 64 MiB per-file limit.")
+                if len(objects) >= _MAX_POLICY_SOURCE_OBJECTS:
+                    raise ValueError("S3 policy source prefix exceeds the 500-file limit.")
+                if total_bytes + size > _MAX_POLICY_SOURCE_TOTAL_BYTES:
+                    raise ValueError("S3 policy source prefix exceeds the 512 MiB total download limit.")
+                target = root.joinpath(*path.parts)
+                if not target.resolve(strict=False).is_relative_to(root):
+                    raise ValueError("S3 policy object key resolves outside the staging directory.")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                response = client.get_object(Bucket=bucket, Key=key, IfMatch=etag) if isinstance(etag, str) else client.get_object(
+                    Bucket=bucket, Key=key,
+                )
+                body = response.get("Body")
+                response_size = response.get("ContentLength")
+                if (body is None or type(response_size) is not int or response_size != size
+                        or response_size > _MAX_POLICY_SOURCE_OBJECT_BYTES):
+                    raise ValueError("S3 policy source changed or returned an invalid object size during download.")
+                close = getattr(body, "close", None)
+                try:
+                    payload = body.read(_MAX_POLICY_SOURCE_OBJECT_BYTES + 1)
+                finally:
+                    if callable(close):
+                        close()
+                if len(payload) != size or len(payload) > _MAX_POLICY_SOURCE_OBJECT_BYTES:
+                    raise ValueError("S3 policy source changed or exceeded its per-file download limit.")
+                with target.open("xb") as output:
+                    output.write(payload)
+                objects.append({
+                    "document_id": path.as_posix(),
+                    "source_sha256": sha256(payload).hexdigest(),
+                    "size_bytes": size,
+                    "etag": etag if isinstance(etag, str) else None,
+                })
+                total_bytes += size
+    except ValueError:
+        raise
+    except Exception as error:
+        raise RuntimeError(f"Unable to download policy sources from {uri}: {error}") from error
+    if not objects:
+        raise ValueError("S3 policy source prefix contains no supported documents.")
+    return {"type": "s3", "bucket": bucket, "prefix": prefix, "objects": objects}
