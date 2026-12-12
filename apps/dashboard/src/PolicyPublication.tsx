@@ -15,6 +15,8 @@ type SourceCitationReview = {
   coverage_review_count: number; coverage_review_approved_count: number;
   governing_clause_review_count: number; non_governing_clause_review_count: number;
   coverage_review_missing_clause_count: number; coverage_review_unresolved_count: number;
+  coverage_review_missing_clause_ids: string[]; coverage_review_missing_clause_ids_truncated: boolean;
+  coverage_review_unresolved_clause_ids: string[]; coverage_review_unresolved_clause_ids_truncated: boolean;
   coverage_review_complete: boolean;
   citation_spans_structurally_valid: true; semantic_policy_coverage_verified: false;
 };
@@ -1206,7 +1208,12 @@ export default function PolicyPublication() {
             {readiness.source_citation_review.partially_cited_clause_ids_truncated && <p className="sub">Additional partially cited clauses were omitted from this response.</p>}
             {readiness.source_citation_review.uncited_clause_ids_truncated && <p className="sub">Additional uncited clauses were omitted from this response.</p>}
           </div>}
-          {readiness.source_citation_review && <p className="sub">Signed coverage review records: {readiness.source_citation_review.coverage_review_approved_count}/{readiness.source_citation_review.source_clause_count} approved; {readiness.source_citation_review.coverage_review_missing_clause_count} missing and {readiness.source_citation_review.coverage_review_unresolved_count} unresolved. {readiness.source_citation_review.coverage_review_complete ? 'Every clause has a two-reviewer disposition.' : 'Complete the clause review records before treating source coverage as reviewed.'}</p>}
+          {readiness.source_citation_review && <div><p className="sub">Signed coverage review records: {readiness.source_citation_review.coverage_review_approved_count}/{readiness.source_citation_review.source_clause_count} approved; {readiness.source_citation_review.coverage_review_missing_clause_count} missing and {readiness.source_citation_review.coverage_review_unresolved_count} unresolved. {readiness.source_citation_review.coverage_review_complete ? 'Every clause has a two-reviewer disposition.' : 'Complete the clause review records before treating source coverage as reviewed.'}</p>
+            {readiness.source_citation_review.coverage_review_missing_clause_ids.map(clauseId => <p className="sub" key={`review-missing-${clauseId}`}><strong>Review missing · {clauseId}</strong>{sourceClauseText(clauseId) && ` · ${sourceClauseText(clauseId)}`}</p>)}
+            {readiness.source_citation_review.coverage_review_unresolved_clause_ids.map(clauseId => <p className="sub" key={`review-unresolved-${clauseId}`}><strong>Review unresolved · {clauseId}</strong>{sourceClauseText(clauseId) && ` · ${sourceClauseText(clauseId)}`}</p>)}
+            {readiness.source_citation_review.coverage_review_missing_clause_ids_truncated && <p className="sub">Additional missing review clauses were omitted from this response.</p>}
+            {readiness.source_citation_review.coverage_review_unresolved_clause_ids_truncated && <p className="sub">Additional unresolved review clauses were omitted from this response.</p>}
+          </div>}
           <p className="sub">This check validates policy content and rule readiness. Reviewer identity is not authenticated, and no signed publication has been created.</p>
         </div>}
         <button disabled={!snapshot || !rules || clauseSpanDirty || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedEditorErrors || busy || policyTestRunBusy || Boolean(policyTests?.cases.length && !policyTestRun?.publication_gate_passed)}>{compileBusy ? 'Compiling…' : busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
@@ -1312,7 +1319,11 @@ function isSourceCitationReview(value: unknown): value is SourceCitationReview {
     [value.coverage_review_count, value.coverage_review_approved_count, value.governing_clause_review_count,
       value.non_governing_clause_review_count, value.coverage_review_missing_clause_count,
       value.coverage_review_unresolved_count].every(count => Number.isSafeInteger(count) && Number(count) >= 0) &&
+    Array.isArray(value.coverage_review_missing_clause_ids) && value.coverage_review_missing_clause_ids.every(id => typeof id === 'string') &&
+    Array.isArray(value.coverage_review_unresolved_clause_ids) && value.coverage_review_unresolved_clause_ids.every(id => typeof id === 'string') &&
     typeof value.coverage_review_complete === 'boolean' &&
+    typeof value.coverage_review_missing_clause_ids_truncated === 'boolean' &&
+    typeof value.coverage_review_unresolved_clause_ids_truncated === 'boolean' &&
     typeof value.partially_cited_clause_ids_truncated === 'boolean' &&
     typeof value.uncited_clause_ids_truncated === 'boolean' &&
     value.citation_spans_structurally_valid === true && value.semantic_policy_coverage_verified === false;
