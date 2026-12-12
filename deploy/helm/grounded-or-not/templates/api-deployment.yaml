@@ -23,6 +23,12 @@
 {{- if and .Values.api.backups.enabled (not .Values.api.persistence.enabled) -}}
 {{- fail "api.persistence.enabled is required when scheduled policy-store backups are enabled" -}}
 {{- end -}}
+{{- if and .Values.api.backups.s3.enabled (not .Values.api.backups.enabled) -}}
+{{- fail "api.backups.enabled is required when remote S3 backups are enabled" -}}
+{{- end -}}
+{{- if and .Values.api.backups.s3.enabled (empty .Values.api.backups.s3.uriPrefix) -}}
+{{- fail "api.backups.s3.uriPrefix is required when remote S3 backups are enabled" -}}
+{{- end -}}
 {{- if or (lt (int .Values.api.backups.retentionCount) 1) (gt (int .Values.api.backups.retentionCount) 365) -}}
 {{- fail "api.backups.retentionCount must be between 1 and 365" -}}
 {{- end -}}

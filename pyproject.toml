@@ -44,6 +44,7 @@ server = [
     "redis>=8.2,<9",
     "uvicorn>=0.34,<1",
 ]
+backup = ["boto3==1.44.23"]
 sdk = ["httpx>=0.27,<1"]
 ingest = ["docling==2.157.0"]
 decomposer = ["spacy==3.8.18", "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"]

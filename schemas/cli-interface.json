@@ -1856,6 +1856,20 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "s3_uri",
+          "kind": "option",
+          "flags": [
+            "--s3-uri"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Optional S3 prefix for an immutable off-cluster copy (s3://bucket/prefix/).",
+          "default": null
         }
       ],
       "exit_codes": {
@@ -1874,20 +1888,11 @@
             "backup"
           ],
           "python_types": [
-            "path"
+            "string"
           ],
           "required": true,
           "multiple": false,
-          "help": null,
-          "constraints": {
-            "path": {
-              "exists": true,
-              "file_okay": true,
-              "dir_okay": false,
-              "readable": true,
-              "writable": false
-            }
-          },
+          "help": "Local backup JSON file or s3://bucket/key object.",
           "default": null
         },
         {

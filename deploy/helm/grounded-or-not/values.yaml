@@ -19,6 +19,14 @@ api:
     existingKeyringConfigMap:
       name: ""
       key: keyring.json
+    s3:
+      enabled: false
+      uriPrefix: ""
+      endpointUrl: ""
+      region: ""
+      existingCredentialsSecret:
+        name: ""
+      serviceAccountName: ""
     persistence:
       storageClassName: ""
       accessModes:

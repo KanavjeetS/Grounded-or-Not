@@ -22,7 +22,8 @@ spec:
             {{- include "grounded-or-not.selectorLabels" . | nindent 12 }}
             app.kubernetes.io/component: policy-backup
         spec:
-          automountServiceAccountToken: false
+          automountServiceAccountToken: {{ and .Values.api.backups.s3.enabled (not (empty .Values.api.backups.s3.serviceAccountName)) }}
+          serviceAccountName: {{ default "default" .Values.api.backups.s3.serviceAccountName | quote }}
           restartPolicy: Never
           securityContext:
             runAsNonRoot: true
@@ -47,7 +48,7 @@ spec:
                   grounded backup-policy-store \
                     --keyring /run/grounded/keyring.json \
                     --store /var/lib/grounded/policies \
-                    --out "/var/backups/grounded-policy-store-${stamp}.json"
+                    --out "/var/backups/grounded-policy-store-${stamp}.json"{{ if .Values.api.backups.s3.enabled }} --s3-uri {{ .Values.api.backups.s3.uriPrefix | quote }}{{ end }}
                   python -c 'import glob,os,sys; files=sorted(glob.glob("/var/backups/grounded-policy-store-*.json"), key=os.path.getmtime, reverse=True); [os.remove(path) for path in files[int(sys.argv[1]):]]' {{ .Values.api.backups.retentionCount }}
               env:
                 - name: GROUNDED_POLICY_STORE_DIR
@@ -56,6 +57,32 @@ spec:
                   value: "1"
                 - name: PYTHONUNBUFFERED
                   value: "1"
+                {{ with .Values.api.backups.s3.endpointUrl }}
+                - name: GROUNDED_BACKUP_S3_ENDPOINT_URL
+                  value: {{ . | quote }}
+                {{ end }}
+                {{ with .Values.api.backups.s3.region }}
+                - name: GROUNDED_BACKUP_S3_REGION
+                  value: {{ . | quote }}
+                {{ end }}
+                {{ with .Values.api.backups.s3.existingCredentialsSecret.name }}
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ . | quote }}
+                      key: AWS_ACCESS_KEY_ID
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ . | quote }}
+                      key: AWS_SECRET_ACCESS_KEY
+                - name: AWS_SESSION_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ . | quote }}
+                      key: AWS_SESSION_TOKEN
+                      optional: true
+                {{ end }}
               securityContext:
                 runAsNonRoot: true
                 runAsUser: {{ .Values.api.securityContext.runAsUser }}

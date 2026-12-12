@@ -24,6 +24,7 @@ from grounded.policy_store import (
     activate_publication, export_policy_store, install_publication, inspect_policy_store,
     resolve_publication_at, restore_policy_store,
 )
+from grounded.remote_backup import download_policy_backup, upload_policy_backup
 from grounded.rule_analysis import analyze_rules
 from grounded.evidence import close_evidence
 from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit
@@ -600,29 +601,36 @@ def backup_stored_policies(
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
     store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
     out: Path = typer.Option(..., "--out", help="New content-hashed backup file path."),
+    s3_uri: str | None = typer.Option(None, "--s3-uri", help="Optional S3 prefix for an immutable off-cluster copy (s3://bucket/prefix/)."),
 ) -> None:
     """Verify and export the complete local publication archive and event ledger."""
     try:
         backup = export_policy_store(store, _read_json(keyring))
-        create_new_file_atomic(out, (json.dumps(backup, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+        payload = (json.dumps(backup, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        create_new_file_atomic(out, payload)
+        remote_uri = upload_policy_backup(s3_uri, backup, payload) if s3_uri else None
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to back up policy store: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps({
         "backup_hash": backup["backup_hash"], "event_count": len(backup["events"]),
-        "publication_count": len(backup["publications"]), "out": str(out),
+        "publication_count": len(backup["publications"]), "out": str(out), "remote_uri": remote_uri,
     }, indent=2))
 
 
 @app.command("restore-policy-store")
 def restore_stored_policies(
-    backup: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
+    backup: str = typer.Argument(..., help="Local backup JSON file or s3://bucket/key object."),
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
     store: Path = typer.Option(..., "--store", file_okay=False, help="New destination directory; it must not exist."),
 ) -> None:
     """Restore a verified backup atomically into a new local policy store."""
     try:
-        result = restore_policy_store(store, _read_json(backup), _read_json(keyring))
+        if backup.startswith("s3://"):
+            backup_data = json.loads(download_policy_backup(backup))
+        else:
+            backup_data = _read_json(Path(backup))
+        result = restore_policy_store(store, backup_data, _read_json(keyring))
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to restore policy store: {error}", err=True)
         raise typer.Exit(2) from error

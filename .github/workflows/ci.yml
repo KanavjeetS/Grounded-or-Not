@@ -93,6 +93,13 @@ jobs:
           helm template grounded deploy/helm/grounded-or-not --namespace grounded
           --set api.backups.enabled=true
           --set api.backups.existingKeyringConfigMap.name=grounded-policy-keyring
+      - name: Render off-cluster S3 policy backups
+        run: >-
+          helm template grounded deploy/helm/grounded-or-not --namespace grounded
+          --set api.backups.enabled=true
+          --set api.backups.existingKeyringConfigMap.name=grounded-policy-keyring
+          --set api.backups.s3.enabled=true
+          --set api.backups.s3.uriPrefix=s3://grounded-recovery/policy/
       - name: Require a trusted keyring for scheduled backups
         run: >-
           if helm template grounded deploy/helm/grounded-or-not --namespace grounded
