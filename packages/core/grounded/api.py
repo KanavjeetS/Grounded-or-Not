@@ -543,12 +543,18 @@ async def _recover_verification_batches() -> None:
     global _BATCH_RETENTION_TASK, _BATCH_WEBHOOK_TASK, _BATCH_WEBHOOK_TARGETS
     _BATCH_WEBHOOK_TARGETS = await asyncio.to_thread(batch_webhooks.load_targets)
     batch_jobs.set_webhook_tenants(set(_BATCH_WEBHOOK_TARGETS))
-    if _BATCH_WEBHOOK_TARGETS and not os.environ.get("GROUNDED_BATCH_STORE_DIR", "").strip():
-        raise RuntimeError("Batch webhook delivery requires GROUNDED_BATCH_STORE_DIR.")
+    batch_store_configured = any(
+        os.environ.get(name, "").strip()
+        for name in ("GROUNDED_BATCH_DATABASE_URL", "GROUNDED_BATCH_STORE_DIR")
+    )
+    if _BATCH_WEBHOOK_TARGETS and not batch_store_configured:
+        raise RuntimeError("Batch webhook delivery requires durable batch storage.")
     try:
         pending = await asyncio.to_thread(batch_jobs.recover_pending_batches)
     except batch_jobs.BatchStoreError:
         # Batch storage is optional; an unset store leaves the rest of the API available.
+        if batch_store_configured or _BATCH_WEBHOOK_TARGETS:
+            raise
         return
     if _BATCH_WEBHOOK_TARGETS and (_BATCH_WEBHOOK_TASK is None or _BATCH_WEBHOOK_TASK.done()):
         _BATCH_WEBHOOK_TASK = asyncio.create_task(_batch_webhook_loop(), name="grounded-batch-webhooks")

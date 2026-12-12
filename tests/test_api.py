@@ -32,6 +32,27 @@ def test_batch_worker_logs_storage_error_type_without_exception_text(monkeypatch
     assert secret_text not in caplog.text
 
 
+def test_batch_startup_accepts_postgres_storage_for_webhooks(monkeypatch):
+    async def idle_loop() -> None:
+        await asyncio.Event().wait()
+
+    async def recover_and_stop() -> None:
+        await grounded_api._recover_verification_batches()
+        await grounded_api._stop_verification_batches()
+
+    monkeypatch.delenv("GROUNDED_BATCH_STORE_DIR", raising=False)
+    monkeypatch.setenv("GROUNDED_BATCH_DATABASE_URL", "postgresql://runtime@example.invalid/db")
+    monkeypatch.setattr(grounded_api.batch_webhooks, "load_targets", lambda: {"tenant-a": object()})
+    monkeypatch.setattr(grounded_api.batch_jobs, "set_webhook_tenants", lambda _: None)
+    monkeypatch.setattr(grounded_api.batch_jobs, "recover_pending_batches", lambda: [])
+    monkeypatch.setattr(grounded_api, "_batch_webhook_loop", idle_loop)
+    monkeypatch.setattr(grounded_api, "_batch_retention_loop", idle_loop)
+    monkeypatch.setattr(grounded_api, "_BATCH_WEBHOOK_TASK", None)
+    monkeypatch.setattr(grounded_api, "_BATCH_RETENTION_TASK", None)
+
+    asyncio.run(recover_and_stop())
+
+
 def test_api_uses_same_core_and_validates_input():
     client = TestClient(app)
     payload = {"policy_set": "Policy text", "answer": "Answer text", "question": "Question"}
