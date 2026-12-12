@@ -69,7 +69,7 @@ export default function RetrievalEvaluationPanel() {
   }
 
   return <section className="card explorer"><p className="eyebrow">QUALITY · RETRIEVAL</p><h2>Evaluate clause retrieval</h2>
-    <p className="sub">Compare ranked clauses against reviewed query labels. The local API reads the index directory; this evaluation never assigns answer verdicts.</p>
+    <p className="sub">Compare ranked clauses against reviewed query labels. The local API reads the index directory and, for dense indexes, uses its operator-configured local model. This evaluation never assigns answer verdicts.</p>
     <div className="explorer-grid"><form onSubmit={run}>
       <label htmlFor="retrieval-snapshot">SNAPSHOT JSON</label><input id="retrieval-snapshot" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], setSnapshot)} required />
       <label htmlFor="retrieval-labels">RETRIEVAL LABELS JSON</label><input id="retrieval-labels" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], setDataset)} required />

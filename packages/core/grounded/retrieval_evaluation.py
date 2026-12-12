@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 import math
+from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -59,9 +60,10 @@ def _ranking_metrics(retrieved: list[str], relevant: set[str], k: int) -> dict[s
 
 def evaluate_retrieval(
     snapshot: dict[str, Any],
-    index_directory: Any,
+    index_directory: Path,
     dataset: object,
     ks: list[int] | tuple[int, ...] = (5, 10, 20),
+    embedding_model_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Measure clause recall and ranking quality without assigning answer verdicts."""
     errors = list(Draft202012Validator(RETRIEVAL_EVALUATION_SCHEMA).iter_errors(dataset))
@@ -94,7 +96,8 @@ def evaluate_retrieval(
     }
     engine: str | None = None
     for item in queries:
-        result = search_index(snapshot, index_directory, item["query"], limit=maximum_k)
+        result = search_index(snapshot, index_directory, item["query"], limit=maximum_k,
+                              embedding_model_dir=embedding_model_dir)
         if engine is None:
             engine = result["retrieval"]
         elif result["retrieval"] != engine:

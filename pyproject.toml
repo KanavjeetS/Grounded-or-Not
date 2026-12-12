@@ -53,12 +53,16 @@ decomposer = ["spacy==3.8.18", "en-core-web-sm @ https://github.com/explosion/sp
 benchmark = ["torch==2.2.1", "transformers==4.46.3", "sentencepiece==0.2.0", "numpy>=1.24,<2"]
 benchmark-nli = ["torch==2.5.1", "transformers==4.48.3", "numpy>=1.24,<2"]
 benchmark-combined = ["torch==2.5.1", "transformers==4.48.3", "sentencepiece==0.2.0", "numpy>=1.24,<2"]
+retrieval = ["sentence-transformers==6.3.0", "transformers>=5,<6"]
 
 [tool.uv]
 conflicts = [
   [{extra = "ingest"}, {extra = "benchmark"}],
   [{extra = "benchmark"}, {extra = "benchmark-nli"}],
   [{extra = "benchmark"}, {extra = "benchmark-combined"}],
+  [{extra = "retrieval"}, {extra = "benchmark"}],
+  [{extra = "retrieval"}, {extra = "benchmark-nli"}],
+  [{extra = "retrieval"}, {extra = "benchmark-combined"}],
 ]
 
 [tool.ruff]

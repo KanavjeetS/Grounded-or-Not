@@ -1,0 +1,12 @@
+{
+  "model_id": "Qwen/Qwen3-Embedding-0.6B",
+  "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+  "license": "Apache-2.0",
+  "query_instruction": "Given a policy question, retrieve the policy passages that answer it",
+  "pooling": "last-token",
+  "runtime": {
+    "sentence-transformers": "6.3.0",
+    "transformers": ">=5,<6"
+  },
+  "runtime_downloads": false
+}

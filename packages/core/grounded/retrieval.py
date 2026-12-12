@@ -19,6 +19,10 @@ from qdrant_edge import (
 from grounded.evidence import close_evidence
 from grounded.policy import validate_draft_snapshot
 from grounded.retrieval_sqlite import build_sqlite_index, search_sqlite_index, SQLITE_INDEX_VERSION
+from grounded.retrieval_dense import (
+    build_dense_index, search_dense_index, ENGINE as DENSE_ENGINE, MODEL_FAMILY, MODEL_ID,
+    MODEL_REVISION, INSTRUCTION, POOLING,
+)
 from grounded.serialization import load_json
 
 
@@ -30,12 +34,24 @@ def _clauses(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     return sorted(snapshot["clauses"], key=lambda clause: clause["clause_id"])
 
 
-def build_index(snapshot: dict[str, Any], directory: Path, engine: str = "qdrant-edge") -> dict[str, Any]:
+def build_index(
+    snapshot: dict[str, Any], directory: Path, engine: str = "qdrant-edge", embedding_model_dir: Path | None = None,
+) -> dict[str, Any]:
     """Create a new local index; an existing destination is never replaced."""
     validate_draft_snapshot(snapshot)
-    if engine not in ("qdrant-edge", "sqlite"):
-        raise ValueError("Index engine must be 'qdrant-edge' or 'sqlite'.")
+    if engine not in ("qdrant-edge", "sqlite", "qwen3-dense"):
+        raise ValueError("Index engine must be 'qdrant-edge', 'sqlite', or 'qwen3-dense'.")
     clauses = _clauses(snapshot)
+    if engine == "qwen3-dense":
+        if embedding_model_dir is None:
+            raise ValueError("The qwen3-dense engine requires --model-dir with a local model artifact.")
+        dense_meta = build_dense_index(clauses, directory, embedding_model_dir)
+        dense_manifest = {"index_version": INDEX_VERSION, "snapshot_id": snapshot["snapshot_id"],
+                          "clause_count": len(clauses), **dense_meta}
+        with (directory / "manifest.json").open("x", encoding="utf-8", newline="\n") as file:
+            json.dump(dense_manifest, file, indent=2, sort_keys=True)
+            file.write("\n")
+        return dense_manifest
     if engine == "sqlite":
         sqlite_meta = build_sqlite_index(clauses, directory)
         manifest: dict[str, Any] = {"index_version": INDEX_VERSION, "engine": "sqlite-fts5-bm25",
@@ -75,6 +91,7 @@ def build_index(snapshot: dict[str, Any], directory: Path, engine: str = "qdrant
 def search_index(
     snapshot: dict[str, Any], directory: Path, query: str, limit: int = 50,
     rule_set: dict[str, Any] | None = None, action: str | None = None,
+    embedding_model_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Find lexical candidates and optionally close over proposed rule links."""
     validate_draft_snapshot(snapshot)
@@ -88,7 +105,26 @@ def search_index(
               "clause_count": len(clauses)}
     candidates: list[dict[str, Any]] = []
     engine_name = manifest.get("engine") if isinstance(manifest, dict) else None
-    if engine_name == "sqlite-fts5-bm25":
+    if engine_name == DENSE_ENGINE:
+        if embedding_model_dir is None:
+            raise ValueError("This dense index requires the same local embedding model artifact used to build it.")
+        expected_fields = {"index_version", "snapshot_id", "clause_count", "engine", "engine_version",
+                           "model_family", "model_id", "model_revision", "query_instruction", "pooling",
+                           "model_sha256", "vector_dimension", "vector_dtype", "index_sha256"}
+        if (set(manifest) != expected_fields or manifest.get("index_version") != INDEX_VERSION
+                or manifest.get("snapshot_id") != snapshot["snapshot_id"]
+                or manifest.get("clause_count") != len(clauses)
+                or manifest.get("engine_version") != "0.1"
+                or manifest.get("model_family") != MODEL_FAMILY
+                or manifest.get("model_id") != MODEL_ID
+                or manifest.get("model_revision") != MODEL_REVISION
+                or manifest.get("query_instruction") != INSTRUCTION
+                or manifest.get("pooling") != POOLING
+                or manifest.get("vector_dtype") != "float32"):
+            raise ValueError("Dense index manifest does not match the snapshot or required engine version.")
+        candidates, match_count = search_dense_index(clauses, directory, query, limit, embedding_model_dir)
+        retrieval_name = DENSE_ENGINE
+    elif engine_name == "sqlite-fts5-bm25":
         index_digest = hashlib.sha256((directory / "index.sqlite3").read_bytes()).hexdigest()
         expected = {**common, "engine": "sqlite-fts5-bm25", "engine_version": SQLITE_INDEX_VERSION,
                     "index_sha256": index_digest}

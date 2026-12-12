@@ -755,6 +755,29 @@
           "default": null
         },
         {
+          "name": "model_dir",
+          "kind": "option",
+          "flags": [
+            "--model-dir"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Local Qwen3 Embedding artifact directory for dense indexes.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
           "name": "support_model",
           "kind": "option",
           "flags": [
@@ -3048,7 +3071,7 @@
     },
     {
       "name": "index",
-      "help": "Build a draft snapshot's local lexical index.",
+      "help": "Build a draft snapshot's local lexical or dense candidate index.",
       "parameters": [
         {
           "name": "snapshot",
@@ -3107,7 +3130,7 @@
           ],
           "required": false,
           "multiple": false,
-          "help": "Index engine: qdrant-edge or sqlite.",
+          "help": "Index engine: qdrant-edge, sqlite, or qwen3-dense.",
           "constraints": {
             "choices": [
               "qdrant-edge",
@@ -3115,6 +3138,29 @@
             ]
           },
           "default": "qdrant-edge"
+        },
+        {
+          "name": "model_dir",
+          "kind": "option",
+          "flags": [
+            "--model-dir"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Local Qwen3 Embedding artifact directory for qwen3-dense.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
         }
       ],
       "exit_codes": {
@@ -3241,6 +3287,29 @@
             "maximum": 1000
           },
           "default": 50
+        },
+        {
+          "name": "model_dir",
+          "kind": "option",
+          "flags": [
+            "--model-dir"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Local Qwen3 Embedding artifact directory for dense indexes.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
         }
       ],
       "exit_codes": {
@@ -4819,6 +4888,29 @@
             "minimum": 1,
             "maximum": 1000
           }
+        },
+        {
+          "name": "model_dir",
+          "kind": "option",
+          "flags": [
+            "--model-dir"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Local Qwen3 Embedding artifact directory for dense indexes.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
         }
       ],
       "exit_codes": {

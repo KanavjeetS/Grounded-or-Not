@@ -19,6 +19,7 @@ CLAIM_LIMIT = 8
 
 def review_snapshot(snapshot: dict[str, Any], rules: dict[str, Any], answer: str, *, action: str | None = None,
                     index_path: Path | None = None, include_models: bool = False,
+                    embedding_model_dir: Path | None = None,
                     grounding_service: Any = None, nli_service: Any = None,
                     bindings: list[dict[str, Any]] | None = None,
                     customer_context: dict[str, Any] | None = None, as_of: str | None = None) -> dict[str, Any]:
@@ -81,7 +82,8 @@ def review_snapshot(snapshot: dict[str, Any], rules: dict[str, Any], answer: str
             claims.append(claim)
             continue
         else:
-            found = search_index(snapshot, index_path, claim["text"], limit=50, rule_set=rules, action=claim_action)
+            found = search_index(snapshot, index_path, claim["text"], limit=50, rule_set=rules, action=claim_action,
+                                 embedding_model_dir=embedding_model_dir)
             closure = found["closure"]
             retrieval = {"method": found["retrieval"], "candidate_count": found["match_count"],
                          "candidate_truncated": found["candidate_truncated"]}
