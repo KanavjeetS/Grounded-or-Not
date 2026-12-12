@@ -31,6 +31,8 @@ console.log(replay.matched);
 
 Policy signing helpers expose the signed publication workflow without handling private keys. `prepareApprovalMessage(snapshot, rules, asOf?)` returns the canonical base64 message for external reviewers to sign. `createPolicyPublication(snapshot, rules, approvals, keyring, asOf?)` creates the artifact and checks it through `/v1/policy-publication/verify` before returning it. `verifyPublication(publication, keyring)` can verify an artifact independently. The supplied keyring is caller-trusted; these helpers do not authenticate key ownership or manage key rotation.
 
+The policy-store methods expose the configured local history: `installPolicyPublication`, `inspectPolicyStore`, `activatePolicyPublication`, `resolvePolicyPublication`, and `diagnosePublishedClaim`. They validate object responses and the publication hash input. This store is single-tenant on the API host; the methods do not provide tenant identity or remote-store isolation.
+
 The client accepts custom headers for use behind an authenticated gateway or the API's optional `GROUNDED_API_KEY` bearer-key guard. Verification requests are not retried automatically because the endpoint does not yet define idempotency keys. Callers can pass an `AbortSignal` per request and configure an overall timeout.
 
 ## Build and package

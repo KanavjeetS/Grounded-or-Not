@@ -251,6 +251,12 @@ def _parse_publication_verification(response: Any) -> dict[str, Any]:
     return result
 
 
+def _policy_store_object(value: Mapping[str, Any], name: str) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{name} must be a JSON object.")
+    return dict(value)
+
+
 class GroundedClient:
     """Synchronous API client. Install with ``pip install 'grounded-or-not[sdk]'``."""
 
@@ -345,6 +351,78 @@ class GroundedClient:
         if verified["publication_hash"] != publication["publication_hash"]:
             raise GroundedProtocolError("Created publication did not match its independent verification response")
         return publication
+
+    def install_policy_publication(
+        self, publication: Mapping[str, Any], keyring: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Install and activate a signed publication in the configured local policy store."""
+        payload = {"publication": _policy_store_object(publication, "Publication"),
+                   "keyring": _policy_store_object(keyring, "Keyring")}
+        try:
+            response = self._http.post("v1/policy-store/install", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/install")
+
+    def inspect_policy_store(self, keyring: Mapping[str, Any]) -> dict[str, Any]:
+        """Verify and return the configured local policy-store history."""
+        try:
+            response = self._http.post("v1/policy-store/inspect", json={"keyring": _policy_store_object(keyring, "Keyring")})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/inspect")
+
+    def activate_policy_publication(
+        self, publication_hash: str, keyring: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Roll back or activate an already installed publication by content hash."""
+        if not isinstance(publication_hash, str) or not fullmatch(r"sha256:[0-9a-f]{64}", publication_hash):
+            raise ValueError("publication_hash must be a sha256 content hash.")
+        try:
+            response = self._http.post("v1/policy-store/activate", json={
+                "publication_hash": publication_hash, "keyring": _policy_store_object(keyring, "Keyring"),
+            })
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/activate")
+
+    def resolve_policy_publication(
+        self, timestamp: str, keyring: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Resolve the authenticated publication active at a historical UTC timestamp."""
+        if not isinstance(timestamp, str) or not timestamp.strip():
+            raise ValueError("timestamp must be a non-empty UTC timestamp.")
+        try:
+            response = self._http.post("v1/policy-store/resolve", json={
+                "timestamp": timestamp, "keyring": _policy_store_object(keyring, "Keyring"),
+            })
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/resolve")
+
+    def diagnose_published_claim(
+        self,
+        timestamp: str,
+        keyring: Mapping[str, Any],
+        claim: Mapping[str, Any],
+        registry: Mapping[str, Any],
+        *,
+        customer_context: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Diagnose a claim against the signed policy active at a historical instant."""
+        if not isinstance(timestamp, str) or not timestamp.strip():
+            raise ValueError("timestamp must be a non-empty UTC timestamp.")
+        payload: dict[str, Any] = {
+            "timestamp": timestamp, "keyring": _policy_store_object(keyring, "Keyring"),
+            "claim": _policy_store_object(claim, "Claim"), "registry": _policy_store_object(registry, "Registry"),
+        }
+        if customer_context is not None:
+            payload["customer_context"] = _policy_store_object(customer_context, "Customer context")
+        try:
+            response = self._http.post("v1/policy-store/claim-diagnostic", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/claim-diagnostic")
 
     def replay(
         self,
@@ -495,6 +573,78 @@ class AsyncGroundedClient:
         if verified["publication_hash"] != publication["publication_hash"]:
             raise GroundedProtocolError("Created publication did not match its independent verification response")
         return publication
+
+    async def install_policy_publication(
+        self, publication: Mapping[str, Any], keyring: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Install and activate a signed publication in the configured local policy store."""
+        payload = {"publication": _policy_store_object(publication, "Publication"),
+                   "keyring": _policy_store_object(keyring, "Keyring")}
+        try:
+            response = await self._http.post("v1/policy-store/install", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/install")
+
+    async def inspect_policy_store(self, keyring: Mapping[str, Any]) -> dict[str, Any]:
+        """Verify and return the configured local policy-store history."""
+        try:
+            response = await self._http.post("v1/policy-store/inspect", json={"keyring": _policy_store_object(keyring, "Keyring")})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/inspect")
+
+    async def activate_policy_publication(
+        self, publication_hash: str, keyring: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Roll back or activate an already installed publication by content hash."""
+        if not isinstance(publication_hash, str) or not fullmatch(r"sha256:[0-9a-f]{64}", publication_hash):
+            raise ValueError("publication_hash must be a sha256 content hash.")
+        try:
+            response = await self._http.post("v1/policy-store/activate", json={
+                "publication_hash": publication_hash, "keyring": _policy_store_object(keyring, "Keyring"),
+            })
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/activate")
+
+    async def resolve_policy_publication(
+        self, timestamp: str, keyring: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Resolve the authenticated publication active at a historical UTC timestamp."""
+        if not isinstance(timestamp, str) or not timestamp.strip():
+            raise ValueError("timestamp must be a non-empty UTC timestamp.")
+        try:
+            response = await self._http.post("v1/policy-store/resolve", json={
+                "timestamp": timestamp, "keyring": _policy_store_object(keyring, "Keyring"),
+            })
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/resolve")
+
+    async def diagnose_published_claim(
+        self,
+        timestamp: str,
+        keyring: Mapping[str, Any],
+        claim: Mapping[str, Any],
+        registry: Mapping[str, Any],
+        *,
+        customer_context: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Diagnose a claim against the signed policy active at a historical instant."""
+        if not isinstance(timestamp, str) or not timestamp.strip():
+            raise ValueError("timestamp must be a non-empty UTC timestamp.")
+        payload: dict[str, Any] = {
+            "timestamp": timestamp, "keyring": _policy_store_object(keyring, "Keyring"),
+            "claim": _policy_store_object(claim, "Claim"), "registry": _policy_store_object(registry, "Registry"),
+        }
+        if customer_context is not None:
+            payload["customer_context"] = _policy_store_object(customer_context, "Customer context")
+        try:
+            response = await self._http.post("v1/policy-store/claim-diagnostic", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/claim-diagnostic")
 
     async def replay(
         self,

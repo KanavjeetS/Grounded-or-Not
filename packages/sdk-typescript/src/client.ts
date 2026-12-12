@@ -214,6 +214,56 @@ export class GroundedClient {
     return publication;
   }
 
+  async installPolicyPublication(
+    publication: Record<string, unknown>,
+    keyring: Record<string, unknown>,
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    return asRecord(await this.send('/v1/policy-store/install', { publication, keyring }, options), 'Policy store installation response');
+  }
+
+  async inspectPolicyStore(
+    keyring: Record<string, unknown>,
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    return asRecord(await this.send('/v1/policy-store/inspect', { keyring }, options), 'Policy store inspection response');
+  }
+
+  async activatePolicyPublication(
+    publicationHash: string,
+    keyring: Record<string, unknown>,
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    if (!isSha256(publicationHash)) throw new GroundedContractError('publicationHash must be a sha256 content hash');
+    return asRecord(await this.send('/v1/policy-store/activate', {
+      publication_hash: publicationHash, keyring,
+    }, options), 'Policy store activation response');
+  }
+
+  async resolvePolicyPublication(
+    timestamp: string,
+    keyring: Record<string, unknown>,
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    if (!timestamp.trim()) throw new GroundedContractError('timestamp must be a non-empty UTC timestamp');
+    return asRecord(await this.send('/v1/policy-store/resolve', { timestamp, keyring }, options), 'Policy resolution response');
+  }
+
+  async diagnosePublishedClaim(
+    timestamp: string,
+    keyring: Record<string, unknown>,
+    claim: Record<string, unknown>,
+    registry: Record<string, unknown>,
+    customerContext?: Record<string, unknown>,
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    if (!timestamp.trim()) throw new GroundedContractError('timestamp must be a non-empty UTC timestamp');
+    return asRecord(await this.send('/v1/policy-store/claim-diagnostic', {
+      timestamp, keyring, claim, registry,
+      ...(customerContext === undefined ? {} : { customer_context: customerContext }),
+    }, options), 'Historical claim diagnostic response');
+  }
+
   async replay(
     report: GroundedVerificationReport,
     request: GroundedReplayInputs,
