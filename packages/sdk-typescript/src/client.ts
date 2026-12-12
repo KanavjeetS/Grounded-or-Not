@@ -414,11 +414,15 @@ export class GroundedClient {
     snapshot: Record<string, unknown>,
     rules: Record<string, unknown>,
     asOf?: string,
-    options: RequestOptions = {},
+    options: RequestOptions & { requireSourceCoverageReview?: boolean } = {},
   ): Promise<GroundedPreparedApproval> {
     if (asOf !== undefined && !asOf.trim()) throw new GroundedContractError('asOf must be a non-empty date string');
+    if (options.requireSourceCoverageReview !== undefined && typeof options.requireSourceCoverageReview !== 'boolean') {
+      throw new GroundedContractError('requireSourceCoverageReview must be a boolean');
+    }
     const body = asRecord(await this.send('/v1/approval-message', {
       snapshot, rules, ...(asOf ? { as_of: asOf } : {}),
+      ...(options.requireSourceCoverageReview ? { require_source_coverage_review: true } : {}),
     }, options), 'Approval response');
     if (!isSha256(body.bundle_hash) || !isSha256(body.merkle_root)
       || typeof body.message_base64 !== 'string' || !isBase64(body.message_base64)) {
@@ -551,12 +555,19 @@ export class GroundedClient {
     approvals: Record<string, unknown>,
     keyring: Record<string, unknown>,
     asOf?: string,
-    options: RequestOptions & { reviewedPolicyTests?: GroundedReviewedPolicyTests } = {},
+    options: RequestOptions & {
+      reviewedPolicyTests?: GroundedReviewedPolicyTests;
+      requireSourceCoverageReview?: boolean;
+    } = {},
   ): Promise<GroundedPolicyPublication> {
     if (asOf !== undefined && !asOf.trim()) throw new GroundedContractError('asOf must be a non-empty date string');
+    if (options.requireSourceCoverageReview !== undefined && typeof options.requireSourceCoverageReview !== 'boolean') {
+      throw new GroundedContractError('requireSourceCoverageReview must be a boolean');
+    }
     const reviewedPolicyTests = options.reviewedPolicyTests;
     const body = asRecord(await this.send('/v1/policy-publication', {
       snapshot, rules, approvals, keyring, ...(asOf ? { as_of: asOf } : {}),
+      ...(options.requireSourceCoverageReview ? { require_source_coverage_review: true } : {}),
       ...(reviewedPolicyTests === undefined ? {} : {
         registry: reviewedPolicyTests.registry,
         candidate_suite: reviewedPolicyTests.candidateSuite,

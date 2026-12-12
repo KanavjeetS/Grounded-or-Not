@@ -418,6 +418,32 @@ def validate_rules(rule_set: dict[str, Any], snapshot: dict[str, Any]) -> list[s
     errors.extend(validate_claim_binding_references(rule_set))
     for binding in rule_set.get("claim_bindings", []):
         errors.extend(_condition_errors(binding["claim"]["conditions"], ontology, binding["binding_id"]))
+    coverage_reviews = rule_set.get("source_coverage_reviews", [])
+    review_clause_ids = [item["clause_id"] for item in coverage_reviews]
+    if len(review_clause_ids) != len(set(review_clause_ids)):
+        errors.append("Source coverage reviews must contain at most one record per clause.")
+    rule_by_id = {rule["rule_id"]: rule for rule in rule_set["rules"]}
+    for item in coverage_reviews:
+        clause_id = item["clause_id"]
+        if clause_id not in clauses:
+            errors.append(f"Source coverage review references unknown clause {clause_id!r}.")
+            continue
+        disposition = item["disposition"]
+        referenced_rules = [rule_by_id[rule_id] for rule_id in item["rule_ids"] if rule_id in rule_by_id]
+        if len(referenced_rules) != len(item["rule_ids"]):
+            errors.append(f"{clause_id}: source coverage review references an unknown rule.")
+        citing_rule_ids = {rule["rule_id"] for rule in referenced_rules
+                           if any(source["clause"] == clause_id for source in rule["source"])}
+        if disposition == "GOVERNING":
+            if not item["rule_ids"] or citing_rule_ids != set(item["rule_ids"]):
+                errors.append(f"{clause_id}: a governing source review must list rules that cite this clause.")
+        elif disposition == "NON_GOVERNING":
+            if item["rule_ids"]:
+                errors.append(f"{clause_id}: a non-governing source review cannot list policy rules.")
+            if not item["rationale"].strip():
+                errors.append(f"{clause_id}: a non-governing source review requires a rationale.")
+        elif item["rule_ids"]:
+            errors.append(f"{clause_id}: an unresolved source review cannot list policy rules.")
     return errors
 
 
@@ -761,6 +787,10 @@ def adjust_draft_clause_span(
                     type(span[1]) is not int or not start <= span[0] < span[1] <= end):
                 raise ValueError("A rule citation falls outside the revised clause span.")
             source["clause"] = clause["clause_id"]
+    for review in updated_rules.get("source_coverage_reviews", []):
+        if isinstance(review, dict) and review.get("clause_id") == old_id:
+            review["clause_id"] = clause["clause_id"]
+            review["review"] = {"status": "proposed", "by": []}
 
     updated_snapshot.pop("snapshot_id", None)
     try:

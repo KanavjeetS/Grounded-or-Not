@@ -779,12 +779,20 @@ def validate_policy_rules(
         False, "--for-publication",
         help="Require approved rules with two distinct reviewer IDs and a resolved exception graph.",
     ),
+    require_source_coverage_review: bool = typer.Option(
+        False, "--require-source-coverage-review",
+        help="Require an approved two-reviewer disposition for every source clause.",
+    ),
 ) -> None:
     """Validate proposed Policy IR and optionally check publication readiness."""
     try:
         rule_set = _read_json(rules)
         draft = read_draft_snapshot(snapshot)
-        errors = validate_rule_set(draft, rule_set, as_of=as_of, for_publication=for_publication)
+        errors = validate_rule_set(
+            draft, rule_set, as_of=as_of,
+            for_publication=for_publication or require_source_coverage_review,
+            require_source_coverage_review=require_source_coverage_review,
+        )
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to validate rules: {error}", err=True)
         raise typer.Exit(2) from error
@@ -804,6 +812,12 @@ def validate_policy_rules(
         f"{citation_review['uncited_clause_count']} uncited source clauses."
     )
     typer.echo("Citation spans do not prove that rules faithfully represent the policy or establish policy coverage.")
+    typer.echo(
+        "Source coverage review records: "
+        f"{citation_review['coverage_review_approved_count']}/{citation_review['source_clause_count']} approved; "
+        f"{citation_review['coverage_review_missing_clause_count']} missing, "
+        f"{citation_review['coverage_review_unresolved_count']} unresolved."
+    )
     for clause_id in citation_review["partially_cited_clause_ids"]:
         typer.echo(f"PARTIALLY CITED {clause_id}")
     if citation_review["partially_cited_clause_ids_truncated"]:
@@ -819,12 +833,17 @@ def policy_approval_message(
     rules: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
     snapshot: Path = typer.Option(..., "--snapshot", exists=True, dir_okay=False, readable=True),
     as_of: str = typer.Option(None, "--as-of", help="Policy date in YYYY-MM-DD format."),
+    require_source_coverage_review: bool = typer.Option(
+        False, "--require-source-coverage-review",
+        help="Require approved source coverage reviews before preparing publication approval bytes.",
+    ),
 ) -> None:
     """Print the canonical message for external Ed25519 reviewer signing."""
     try:
         rule_set = _read_json(rules)
         draft = read_draft_snapshot(snapshot)
-        result = prepare_approval(draft, rule_set, as_of)
+        result = prepare_approval(draft, rule_set, as_of,
+                                  require_source_coverage_review=require_source_coverage_review)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to prepare approval message: {error}", err=True)
         raise typer.Exit(2) from error
@@ -845,6 +864,10 @@ def publish_policy(
                                   help="Required-facts registry used to regenerate the candidate suite."),
     context: Path = typer.Option(None, "--context", exists=True, dir_okay=False, readable=True,
                                  help="Customer context used to run reviewed policy tests."),
+    require_source_coverage_review: bool = typer.Option(
+        False, "--require-source-coverage-review",
+        help="Require signed two-reviewer dispositions for every source clause.",
+    ),
 ) -> None:
     """Publish after readiness and trusted signatures verify, optionally gating on reviewed tests."""
     try:
@@ -864,7 +887,10 @@ def publish_policy(
             typer.echo(json.dumps({"policy_test_run": test_run}, indent=2, ensure_ascii=False))
             if not test_run["publication_gate_passed"]:
                 raise typer.Exit(10)
-        artifact = create_publication(draft, rule_set, signature_document, trusted_keys, as_of)
+        artifact = create_publication(
+            draft, rule_set, signature_document, trusted_keys, as_of,
+            require_source_coverage_review=require_source_coverage_review,
+        )
         output = (json.dumps(artifact, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         create_new_file_atomic(out, output)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError) as error:

@@ -2147,6 +2147,20 @@
           "multiple": false,
           "help": "Require approved rules with two distinct reviewer IDs and a resolved exception graph.",
           "default": false
+        },
+        {
+          "name": "require_source_coverage_review",
+          "kind": "option",
+          "flags": [
+            "--require-source-coverage-review"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Require an approved two-reviewer disposition for every source clause.",
+          "default": false
         }
       ],
       "exit_codes": {
@@ -2217,6 +2231,20 @@
           "multiple": false,
           "help": "Policy date in YYYY-MM-DD format.",
           "default": null
+        },
+        {
+          "name": "require_source_coverage_review",
+          "kind": "option",
+          "flags": [
+            "--require-source-coverage-review"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Require approved source coverage reviews before preparing publication approval bytes.",
+          "default": false
         }
       ],
       "exit_codes": {
@@ -2425,6 +2453,20 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "require_source_coverage_review",
+          "kind": "option",
+          "flags": [
+            "--require-source-coverage-review"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Require signed two-reviewer dispositions for every source clause.",
+          "default": false
         }
       ],
       "exit_codes": {

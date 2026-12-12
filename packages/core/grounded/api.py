@@ -166,6 +166,7 @@ class PublicationReadinessRequest(BaseModel):
     snapshot: dict[str, Any]
     rules: dict[str, Any]
     as_of: str | None = Field(default=None, max_length=10)
+    require_source_coverage_review: bool = Field(default=False, strict=True)
 
 
 class ApprovalMessageRequest(BaseModel):
@@ -173,6 +174,7 @@ class ApprovalMessageRequest(BaseModel):
     snapshot: dict[str, Any]
     rules: dict[str, Any]
     as_of: str | None = Field(default=None, max_length=10)
+    require_source_coverage_review: bool = Field(default=False, strict=True)
 
 
 class PolicyPublicationRequest(ApprovalMessageRequest):
@@ -1186,7 +1188,10 @@ def snapshot_diff(request: SnapshotDiffRequest) -> dict[str, Any]:
 @app.post("/v1/publication-readiness")
 def publication_readiness(request: PublicationReadinessRequest) -> dict[str, Any]:
     try:
-        issues = validate_rule_set(request.snapshot, request.rules, as_of=request.as_of, for_publication=True)
+        issues = validate_rule_set(
+            request.snapshot, request.rules, as_of=request.as_of, for_publication=True,
+            require_source_coverage_review=request.require_source_coverage_review,
+        )
         citation_review = None
         if not validate_rules(request.rules, request.snapshot):
             citation_review = review_source_citations(request.snapshot, request.rules)
@@ -1207,7 +1212,10 @@ def publication_readiness(request: PublicationReadinessRequest) -> dict[str, Any
 def policy_approval_message(request: ApprovalMessageRequest) -> dict[str, str]:
     """Prepare canonical policy bytes for signing by external reviewer tools."""
     try:
-        return prepare_approval(request.snapshot, request.rules, request.as_of)
+        return prepare_approval(
+            request.snapshot, request.rules, request.as_of,
+            require_source_coverage_review=request.require_source_coverage_review,
+        )
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -1228,7 +1236,10 @@ def create_policy_publication(request: PolicyPublicationRequest) -> dict[str, An
                     "message": "Reviewed policy tests failed; publication was not created.",
                     "policy_test_run": test_run,
                 })
-        return create_publication(request.snapshot, request.rules, request.approvals, request.keyring, request.as_of)
+        return create_publication(
+            request.snapshot, request.rules, request.approvals, request.keyring, request.as_of,
+            require_source_coverage_review=request.require_source_coverage_review,
+        )
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

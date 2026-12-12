@@ -77,10 +77,12 @@ def _publication_schema(version: str = "1.2") -> dict[str, Any]:
 
 
 def canonical_bundle_bytes(
-    snapshot: dict[str, Any], rule_set: dict[str, Any], as_of: str | None = None,
+    snapshot: dict[str, Any], rule_set: dict[str, Any], as_of: str | None = None, *,
+    require_source_coverage_review: bool = False,
 ) -> bytes:
     """Return RFC 8785 bytes for the exact snapshot, rules, and effective date."""
-    issues = validate_rule_set(snapshot, rule_set, as_of=as_of, for_publication=True)
+    issues = validate_rule_set(snapshot, rule_set, as_of=as_of, for_publication=True,
+                               require_source_coverage_review=require_source_coverage_review)
     if issues:
         raise ValueError("Policy is not ready for signed publication: " + " ".join(issues))
     try:
@@ -102,9 +104,12 @@ def approval_message(bundle_hash: str, root: str | None = None) -> bytes:
 
 
 def prepare_approval(
-    snapshot: dict[str, Any], rule_set: dict[str, Any], as_of: str | None = None,
+    snapshot: dict[str, Any], rule_set: dict[str, Any], as_of: str | None = None, *,
+    require_source_coverage_review: bool = False,
 ) -> dict[str, str]:
-    canonical = canonical_bundle_bytes(snapshot, rule_set, as_of)
+    canonical = canonical_bundle_bytes(
+        snapshot, rule_set, as_of, require_source_coverage_review=require_source_coverage_review,
+    )
     bundle_hash = "sha256:" + sha256(canonical).hexdigest()
     root = merkle_root(snapshot, rule_set)
     return {"bundle_hash": bundle_hash, "merkle_root": root,
@@ -165,15 +170,31 @@ def _verify_approvals(
                 f"Claim phrase binding {binding['binding_id']!r} is not approved by signing reviewer(s): "
                 f"{', '.join(missing)}."
             )
+    for review in rule_set.get("source_coverage_reviews", []):
+        reviewers = set(review["review"]["by"])
+        missing = sorted(signers - reviewers)
+        extra = sorted(reviewers - signers)
+        if missing or extra:
+            detail = []
+            if missing:
+                detail.append(f"missing signing reviewer(s): {', '.join(missing)}")
+            if extra:
+                detail.append(f"non-signing reviewer(s): {', '.join(extra)}")
+            raise ValueError(
+                f"Source coverage review for clause {review['clause_id']!r} must list exactly the publication signers "
+                f"({'; '.join(detail)})."
+            )
     return sorted(verified, key=lambda item: item["reviewer_id"])
 
 
 def create_publication(
     snapshot: dict[str, Any], rule_set: dict[str, Any], approvals: object,
-    keyring: object, as_of: str | None = None,
+    keyring: object, as_of: str | None = None, *, require_source_coverage_review: bool = False,
 ) -> dict[str, Any]:
     """Build a signed publication envelope after readiness and signature checks."""
-    bundle_hash = "sha256:" + sha256(canonical_bundle_bytes(snapshot, rule_set, as_of)).hexdigest()
+    bundle_hash = "sha256:" + sha256(canonical_bundle_bytes(
+        snapshot, rule_set, as_of, require_source_coverage_review=require_source_coverage_review,
+    )).hexdigest()
     root = merkle_root(snapshot, rule_set)
     verified = _verify_approvals(bundle_hash, root, approvals, keyring, rule_set)
     artifact: dict[str, Any] = {

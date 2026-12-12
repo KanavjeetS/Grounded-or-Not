@@ -27,7 +27,8 @@
       }
     },
     "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}},
-    "claim_bindings": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/claimBinding"}}
+    "claim_bindings": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/claimBinding"}},
+    "source_coverage_reviews": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/sourceCoverageReview"}}
   },
   "additionalProperties": false,
   "$defs": {
@@ -81,6 +82,26 @@
           "additionalProperties": false
         },
         "registry": {"type": "object"},
+        "review": {
+          "type": "object",
+          "required": ["status", "by"],
+          "properties": {
+            "status": {"enum": ["proposed", "approved", "rejected"]},
+            "by": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "pattern": "\\S"}}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "sourceCoverageReview": {
+      "type": "object",
+      "required": ["clause_id", "disposition", "rule_ids", "rationale", "review"],
+      "properties": {
+        "clause_id": {"type": "string", "minLength": 1},
+        "disposition": {"enum": ["GOVERNING", "NON_GOVERNING", "UNRESOLVED"]},
+        "rule_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "rationale": {"type": "string", "maxLength": 4000},
         "review": {
           "type": "object",
           "required": ["status", "by"],

@@ -372,10 +372,15 @@ def _active_replay_payload(
 
 def _policy_bundle_payload(
     snapshot: Mapping[str, Any], rules: Mapping[str, Any], as_of: str | None,
+    require_source_coverage_review: bool = False,
 ) -> dict[str, Any]:
     if not isinstance(snapshot, Mapping) or not isinstance(rules, Mapping):
         raise ValueError("Policy snapshot and rules must be JSON objects.")
     payload: dict[str, Any] = {"snapshot": dict(snapshot), "rules": dict(rules)}
+    if type(require_source_coverage_review) is not bool:
+        raise ValueError("require_source_coverage_review must be a boolean.")
+    if require_source_coverage_review:
+        payload["require_source_coverage_review"] = True
     if as_of is not None:
         if not isinstance(as_of, str) or not as_of.strip():
             raise ValueError("as_of must be a non-empty date string when supplied.")
@@ -709,9 +714,10 @@ class GroundedClient:
 
     def prepare_approval_message(
         self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], *, as_of: str | None = None,
+        require_source_coverage_review: bool = False,
     ) -> dict[str, Any]:
         """Prepare canonical policy bytes for external reviewer signing."""
-        payload = _policy_bundle_payload(snapshot, rules, as_of)
+        payload = _policy_bundle_payload(snapshot, rules, as_of, require_source_coverage_review)
         try:
             response = self._http.post("v1/approval-message", json=payload)
         except self._http_error_type() as error:
@@ -825,11 +831,12 @@ class GroundedClient:
         registry: Mapping[str, Any] | None = None,
         candidate_suite: Mapping[str, Any] | None = None,
         customer_context: Mapping[str, Any] | None = None,
+        require_source_coverage_review: bool = False,
     ) -> dict[str, Any]:
         """Create a signed publication and independently verify its returned envelope."""
         if not isinstance(approvals, Mapping) or not isinstance(keyring, Mapping):
             raise ValueError("Approvals and keyring must be JSON objects.")
-        payload = _policy_bundle_payload(snapshot, rules, as_of)
+        payload = _policy_bundle_payload(snapshot, rules, as_of, require_source_coverage_review)
         payload.update({"approvals": dict(approvals), "keyring": dict(keyring)})
         if (registry is None) != (candidate_suite is None):
             raise ValueError("registry and candidate_suite must be supplied together for the reviewed test gate.")
@@ -1176,9 +1183,10 @@ class AsyncGroundedClient:
 
     async def prepare_approval_message(
         self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], *, as_of: str | None = None,
+        require_source_coverage_review: bool = False,
     ) -> dict[str, Any]:
         """Prepare canonical policy bytes for external reviewer signing."""
-        payload = _policy_bundle_payload(snapshot, rules, as_of)
+        payload = _policy_bundle_payload(snapshot, rules, as_of, require_source_coverage_review)
         try:
             response = await self._http.post("v1/approval-message", json=payload)
         except self._http_error_type() as error:
@@ -1292,11 +1300,12 @@ class AsyncGroundedClient:
         registry: Mapping[str, Any] | None = None,
         candidate_suite: Mapping[str, Any] | None = None,
         customer_context: Mapping[str, Any] | None = None,
+        require_source_coverage_review: bool = False,
     ) -> dict[str, Any]:
         """Create a signed publication and independently verify its returned envelope."""
         if not isinstance(approvals, Mapping) or not isinstance(keyring, Mapping):
             raise ValueError("Approvals and keyring must be JSON objects.")
-        payload = _policy_bundle_payload(snapshot, rules, as_of)
+        payload = _policy_bundle_payload(snapshot, rules, as_of, require_source_coverage_review)
         payload.update({"approvals": dict(approvals), "keyring": dict(keyring)})
         if (registry is None) != (candidate_suite is None):
             raise ValueError("registry and candidate_suite must be supplied together for the reviewed test gate.")

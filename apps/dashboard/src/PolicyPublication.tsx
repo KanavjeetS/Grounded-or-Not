@@ -12,6 +12,10 @@ type SourceCitationReview = {
   fully_cited_clause_count: number; partially_cited_clause_count: number; uncited_clause_count: number;
   partially_cited_clause_ids: string[]; partially_cited_clause_ids_truncated: boolean;
   uncited_clause_ids: string[]; uncited_clause_ids_truncated: boolean;
+  coverage_review_count: number; coverage_review_approved_count: number;
+  governing_clause_review_count: number; non_governing_clause_review_count: number;
+  coverage_review_missing_clause_count: number; coverage_review_unresolved_count: number;
+  coverage_review_complete: boolean;
   citation_spans_structurally_valid: true; semantic_policy_coverage_verified: false;
 };
 type PublicationReadiness = {
@@ -82,6 +86,7 @@ export default function PolicyPublication() {
   const [dirtyClauseId, setDirtyClauseId] = useState('');
   const [clauseSpanBusy, setClauseSpanBusy] = useState(false);
   const [clauseSpanError, setClauseSpanError] = useState('');
+  const [sourceReviewPage, setSourceReviewPage] = useState(0);
   const [ruleEditorMode, setRuleEditorMode] = useState<'guided' | 'json'>('guided');
   const [ruleNestedDrafts, setRuleNestedDrafts] = useState<Record<string, string>>({});
   const [ruleNestedErrors, setRuleNestedErrors] = useState<Record<string, string>>({});
@@ -283,7 +288,63 @@ export default function PolicyPublication() {
     const nextRules = next.rules as unknown[];
     const rule = nextRules[index];
     if (!isJsonObject(rule)) return;
+    const previousId = typeof rule.rule_id === 'string' ? rule.rule_id : null;
     rule[field] = value;
+    if (field === 'rule_id' && previousId && typeof value === 'string' && previousId !== value &&
+        Array.isArray(next.source_coverage_reviews)) {
+      for (const item of next.source_coverage_reviews) {
+        if (isJsonObject(item) && Array.isArray(item.rule_ids)) {
+          item.rule_ids = item.rule_ids.map(ruleId => ruleId === previousId ? value : ruleId);
+        }
+      }
+    }
+    invalidateSourceCoverageReviews(next);
+    updateDraft('rules', JSON.stringify(next, null, 2));
+  }
+
+  function invalidateSourceCoverageReviews(next: JsonObject) {
+    if (!Array.isArray(next.source_coverage_reviews)) return;
+    for (const item of next.source_coverage_reviews) {
+      if (!isJsonObject(item) || !isJsonObject(item.review)) continue;
+      item.review = { status: 'proposed', by: [] };
+    }
+  }
+
+  function initializeSourceCoverageReviews() {
+    if (!snapshot || !rules || !Array.isArray(snapshot.clauses)) return;
+    const next = JSON.parse(JSON.stringify(rules)) as JsonObject;
+    const existing = Array.isArray(next.source_coverage_reviews) ? next.source_coverage_reviews : [];
+    const reviewedClauseIds = new Set(existing.filter(isJsonObject).flatMap(item =>
+      typeof item.clause_id === 'string' ? [item.clause_id] : []));
+    next.source_coverage_reviews = [...existing, ...snapshot.clauses.flatMap(item => {
+      if (!isJsonObject(item) || typeof item.clause_id !== 'string') return [];
+      if (reviewedClauseIds.has(item.clause_id)) return [];
+      return [{ clause_id: item.clause_id, disposition: 'UNRESOLVED', rule_ids: [], rationale: '',
+        review: { status: 'proposed', by: [] } }];
+    })];
+    setSourceReviewPage(0);
+    updateDraft('rules', JSON.stringify(next, null, 2));
+  }
+
+  function updateSourceCoverageReview(index: number, field: string, value: unknown) {
+    if (!rules || !Array.isArray(rules.source_coverage_reviews)) return;
+    const next = JSON.parse(JSON.stringify(rules)) as JsonObject;
+    const review = (next.source_coverage_reviews as unknown[])[index];
+    if (!isJsonObject(review)) return;
+    review[field] = value;
+    if (isJsonObject(review.review)) review.review = { ...review.review, status: 'proposed', by: [] };
+    updateDraft('rules', JSON.stringify(next, null, 2));
+  }
+
+  function updateSourceCoverageReviewers(index: number, field: 'status' | 'by', value: string) {
+    if (!rules || !Array.isArray(rules.source_coverage_reviews)) return;
+    const next = JSON.parse(JSON.stringify(rules)) as JsonObject;
+    const item = (next.source_coverage_reviews as unknown[])[index];
+    if (!isJsonObject(item)) return;
+    const review = isJsonObject(item.review) ? item.review : {};
+    review[field] = field === 'by' ? value.split(',').map(id => id.trim()).filter(Boolean) : value;
+    if (field === 'by') review.status = 'proposed';
+    item.review = review;
     updateDraft('rules', JSON.stringify(next, null, 2));
   }
 
@@ -296,6 +357,7 @@ export default function PolicyPublication() {
       exceptions: [], overridden_by: [], materiality: 'informational', source: [],
       review: { status: 'proposed', by: [] },
     });
+    invalidateSourceCoverageReviews(next);
     updateDraft('rules', JSON.stringify(next, null, 2));
     setRuleNestedDrafts({}); setRuleNestedErrors({});
   }
@@ -303,7 +365,16 @@ export default function PolicyPublication() {
   function removeRule(index: number) {
     if (!rules || !Array.isArray(rules.rules)) return;
     const next = JSON.parse(JSON.stringify(rules)) as JsonObject;
-    (next.rules as unknown[]).splice(index, 1);
+    const removed = (next.rules as unknown[]).splice(index, 1)[0];
+    const removedId = isJsonObject(removed) && typeof removed.rule_id === 'string' ? removed.rule_id : null;
+    if (removedId && Array.isArray(next.source_coverage_reviews)) {
+      for (const item of next.source_coverage_reviews) {
+        if (isJsonObject(item) && Array.isArray(item.rule_ids)) {
+          item.rule_ids = item.rule_ids.filter(ruleId => ruleId !== removedId);
+        }
+      }
+    }
+    invalidateSourceCoverageReviews(next);
     updateDraft('rules', JSON.stringify(next, null, 2));
     setRuleNestedDrafts({}); setRuleNestedErrors({});
   }
@@ -394,7 +465,9 @@ export default function PolicyPublication() {
     const current = ++readinessRequestId.current;
     setReadiness(null); setReadinessError(''); setReadinessBusy(true);
     try {
-      const result = await request('/v1/publication-readiness', { snapshot, rules, ...(asOf ? { as_of: asOf } : {}) });
+      const result = await request('/v1/publication-readiness', {
+        snapshot, rules, require_source_coverage_review: true, ...(asOf ? { as_of: asOf } : {}),
+      });
       if (typeof result.ready !== 'boolean' || !Array.isArray(result.issues)
         || result.issues.some(issue => typeof issue !== 'string')
         || result.reviewer_identities_authenticated !== false || result.signed_snapshot_published !== false
@@ -551,7 +624,9 @@ export default function PolicyPublication() {
     }
     setBusy(true); setError(''); setStatus(''); setPrepared(null); setPublication(null); setProof(null);
     try {
-      const result = await request('/v1/approval-message', { snapshot, rules, ...(asOf ? { as_of: asOf } : {}) });
+      const result = await request('/v1/approval-message', {
+        snapshot, rules, require_source_coverage_review: true, ...(asOf ? { as_of: asOf } : {}),
+      });
       setPrepared(result as PreparedApproval);
       setStatus('Canonical approval message prepared. Have each authorized reviewer sign these bytes using external key management.');
     } catch (cause) {
@@ -571,7 +646,8 @@ export default function PolicyPublication() {
     try {
       const testGate = policyTests?.cases.length ? reviewedPolicyTestInput() : {};
       const artifact = await request('/v1/policy-publication', {
-        snapshot, rules, approvals, keyring, ...testGate, ...(asOf ? { as_of: asOf } : {}),
+        snapshot, rules, approvals, keyring, require_source_coverage_review: true, ...testGate,
+        ...(asOf ? { as_of: asOf } : {}),
       }) as Publication;
       const verified = await request('/v1/policy-publication/verify', { publication: artifact, keyring });
       if (verified.valid !== true || verified.publication_hash !== artifact.publication_hash) {
@@ -778,6 +854,9 @@ export default function PolicyPublication() {
 
   const editableRules = Array.isArray(rules?.rules) ? rules.rules : null;
   const editableBindings = Array.isArray(rules?.claim_bindings) ? rules.claim_bindings : [];
+  const editableCoverageReviews = Array.isArray(rules?.source_coverage_reviews) ? rules.source_coverage_reviews : [];
+  const sourceReviewPageCount = Math.ceil(editableCoverageReviews.length / 50);
+  const visibleCoverageReviews = editableCoverageReviews.slice(sourceReviewPage * 50, (sourceReviewPage + 1) * 50);
   const editableClauses = Array.isArray(snapshot?.clauses) ? snapshot.clauses : null;
   const sourceClauseText = (clauseId: string) => {
     const clause = editableClauses?.find(item => isJsonObject(item) && item.clause_id === clauseId);
@@ -933,6 +1012,50 @@ export default function PolicyPublication() {
                 </fieldset>;
               })}
               {editableRules.length === 0 && <p className="sub">No rules yet. Add a rule or switch to raw JSON to edit the ontology and claim bindings.</p>}
+              <section className="guided-binding-list" aria-label="Source coverage reviews">
+                <div className="rule-editor-toolbar"><h3>Source clause coverage reviews</h3>
+                  {(editableCoverageReviews.length < (editableClauses?.length ?? 0)) && <button type="button" disabled={!snapshot || !Array.isArray(snapshot.clauses) || (editableClauses?.length ?? 0) > 10000} onClick={initializeSourceCoverageReviews}>Add missing clause review records</button>}
+                </div>
+            <p className="sub">The dashboard requires a signed completeness review for every source clause before publication. Classify each as governing, non-governing, or unresolved. Governing clauses must link to rules whose citation spans cover the full clause. Non-governing clauses need a rationale. Each clause needs two reviewers, and every publication signer must be listed in each review. Rule edits reset these approvals.</p>
+                {visibleCoverageReviews.map((entry, offset) => {
+                  const index = sourceReviewPage * 50 + offset;
+                  const review = isJsonObject(entry) ? entry : {};
+                  const approval = isJsonObject(review.review) ? review.review : {};
+                  const clauseId = typeof review.clause_id === 'string' ? review.clause_id : `Clause review ${index + 1}`;
+                  return <fieldset className="guided-rule" key={`${index}-${clauseId}`}>
+                    <legend>{clauseId}</legend>
+                    {sourceClauseText(clauseId) && <p className="sub">{sourceClauseText(clauseId)}</p>}
+                    <div className="guided-rule-fields">
+                      <div className="guided-rule-field"><label htmlFor={`source-review-${index}-disposition`}>DISPOSITION</label>
+                        <select id={`source-review-${index}-disposition`} value={typeof review.disposition === 'string' ? review.disposition : 'UNRESOLVED'} onChange={event => updateSourceCoverageReview(index, 'disposition', event.target.value)}>
+                          <option value="UNRESOLVED">Unresolved</option><option value="GOVERNING">Governing policy</option><option value="NON_GOVERNING">Non-governing text</option>
+                        </select>
+                      </div>
+                      <div className="guided-rule-field guided-rule-wide"><label htmlFor={`source-review-${index}-rules`}>LINKED RULE IDS (COMMA SEPARATED)</label>
+                        <input id={`source-review-${index}-rules`} value={Array.isArray(review.rule_ids) ? review.rule_ids.filter(value => typeof value === 'string').join(', ') : ''} onChange={event => updateSourceCoverageReview(index, 'rule_ids', event.target.value.split(',').map(id => id.trim()).filter(Boolean))} placeholder="policy/R-1, policy/R-2" />
+                      </div>
+                      <div className="guided-rule-field guided-rule-wide"><label htmlFor={`source-review-${index}-rationale`}>REVIEW RATIONALE</label>
+                        <textarea id={`source-review-${index}-rationale`} value={typeof review.rationale === 'string' ? review.rationale : ''} rows={2} maxLength={4000} onChange={event => updateSourceCoverageReview(index, 'rationale', event.target.value)} placeholder="Required when marking this clause non-governing." />
+                      </div>
+                      <div className="guided-rule-field"><label htmlFor={`source-review-${index}-status`}>REVIEW STATUS</label>
+                        <select id={`source-review-${index}-status`} value={typeof approval.status === 'string' ? approval.status : 'proposed'} onChange={event => updateSourceCoverageReviewers(index, 'status', event.target.value)}>
+                          <option value="proposed">proposed</option><option value="approved">approved</option><option value="rejected">rejected</option>
+                        </select>
+                      </div>
+                      <div className="guided-rule-field guided-rule-wide"><label htmlFor={`source-review-${index}-reviewers`}>REVIEWER IDS (COMMA SEPARATED)</label>
+                        <input id={`source-review-${index}-reviewers`} value={Array.isArray(approval.by) ? approval.by.filter(value => typeof value === 'string').join(', ') : ''} onChange={event => updateSourceCoverageReviewers(index, 'by', event.target.value)} placeholder="reviewer-a, reviewer-b" />
+                      </div>
+                    </div>
+                  </fieldset>;
+                })}
+                {sourceReviewPageCount > 1 && <div className="rule-editor-toolbar" aria-label="Source review pages">
+                  <button type="button" disabled={sourceReviewPage === 0} onClick={() => setSourceReviewPage(page => Math.max(0, page - 1))}>Previous 50 clauses</button>
+                  <span className="sub">Page {sourceReviewPage + 1} of {sourceReviewPageCount}</span>
+                  <button type="button" disabled={sourceReviewPage + 1 >= sourceReviewPageCount} onClick={() => setSourceReviewPage(page => Math.min(sourceReviewPageCount - 1, page + 1))}>Next 50 clauses</button>
+                </div>}
+                {editableCoverageReviews.length > 0 && <p className="sub">{editableCoverageReviews.length} of {editableClauses?.length ?? 0} source clause review records exist. The readiness report will show missing, unresolved, and unapproved reviews.</p>}
+                {(editableClauses?.length ?? 0) > 10000 && <p className="error" role="alert">This review format supports up to 10,000 source clauses. Split the source into smaller policy snapshots before publication.</p>}
+              </section>
               {rules && <section className="guided-binding-list" aria-label="Guided claim phrase bindings">
                 <div className="rule-editor-toolbar"><h3>Claim phrase bindings</h3><button type="button" disabled={hasNestedEditorErrors} onClick={addBinding}>Add claim phrase binding</button></div>
                 <p className="sub">A binding maps one exact answer phrase to a structured claim and required-facts registry. Each binding needs independent reviewer approval.</p>
@@ -1083,6 +1206,7 @@ export default function PolicyPublication() {
             {readiness.source_citation_review.partially_cited_clause_ids_truncated && <p className="sub">Additional partially cited clauses were omitted from this response.</p>}
             {readiness.source_citation_review.uncited_clause_ids_truncated && <p className="sub">Additional uncited clauses were omitted from this response.</p>}
           </div>}
+          {readiness.source_citation_review && <p className="sub">Signed coverage review records: {readiness.source_citation_review.coverage_review_approved_count}/{readiness.source_citation_review.source_clause_count} approved; {readiness.source_citation_review.coverage_review_missing_clause_count} missing and {readiness.source_citation_review.coverage_review_unresolved_count} unresolved. {readiness.source_citation_review.coverage_review_complete ? 'Every clause has a two-reviewer disposition.' : 'Complete the clause review records before treating source coverage as reviewed.'}</p>}
           <p className="sub">This check validates policy content and rule readiness. Reviewer identity is not authenticated, and no signed publication has been created.</p>
         </div>}
         <button disabled={!snapshot || !rules || clauseSpanDirty || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedEditorErrors || busy || policyTestRunBusy || Boolean(policyTests?.cases.length && !policyTestRun?.publication_gate_passed)}>{compileBusy ? 'Compiling…' : busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
@@ -1185,6 +1309,10 @@ function isSourceCitationReview(value: unknown): value is SourceCitationReview {
       Number(value.uncited_clause_count) === Number(value.source_clause_count) &&
     Array.isArray(value.partially_cited_clause_ids) && value.partially_cited_clause_ids.every(id => typeof id === 'string') &&
     Array.isArray(value.uncited_clause_ids) && value.uncited_clause_ids.every(id => typeof id === 'string') &&
+    [value.coverage_review_count, value.coverage_review_approved_count, value.governing_clause_review_count,
+      value.non_governing_clause_review_count, value.coverage_review_missing_clause_count,
+      value.coverage_review_unresolved_count].every(count => Number.isSafeInteger(count) && Number(count) >= 0) &&
+    typeof value.coverage_review_complete === 'boolean' &&
     typeof value.partially_cited_clause_ids_truncated === 'boolean' &&
     typeof value.uncited_clause_ids_truncated === 'boolean' &&
     value.citation_spans_structurally_valid === true && value.semantic_policy_coverage_verified === false;
