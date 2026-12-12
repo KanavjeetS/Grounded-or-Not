@@ -447,6 +447,7 @@ _BATCH_WORKER = asyncio.Semaphore(1)
 _BATCH_WORKER_ID = uuid4().hex
 _BATCH_RETENTION_TASK: asyncio.Task[None] | None = None
 _BATCH_WEBHOOK_TASK: asyncio.Task[None] | None = None
+_BATCH_RECOVERY_TASK: asyncio.Task[None] | None = None
 _BATCH_WEBHOOK_TARGETS: dict[str, batch_webhooks.WebhookTarget] = {}
 _IDEMPOTENCY_CONFIG = configured_idempotency()
 app.add_middleware(RequestIdempotencyMiddleware, config=_IDEMPOTENCY_CONFIG)
@@ -577,7 +578,7 @@ async def _run_verification_batch(
 
 
 async def _recover_verification_batches() -> None:
-    global _BATCH_RETENTION_TASK, _BATCH_WEBHOOK_TASK, _BATCH_WEBHOOK_TARGETS
+    global _BATCH_RECOVERY_TASK, _BATCH_RETENTION_TASK, _BATCH_WEBHOOK_TASK, _BATCH_WEBHOOK_TARGETS
     _BATCH_WEBHOOK_TARGETS = await asyncio.to_thread(batch_webhooks.load_targets)
     batch_jobs.set_webhook_tenants(set(_BATCH_WEBHOOK_TARGETS))
     batch_store_configured = any(
@@ -601,6 +602,8 @@ async def _recover_verification_batches() -> None:
         _schedule_batch(batch_id, tenant_id)
     if _BATCH_RETENTION_TASK is None or _BATCH_RETENTION_TASK.done():
         _BATCH_RETENTION_TASK = asyncio.create_task(_batch_retention_loop(), name="grounded-batch-retention")
+    if _BATCH_RECOVERY_TASK is None or _BATCH_RECOVERY_TASK.done():
+        _BATCH_RECOVERY_TASK = asyncio.create_task(_batch_recovery_loop(), name="grounded-batch-recovery")
 
 
 async def _batch_webhook_loop() -> None:
@@ -638,12 +641,25 @@ async def _batch_retention_loop() -> None:
             logger.warning("Durable batch retention cleanup failed.")
 
 
+async def _batch_recovery_loop() -> None:
+    while True:
+        await asyncio.sleep(15)
+        try:
+            pending = await asyncio.to_thread(batch_jobs.recover_pending_batches)
+            for batch_id, tenant_id in pending:
+                _schedule_batch(batch_id, tenant_id)
+        except batch_jobs.BatchStoreError as error:
+            logger.warning("Durable batch lease recovery failed (%s).", type(error).__name__)
+
+
 async def _stop_verification_batches() -> None:
     tasks_list = list(_BATCH_TASKS)
     if _BATCH_RETENTION_TASK is not None:
         tasks_list.append(_BATCH_RETENTION_TASK)
     if _BATCH_WEBHOOK_TASK is not None:
         tasks_list.append(_BATCH_WEBHOOK_TASK)
+    if _BATCH_RECOVERY_TASK is not None:
+        tasks_list.append(_BATCH_RECOVERY_TASK)
     tasks = tuple(tasks_list)
     for task in tasks:
         task.cancel()

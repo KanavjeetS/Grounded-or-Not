@@ -132,6 +132,13 @@ jobs:
           helm template grounded deploy/helm/grounded-or-not --namespace grounded
           --set api.batchJobs.enabled=true
           --set api.batchJobs.database.existingSecret.name=grounded-batch-database
+      - name: Render external verification batch workers
+        run: >-
+          helm template grounded deploy/helm/grounded-or-not --namespace grounded
+          --set api.batchJobs.enabled=true
+          --set api.batchJobs.database.existingSecret.name=grounded-batch-database
+          --set api.batchJobs.worker.enabled=true
+          --set api.persistence.accessModes[0]=ReadWriteMany
       - name: Render OAuth-protected MCP deployment
         run: >-
           helm template grounded deploy/helm/grounded-or-not --namespace grounded

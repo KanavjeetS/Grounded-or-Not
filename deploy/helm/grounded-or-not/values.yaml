@@ -26,6 +26,17 @@ api:
   batchJobs:
     enabled: false
     retentionDays: 14
+    worker:
+      enabled: false
+      replicas: 1
+      leaseSeconds: 120
+      resources:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+        limits:
+          cpu: "2"
+          memory: 4Gi
     database:
       existingSecret:
         name: ""

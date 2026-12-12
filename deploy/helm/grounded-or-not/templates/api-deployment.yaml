@@ -75,6 +75,21 @@
 {{- if and .Values.api.batchJobs.webhooks.existingSecret.name (not .Values.api.batchJobs.enabled) -}}
 {{- fail "api.batchJobs.enabled is required when batch webhook delivery is configured" -}}
 {{- end -}}
+{{- if and .Values.api.batchJobs.worker.enabled (not .Values.api.batchJobs.enabled) -}}
+{{- fail "api.batchJobs.enabled is required when the external batch worker is enabled" -}}
+{{- end -}}
+{{- if and .Values.api.batchJobs.worker.enabled (empty .Values.api.batchJobs.database.existingSecret.name) -}}
+{{- fail "api.batchJobs.database.existingSecret.name is required when the external batch worker is enabled" -}}
+{{- end -}}
+{{- if and .Values.api.batchJobs.worker.enabled (or (not .Values.api.persistence.enabled) (not (has "ReadWriteMany" .Values.api.persistence.accessModes))) -}}
+{{- fail "api.persistence.enabled and ReadWriteMany access are required when the external batch worker is enabled" -}}
+{{- end -}}
+{{- if or (lt (int .Values.api.batchJobs.worker.replicas) 1) (gt (int .Values.api.batchJobs.worker.replicas) 100) -}}
+{{- fail "api.batchJobs.worker.replicas must be between 1 and 100" -}}
+{{- end -}}
+{{- if or (lt (int .Values.api.batchJobs.worker.leaseSeconds) 30) (gt (int .Values.api.batchJobs.worker.leaseSeconds) 3600) -}}
+{{- fail "api.batchJobs.worker.leaseSeconds must be between 30 and 3600" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -148,6 +163,12 @@ spec:
               value: {{ .Values.api.rerankerModel.modelPath | quote }}
             {{- end }}
             {{- if .Values.api.batchJobs.enabled }}
+            {{- if .Values.api.batchJobs.worker.enabled }}
+            - name: GROUNDED_BATCH_WORKER_MODE
+              value: external
+            - name: GROUNDED_BATCH_WORKER_LEASE_SECONDS
+              value: {{ .Values.api.batchJobs.worker.leaseSeconds | quote }}
+            {{- end }}
             {{- if .Values.api.batchJobs.database.existingSecret.name }}
             - name: GROUNDED_BATCH_DATABASE_URL
               valueFrom:

@@ -1,0 +1,154 @@
+{{- if .Values.api.batchJobs.worker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "grounded-or-not.fullname" . }}-batch-worker
+  labels:
+    {{- include "grounded-or-not.labels" . | nindent 4 }}
+    app.kubernetes.io/component: batch-worker
+spec:
+  replicas: {{ .Values.api.batchJobs.worker.replicas }}
+  selector:
+    matchLabels:
+      {{- include "grounded-or-not.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: batch-worker
+  template:
+    metadata:
+      labels:
+        {{- include "grounded-or-not.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: batch-worker
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.api.securityContext.runAsUser }}
+        runAsGroup: {{ .Values.api.securityContext.runAsGroup }}
+        fsGroup: {{ .Values.api.securityContext.runAsGroup }}
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: batch-worker
+          image: {{ include "grounded-or-not.image" .Values.api.image | quote }}
+          imagePullPolicy: {{ .Values.api.image.pullPolicy }}
+          command: ["grounded-batch-worker"]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ .Values.api.securityContext.runAsUser }}
+            runAsGroup: {{ .Values.api.securityContext.runAsGroup }}
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: GROUNDED_POLICY_STORE_DIR
+              value: /var/lib/grounded/policies
+            {{- if .Values.api.trustedPolicyKeyrings }}
+            - name: GROUNDED_POLICY_KEYRINGS_DIR
+              value: /var/lib/grounded/keyrings
+            {{- end }}
+            {{- if .Values.api.embeddingModel.enabled }}
+            - name: GROUNDED_EMBEDDING_MODEL_DIR
+              value: {{ .Values.api.embeddingModel.modelPath | quote }}
+            {{- end }}
+            {{- if .Values.api.rerankerModel.enabled }}
+            - name: GROUNDED_RERANKER_MODEL_DIR
+              value: {{ .Values.api.rerankerModel.modelPath | quote }}
+            {{- end }}
+            - name: GROUNDED_BATCH_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.batchJobs.database.existingSecret.name | quote }}
+                  key: {{ .Values.api.batchJobs.database.existingSecret.runtimeUrlKey | quote }}
+                  optional: false
+            - name: GROUNDED_BATCH_WORKER_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.batchJobs.database.existingSecret.name | quote }}
+                  key: {{ .Values.api.batchJobs.database.existingSecret.workerUrlKey | quote }}
+                  optional: false
+            - name: GROUNDED_BATCH_RETENTION_DAYS
+              value: {{ .Values.api.batchJobs.retentionDays | quote }}
+            - name: GROUNDED_BATCH_WORKER_LEASE_SECONDS
+              value: {{ .Values.api.batchJobs.worker.leaseSeconds | quote }}
+            {{- if .Values.api.batchJobs.webhooks.existingSecret.name }}
+            - name: GROUNDED_BATCH_WEBHOOK_CONFIG_FILE
+              value: /run/secrets/batch-webhooks.json
+            {{- end }}
+          resources:
+            {{- toYaml .Values.api.batchJobs.worker.resources | nindent 12 }}
+          volumeMounts:
+            - name: policy-store
+              mountPath: /var/lib/grounded
+              readOnly: true
+            {{- if .Values.api.trustedPolicyKeyrings }}
+            - name: trusted-policy-keyrings
+              mountPath: /var/lib/grounded/keyrings
+              readOnly: true
+            {{- end }}
+            {{- if .Values.api.batchJobs.webhooks.existingSecret.name }}
+            - name: batch-webhooks
+              mountPath: /run/secrets
+              readOnly: true
+            {{- end }}
+            {{- if .Values.api.embeddingModel.enabled }}
+            - name: embedding-model
+              mountPath: {{ .Values.api.embeddingModel.mountPath | quote }}
+              readOnly: true
+            {{- end }}
+            {{- if .Values.api.rerankerModel.enabled }}
+            - name: reranker-model
+              mountPath: {{ .Values.api.rerankerModel.mountPath | quote }}
+              readOnly: true
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: policy-store
+          persistentVolumeClaim:
+            claimName: {{ include "grounded-or-not.fullname" . }}-policy
+        {{- if .Values.api.trustedPolicyKeyrings }}
+        - name: trusted-policy-keyrings
+          projected:
+            defaultMode: 0440
+            sources:
+              {{- range .Values.api.trustedPolicyKeyrings }}
+              - secret:
+                  name: {{ .existingSecretName | quote }}
+                  items:
+                    - key: {{ default "keyring.json" .key | quote }}
+                      path: {{ printf "%s/keyring.json" .tenantId | quote }}
+                      mode: 0440
+              {{- end }}
+        {{- end }}
+        {{- if .Values.api.batchJobs.webhooks.existingSecret.name }}
+        - name: batch-webhooks
+          secret:
+            secretName: {{ .Values.api.batchJobs.webhooks.existingSecret.name | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.api.batchJobs.webhooks.existingSecret.key | quote }}
+                path: batch-webhooks.json
+        {{- end }}
+        {{- if .Values.api.embeddingModel.enabled }}
+        - name: embedding-model
+          persistentVolumeClaim:
+            claimName: {{ .Values.api.embeddingModel.existingClaim | quote }}
+            readOnly: true
+        {{- end }}
+        {{- if .Values.api.rerankerModel.enabled }}
+        - name: reranker-model
+          persistentVolumeClaim:
+            claimName: {{ .Values.api.rerankerModel.existingClaim | quote }}
+            readOnly: true
+        {{- end }}
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+{{- end }}
