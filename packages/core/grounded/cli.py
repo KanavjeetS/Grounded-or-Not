@@ -193,6 +193,15 @@ def check(
                 typer.echo(f"Content type (provisional): {claim['claim_kind']} via {claim['classification_method']}")
             if claim.get("decided_by") == "exact_policy_echo_v1":
                 typer.echo("Decision basis: exact match to one policy paragraph (text identity only).")
+            if claim.get("decided_by") == "exact_duration_subset_v1":
+                typer.echo("Decision basis: exact wording outside one anchored duration; the claimed duration is contained by the policy duration.")
+                comparison = (claim.get("rule_trace") or {}).get("duration_comparison") or {}
+                if comparison:
+                    typer.echo("Duration rule trace (claim predicate contained by policy predicate):")
+                    typer.echo(f"  Claim:  {json.dumps(comparison['claim'], ensure_ascii=False, sort_keys=True)}")
+                    typer.echo(f"  Policy: {json.dumps(comparison['policy'], ensure_ascii=False, sort_keys=True)}")
+                for evidence in claim.get("evidence", []):
+                    typer.echo(f"Evidence {evidence['clause']}: {evidence['text']}")
             if claim.get("condition_spans"):
                 conditions = ", ".join(answer_text[start:end] for start, end in claim["condition_spans"])
                 typer.echo(f"Detected condition phrases (scope not inferred): {conditions}")
