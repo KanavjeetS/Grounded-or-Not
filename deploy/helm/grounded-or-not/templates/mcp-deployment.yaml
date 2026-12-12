@@ -1,0 +1,139 @@
+{{- if .Values.mcp.enabled }}
+{{- $oidcConfigured := or (not (empty .Values.api.oidc.issuer)) (not (empty .Values.api.oidc.audience)) (not (empty .Values.api.oidc.jwksUrl)) -}}
+{{- if not $oidcConfigured -}}{{ fail "mcp.enabled requires api.oidc issuer, audience, and jwksUrl" }}{{- end -}}
+{{- if not .Values.api.persistence.enabled -}}{{ fail "mcp.enabled requires api.persistence.enabled so the signed policy store is shared" }}{{- end -}}
+{{- if not (has "ReadWriteMany" .Values.api.persistence.accessModes) -}}{{ fail "mcp.enabled requires api.persistence.accessModes to include ReadWriteMany for the shared policy store" }}{{- end -}}
+{{- if not (regexMatch "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/mcp$" .Values.mcp.resourceUrl) -}}{{ fail "mcp.resourceUrl must be an absolute HTTPS URL without credentials ending in /mcp" }}{{- end -}}
+{{- if or (lt (int .Values.mcp.port) 1) (gt (int .Values.mcp.port) 65535) -}}{{ fail "mcp.port must be between 1 and 65535" }}{{- end -}}
+{{- if empty .Values.mcp.tenantKeyrings -}}{{ fail "mcp.tenantKeyrings must include tenant-scoped trusted public keyring Secrets" }}{{- end -}}
+{{- $tenantIds := dict -}}
+{{- range $keyring := .Values.mcp.tenantKeyrings -}}
+{{- if or (not (regexMatch "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" $keyring.tenantId)) (empty $keyring.existingSecretName) -}}{{ fail "each mcp.tenantKeyrings entry requires a valid tenantId and existingSecretName" }}{{- end -}}
+{{- if hasKey $tenantIds $keyring.tenantId -}}{{ fail "mcp.tenantKeyrings tenantId values must be unique" }}{{- end -}}
+{{- $_ := set $tenantIds $keyring.tenantId true -}}
+{{- end -}}
+{{- if and .Values.mcp.ingress.enabled (ne (regexFind "^https://[^/]+" .Values.mcp.resourceUrl) (printf "https://%s" .Values.mcp.ingress.host)) -}}{{ fail "mcp.resourceUrl host must match mcp.ingress.host when MCP Ingress is enabled" }}{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "grounded-or-not.fullname" . }}-mcp
+  labels:
+    {{- include "grounded-or-not.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "grounded-or-not.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: mcp
+  template:
+    metadata:
+      labels:
+        {{- include "grounded-or-not.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: mcp
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.mcp.securityContext.runAsUser }}
+        runAsGroup: {{ .Values.mcp.securityContext.runAsGroup }}
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: mcp
+          image: {{ include "grounded-or-not.image" .Values.mcp.image | quote }}
+          imagePullPolicy: {{ .Values.mcp.image.pullPolicy }}
+          command: ["grounded-mcp"]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ .Values.mcp.securityContext.runAsUser }}
+            runAsGroup: {{ .Values.mcp.securityContext.runAsGroup }}
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: mcp
+              containerPort: {{ .Values.mcp.port }}
+              protocol: TCP
+          env:
+            - name: GROUNDED_POLICY_STORE_DIR
+              value: /var/lib/grounded/policies
+            - name: GROUNDED_POLICY_KEYRINGS_DIR
+              value: /var/lib/grounded/keyrings
+            - name: GROUNDED_MCP_HOST
+              value: 0.0.0.0
+            - name: GROUNDED_MCP_PORT
+              value: {{ .Values.mcp.port | quote }}
+            - name: GROUNDED_MCP_RESOURCE_URL
+              value: {{ .Values.mcp.resourceUrl | quote }}
+            - name: GROUNDED_MCP_OIDC_AUDIENCE
+              value: {{ default .Values.api.oidc.audience .Values.mcp.audience | quote }}
+            - name: GROUNDED_OIDC_ISSUER
+              value: {{ .Values.api.oidc.issuer | quote }}
+            - name: GROUNDED_OIDC_AUDIENCE
+              value: {{ .Values.api.oidc.audience | quote }}
+            - name: GROUNDED_OIDC_JWKS_URL
+              value: {{ .Values.api.oidc.jwksUrl | quote }}
+            - name: GROUNDED_OIDC_TENANT_CLAIM
+              value: {{ .Values.api.oidc.tenantClaim | quote }}
+            - name: GROUNDED_OIDC_SCOPES_CLAIM
+              value: {{ .Values.api.oidc.scopesClaim | quote }}
+            - name: GROUNDED_OIDC_ALGORITHMS
+              value: {{ .Values.api.oidc.algorithms | quote }}
+            - name: GROUNDED_OIDC_JWKS_CACHE_SECONDS
+              value: {{ .Values.api.oidc.jwksCacheSeconds | quote }}
+          startupProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.mcp.resources | nindent 12 }}
+          volumeMounts:
+            - name: policy-store
+              mountPath: /var/lib/grounded
+              readOnly: true
+            - name: trusted-keyrings
+              mountPath: /var/lib/grounded/keyrings
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: policy-store
+          persistentVolumeClaim:
+            claimName: {{ include "grounded-or-not.fullname" . }}-policy
+        - name: trusted-keyrings
+          projected:
+            defaultMode: 0444
+            sources:
+              {{- range .Values.mcp.tenantKeyrings }}
+              - secret:
+                  name: {{ .existingSecretName | quote }}
+                  items:
+                    - key: {{ default "keyring.json" .key | quote }}
+                      path: {{ printf "%s/keyring.json" .tenantId | quote }}
+                      mode: 0444
+              {{- end }}
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 32Mi
+{{- end }}

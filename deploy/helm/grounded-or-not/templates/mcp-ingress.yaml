@@ -1,0 +1,32 @@
+{{- if and .Values.mcp.enabled .Values.mcp.ingress.enabled }}
+{{- if not .Values.mcp.ingress.host }}{{ fail "mcp.ingress.host is required when MCP Ingress is enabled" }}{{ end }}
+{{- if not .Values.mcp.ingress.tlsSecretName }}{{ fail "mcp.ingress.tlsSecretName is required; terminate TLS at the trusted ingress" }}{{ end }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "grounded-or-not.fullname" . }}-mcp
+  labels:
+    {{- include "grounded-or-not.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp
+  {{- with .Values.mcp.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.mcp.ingress.className | quote }}
+  tls:
+    - hosts:
+        - {{ .Values.mcp.ingress.host | quote }}
+      secretName: {{ .Values.mcp.ingress.tlsSecretName | quote }}
+  rules:
+    - host: {{ .Values.mcp.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "grounded-or-not.fullname" . }}-mcp
+                port:
+                  name: mcp
+{{- end }}

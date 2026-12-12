@@ -1,6 +1,6 @@
 # Grounded or Not Helm chart
 
-This chart installs a **single-tenant** API and dashboard into an existing Kubernetes cluster. The API can validate OIDC bearer tokens and scope its local policy history by tenant claim, but the chart remains a deployment baseline, not the PRD's complete SaaS platform: it uses one replica and a persistent filesystem policy store, with no database migrations, managed key custody, or remote backup controller.
+This chart installs a **single-tenant** API and dashboard, with an optional stateless MCP service, into an existing Kubernetes cluster. The API and MCP service can validate OIDC bearer tokens and scope policy access by tenant claim, but the chart remains a deployment baseline, not the PRD's complete SaaS platform: it uses one API replica and a persistent filesystem policy store, with no database migrations, managed key custody, or remote backup controller.
 
 ## Build and publish images
 
@@ -51,7 +51,7 @@ When quotas are enabled, the chart requires the named Secret. API requests recei
 
 To enable idempotent policy install and activation writes, configure `api.idempotency.existingRedisSecret.name` and `.key` with a Redis/Valkey URL Secret. The quota and idempotency features can reference the same Secret. Idempotency records are tenant-scoped and retained for 24 hours by default; set `api.idempotency.ttlSeconds` between 60 and 604800 seconds. API clients send an `Idempotency-Key` and reuse it only for retries of the same request.
 
-For OIDC API bearer validation, set `api.oidc.issuer`, `api.oidc.audience`, and `api.oidc.jwksUrl` together in protected values. The API validates signed bearer tokens and maps configured tenant and scope claims. Do not also configure `api.existingApiKeySecret`; the chart rejects mixed auth modes. The dashboard image can include its public-client PKCE settings using `VITE_OIDC_ISSUER` and `VITE_OIDC_CLIENT_ID` build arguments; register its same-origin redirect URI with the identity provider. These settings are public and must not include a client secret.
+For OIDC API or MCP bearer validation, set `api.oidc.issuer`, `api.oidc.audience`, and `api.oidc.jwksUrl` together in protected values. The services validate signed bearer tokens and map configured tenant and scope claims. Do not also configure `api.existingApiKeySecret` when API OIDC is enabled; the chart rejects mixed auth modes. The dashboard image can include its public-client PKCE settings using `VITE_OIDC_ISSUER` and `VITE_OIDC_CLIENT_ID` build arguments; register its same-origin redirect URI with the identity provider. These settings are public and must not include a client secret.
 
 ```yaml
 api:
@@ -65,7 +65,7 @@ api:
     jwksCacheSeconds: 300
 ```
 
-Ensure the cluster's outbound policy allows the API pods to reach the configured JWKS endpoint over HTTPS.
+Ensure the cluster's outbound policy allows the API pods and, when enabled, MCP pods to reach the configured JWKS endpoint over HTTPS.
 
 Install the release:
 
@@ -76,6 +76,39 @@ helm upgrade --install grounded deploy/helm/grounded-or-not `
 ```
 
 The API is a ClusterIP service and has exactly one replica because the local policy store is single-writer. Its persistent volume claim defaults to 10 GiB and ReadWriteOnce. Confirm the cluster's default StorageClass or set `api.persistence.storageClassName` explicitly. Plan and rehearse storage snapshots and restores outside this chart.
+
+## MCP service
+
+Enable `mcp.enabled` to deploy the stateless `grounded-mcp` entry point from the API image. MCP requires the API's signed policy store to be shared read-only, so configure the policy PVC with a storage class that supports `ReadWriteMany`. The chart fails rendering if persistence, RWX access, OIDC issuer/audience/JWKS, a public HTTPS resource URL, or tenant keyrings are missing. MCP defaults to the API OIDC audience; set `mcp.audience` only when the identity provider issues a distinct audience. The service has no policy-write tools.
+
+Create one Kubernetes Secret per tenant containing the trusted public `keyring.json`. The secret must not contain signing/private keys:
+
+```powershell
+kubectl create secret generic grounded-acme-keyring `
+  --namespace grounded `
+  --from-file=keyring.json=acme-keyring.json
+```
+
+Add the tenant-scoped Secret reference to protected values. The projected read-only volume places each keyring under its tenant ID, matching the tenant claim validated from the OIDC token:
+
+```yaml
+api:
+  persistence:
+    accessModes:
+      - ReadWriteMany
+mcp:
+  enabled: true
+  resourceUrl: https://mcp.example.com/mcp
+  tenantKeyrings:
+    - tenantId: acme
+      existingSecretName: grounded-acme-keyring
+  ingress:
+    enabled: true
+    host: mcp.example.com
+    tlsSecretName: grounded-mcp-tls
+```
+
+MCP is ClusterIP-only by default. For external clients, enable its dedicated TLS Ingress and point `mcp.resourceUrl` to the same host and `/mcp` path. This Ingress has no external-auth proxy annotation: MCP performs OAuth bearer-token validation itself. Keep it on a dedicated host and allow only the required routes at the cluster gateway. The existing dashboard Ingress continues to use its separate external-auth configuration.
 
 ## External access
 

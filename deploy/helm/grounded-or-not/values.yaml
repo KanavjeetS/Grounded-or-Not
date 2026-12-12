@@ -80,6 +80,34 @@ api:
     runAsUser: 1001
     runAsGroup: 1001
 
+mcp:
+  enabled: false
+  image:
+    repository: grounded-or-not-api
+    tag: local
+    digest: ""
+    pullPolicy: IfNotPresent
+  port: 18092
+  resourceUrl: ""
+  audience: ""
+  tenantKeyrings: []
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  securityContext:
+    runAsUser: 1001
+    runAsGroup: 1001
+  ingress:
+    enabled: false
+    className: nginx
+    host: mcp.example.com
+    tlsSecretName: ""
+    annotations: {}
+
 dashboard:
   replicas: 1
   image:

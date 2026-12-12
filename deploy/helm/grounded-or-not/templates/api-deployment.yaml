@@ -39,6 +39,9 @@
 {{- if and $oidcConfigured .Values.api.existingApiKeySecret.name -}}
 {{- fail "api.oidc cannot be combined with api.existingApiKeySecret" -}}
 {{- end -}}
+{{- if and .Values.mcp.enabled (not .Values.api.persistence.enabled) -}}
+{{- fail "mcp.enabled requires api.persistence.enabled so the signed policy store is shared" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

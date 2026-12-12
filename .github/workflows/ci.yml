@@ -81,6 +81,20 @@ jobs:
         run: helm lint --strict deploy/helm/grounded-or-not
       - name: Render private cluster deployment
         run: helm template grounded deploy/helm/grounded-or-not --namespace grounded --output-dir rendered
+      - name: Render OAuth-protected MCP deployment
+        run: >-
+          helm template grounded deploy/helm/grounded-or-not --namespace grounded
+          --set mcp.enabled=true
+          --set-string mcp.resourceUrl=https://mcp.example.com/mcp
+          --set mcp.ingress.enabled=true
+          --set mcp.ingress.host=mcp.example.com
+          --set mcp.ingress.tlsSecretName=mcp-tls
+          --set api.persistence.accessModes[0]=ReadWriteMany
+          --set api.oidc.issuer=https://identity.example.com/
+          --set api.oidc.audience=grounded-api
+          --set api.oidc.jwksUrl=https://identity.example.com/.well-known/jwks.json
+          --set mcp.tenantKeyrings[0].tenantId=acme
+          --set mcp.tenantKeyrings[0].existingSecretName=grounded-acme-keyring
       - name: Render TLS and external-auth Ingress
         run: >-
           helm template grounded deploy/helm/grounded-or-not --namespace grounded
