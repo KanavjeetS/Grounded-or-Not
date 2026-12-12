@@ -409,6 +409,8 @@ def review_snapshot_answer(
     index: Path = typer.Option(None, "--index", exists=True, file_okay=False, readable=True),
     model_dir: Path = typer.Option(None, "--model-dir", exists=True, file_okay=False, readable=True,
                                    help="Local Qwen3 Embedding artifact directory for dense indexes."),
+    reranker_model_dir: Path = typer.Option(None, "--reranker-model-dir", exists=True, file_okay=False, readable=True,
+                                            help="Optional local Qwen3 Reranker artifact for candidate ordering."),
     support_model: Path = typer.Option(None, "--support-model", exists=True, file_okay=False, readable=True),
     nli_model: Path = typer.Option(None, "--nli-model", exists=True, file_okay=False, readable=True),
     bindings: Path = typer.Option(None, "--bindings", exists=True, dir_okay=False, readable=True),
@@ -423,6 +425,7 @@ def review_snapshot_answer(
         result = review_snapshot(read_draft_snapshot(snapshot), _read_json(rules),
                                  answer.read_bytes().decode("utf-8"), action=action, index_path=index,
                                  embedding_model_dir=model_dir,
+                                 reranker_model_dir=reranker_model_dir,
                                  include_models=support_model is not None,
                                  grounding_service=LocalGroundingService(str(support_model)) if support_model else None,
                                  nli_service=LocalNliService(str(nli_model)) if nli_model else None,
@@ -990,11 +993,14 @@ def search_policy(
     limit: int = typer.Option(50, "--limit", min=1, max=1000),
     model_dir: Path = typer.Option(None, "--model-dir", exists=True, file_okay=False, readable=True,
                                    help="Local Qwen3 Embedding artifact directory for dense indexes."),
+    reranker_model_dir: Path = typer.Option(None, "--reranker-model-dir", exists=True, file_okay=False, readable=True,
+                                            help="Optional local Qwen3 Reranker artifact for candidate ordering."),
 ) -> None:
     """Find draft policy candidates and optionally close over linked rules."""
     try:
         rule_set = _read_json(rules) if rules else None
-        result = search_index(read_draft_snapshot(snapshot), index, query, limit, rule_set, action, model_dir)
+        result = search_index(read_draft_snapshot(snapshot), index, query, limit, rule_set, action, model_dir,
+                              reranker_model_dir)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to search index: {error}", err=True)
         raise typer.Exit(2) from error
@@ -1371,6 +1377,8 @@ def evaluate_retrieval_command(
                                 help="Ranking cutoff; repeat to report multiple cutoffs."),
     model_dir: Path = typer.Option(None, "--model-dir", exists=True, file_okay=False, readable=True,
                                    help="Local Qwen3 Embedding artifact directory for dense indexes."),
+    reranker_model_dir: Path = typer.Option(None, "--reranker-model-dir", exists=True, file_okay=False, readable=True,
+                                            help="Optional local Qwen3 Reranker artifact for candidate ordering."),
 ) -> None:
     """Measure candidate retrieval against relevant clauses; this does not score answers."""
     try:
@@ -1378,7 +1386,7 @@ def evaluate_retrieval_command(
         dataset_data = _read_json(dataset)
         if not isinstance(snapshot_data, dict):
             raise ValueError("Snapshot must be a JSON object.")
-        result = evaluate_retrieval(snapshot_data, index_dir, dataset_data, k, model_dir)
+        result = evaluate_retrieval(snapshot_data, index_dir, dataset_data, k, model_dir, reranker_model_dir)
     except (OSError, UnicodeError, ValueError, TypeError, KeyError) as error:
         typer.echo(f"Unable to evaluate retrieval: {error}", err=True)
         raise typer.Exit(2) from error

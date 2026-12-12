@@ -17,6 +17,11 @@ api:
     existingClaim: ""
     mountPath: /models/qwen3
     modelPath: /models/qwen3
+  rerankerModel:
+    enabled: false
+    existingClaim: ""
+    mountPath: /models/qwen3-reranker
+    modelPath: /models/qwen3-reranker
   trustedPolicyKeyrings: []
   batchJobs:
     enabled: false

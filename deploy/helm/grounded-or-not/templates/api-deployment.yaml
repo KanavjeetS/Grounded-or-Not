@@ -26,6 +26,9 @@
 {{- if and .Values.api.embeddingModel.enabled (not .Values.api.embeddingModel.existingClaim) -}}
 {{- fail "api.embeddingModel.existingClaim is required when the pinned retrieval model is enabled" -}}
 {{- end -}}
+{{- if and .Values.api.rerankerModel.enabled (not .Values.api.rerankerModel.existingClaim) -}}
+{{- fail "api.rerankerModel.existingClaim is required when the pinned reranker is enabled" -}}
+{{- end -}}
 {{- if and .Values.api.backups.s3.enabled (not .Values.api.backups.enabled) -}}
 {{- fail "api.backups.enabled is required when remote S3 backups are enabled" -}}
 {{- end -}}
@@ -134,6 +137,10 @@ spec:
             - name: GROUNDED_EMBEDDING_MODEL_DIR
               value: {{ .Values.api.embeddingModel.modelPath | quote }}
             {{- end }}
+            {{- if .Values.api.rerankerModel.enabled }}
+            - name: GROUNDED_RERANKER_MODEL_DIR
+              value: {{ .Values.api.rerankerModel.modelPath | quote }}
+            {{- end }}
             {{- if .Values.api.batchJobs.enabled }}
             - name: GROUNDED_BATCH_STORE_DIR
               value: /var/lib/grounded-batches
@@ -238,6 +245,11 @@ spec:
               mountPath: {{ .Values.api.embeddingModel.mountPath | quote }}
               readOnly: true
             {{- end }}
+            {{- if .Values.api.rerankerModel.enabled }}
+            - name: reranker-model
+              mountPath: {{ .Values.api.rerankerModel.mountPath | quote }}
+              readOnly: true
+            {{- end }}
             - name: tmp
               mountPath: /tmp
       volumes:
@@ -280,6 +292,12 @@ spec:
         - name: embedding-model
           persistentVolumeClaim:
             claimName: {{ .Values.api.embeddingModel.existingClaim | quote }}
+            readOnly: true
+        {{- end }}
+        {{- if .Values.api.rerankerModel.enabled }}
+        - name: reranker-model
+          persistentVolumeClaim:
+            claimName: {{ .Values.api.rerankerModel.existingClaim | quote }}
             readOnly: true
         {{- end }}
         - name: tmp

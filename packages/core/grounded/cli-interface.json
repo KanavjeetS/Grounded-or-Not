@@ -778,6 +778,29 @@
           "default": null
         },
         {
+          "name": "reranker_model_dir",
+          "kind": "option",
+          "flags": [
+            "--reranker-model-dir"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Optional local Qwen3 Reranker artifact for candidate ordering.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
           "name": "support_model",
           "kind": "option",
           "flags": [
@@ -3310,6 +3333,29 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "reranker_model_dir",
+          "kind": "option",
+          "flags": [
+            "--reranker-model-dir"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Optional local Qwen3 Reranker artifact for candidate ordering.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
         }
       ],
       "exit_codes": {
@@ -4901,6 +4947,29 @@
           "required": false,
           "multiple": false,
           "help": "Local Qwen3 Embedding artifact directory for dense indexes.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "reranker_model_dir",
+          "kind": "option",
+          "flags": [
+            "--reranker-model-dir"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Optional local Qwen3 Reranker artifact for candidate ordering.",
           "constraints": {
             "path": {
               "exists": true,

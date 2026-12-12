@@ -1,0 +1,16 @@
+{
+  "model_id": "Qwen/Qwen3-Reranker-0.6B",
+  "revision": "e61197ed45024b0ed8a2d74b80b4d909f1255473",
+  "license": "Apache-2.0",
+  "files_sha256_parts": {
+    "model.safetensors": ["27cd75a405b9c1b4", "6b59abfd88aaa209", "e6fed2a1972cde9b", "70e7659537c5e65b"],
+    "tokenizer.json": ["aeb13307a71acd8f", "e81861d94ad54ab6", "89df773318809eed", "3cbe794b4492dae4"]
+  },
+  "instruction": "Given a policy question, rank policy passages that contain the governing evidence needed to answer it",
+  "score": "softmax_probability_yes",
+  "runtime": {
+    "transformers": ">=5,<6",
+    "device": "cpu",
+    "runtime_downloads": false
+  }
+}

@@ -1,0 +1,12 @@
+services:
+  api:
+    build:
+      args:
+        INSTALL_RETRIEVAL_EXTRA: "true"
+    environment:
+      GROUNDED_RERANKER_MODEL_DIR: /models/qwen3-reranker
+    volumes:
+      - type: bind
+        source: ${GROUNDED_RERANKER_MODEL_DIR_HOST:?set GROUNDED_RERANKER_MODEL_DIR_HOST to the pinned local reranker directory}
+        target: /models/qwen3-reranker
+        read_only: true

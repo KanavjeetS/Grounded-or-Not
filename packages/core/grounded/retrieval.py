@@ -23,6 +23,7 @@ from grounded.retrieval_dense import (
     build_dense_index, search_dense_index, ENGINE as DENSE_ENGINE, MODEL_FAMILY, MODEL_ID,
     MODEL_REVISION, INSTRUCTION, POOLING,
 )
+from grounded.retrieval_reranker import rerank_candidates
 from grounded.serialization import load_json
 
 
@@ -118,7 +119,7 @@ def build_index(
 def search_index(
     snapshot: dict[str, Any], directory: Path, query: str, limit: int = 50,
     rule_set: dict[str, Any] | None = None, action: str | None = None,
-    embedding_model_dir: Path | None = None,
+    embedding_model_dir: Path | None = None, reranker_model_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Find lexical candidates and optionally close over proposed rule links."""
     validate_draft_snapshot(snapshot)
@@ -132,6 +133,7 @@ def search_index(
               "clause_count": len(clauses)}
     candidates: list[dict[str, Any]] = []
     retrieval_provenance: dict[str, Any] | None = None
+    candidate_limit = min(len(clauses), max(limit, 100)) if reranker_model_dir is not None else limit
     engine_name = manifest.get("engine") if isinstance(manifest, dict) else None
     if engine_name == "hybrid-rrf":
         if embedding_model_dir is None:
@@ -197,7 +199,7 @@ def search_index(
             fusion_scores[clause_id] = fusion_scores.get(clause_id, 0.0) + 1 / (60 + rank)
         by_id = {clause["clause_id"]: clause for clause in clauses}
         fused = sorted(fusion_scores.items(), key=lambda item: (-round(item[1], 9), item[0]))
-        for clause_id, score in fused[:limit]:
+        for clause_id, score in fused[:max(candidate_limit, 1)]:
             clause = by_id[clause_id]
             item: dict[str, Any] = {
                 "clause": clause_id, "document": clause["document_id"], "chars": clause["chars"],
@@ -232,7 +234,7 @@ def search_index(
                 or manifest.get("pooling") != POOLING
                 or manifest.get("vector_dtype") != "float32"):
             raise ValueError("Dense index manifest does not match the snapshot or required engine version.")
-        candidates, match_count = search_dense_index(clauses, directory, query, limit, embedding_model_dir)
+        candidates, match_count = search_dense_index(clauses, directory, query, candidate_limit, embedding_model_dir)
         retrieval_name = DENSE_ENGINE
         retrieval_provenance = {
             "model_id": manifest["model_id"], "model_revision": manifest["model_revision"],
@@ -245,7 +247,7 @@ def search_index(
                     "index_sha256": index_digest}
         if manifest != expected:
             raise ValueError("Index manifest does not match the snapshot or required engine version.")
-        candidates, match_count = search_sqlite_index(directory, clauses, query, limit)
+        candidates, match_count = search_sqlite_index(directory, clauses, query, candidate_limit)
         retrieval_name = "sqlite-fts5-bm25"
     elif engine_name == "qdrant-edge-bm25":
         expected = {**common, "engine": "qdrant-edge-bm25", "engine_version": EDGE_VERSION}
@@ -294,7 +296,7 @@ def search_index(
                         ),
                     )
                     by_id = {clause["clause_id"]: clause for clause in clauses}
-                    for match in ranked[:limit]:
+                    for match in ranked[:candidate_limit]:
                         if not isinstance(match.payload, dict):
                             raise ValueError("Index search returned an invalid clause payload.")
                         clause = by_id[match.payload["clause"]]
@@ -316,6 +318,14 @@ def search_index(
                     shard.close()
         except Timeout as error:
             raise RuntimeError("Timed out waiting for the local index lock.") from error
+    if reranker_model_dir is not None:
+        rerank_pool, remaining_candidates = candidates[:100], candidates[100:]
+        reranked_candidates, reranker_provenance = rerank_candidates(query, rerank_pool, reranker_model_dir)
+        candidates = [*reranked_candidates, *remaining_candidates]
+        if retrieval_provenance is None:
+            retrieval_provenance = {}
+        retrieval_provenance["reranker"] = reranker_provenance
+        candidates = candidates[:limit]
     result: dict[str, Any] = {"schema_version": "0.1", "snapshot_id": snapshot["snapshot_id"],
               "snapshot_status": snapshot["status"], "retrieval": retrieval_name,
               "match_count": match_count, "candidate_truncated": match_count > limit,

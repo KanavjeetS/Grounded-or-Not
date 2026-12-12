@@ -8,7 +8,10 @@ type RetrievalEvaluation = {
   dataset_sha256: string;
   snapshot_id: string;
   retrieval: string;
-  retrieval_provenance?: { model_id?: string; model_revision?: string; model_sha256?: string; fusion?: string; rrf_constant?: number };
+  retrieval_provenance?: {
+    model_id?: string; model_revision?: string; model_sha256?: string; fusion?: string; rrf_constant?: number;
+    reranker?: { model_id?: string; model_revision?: string; model_sha256?: string; candidate_count?: number; candidate_limit?: number };
+  };
   query_count: number;
   relevant_clause_assignments: number;
   metrics_at_k: Record<string, RetrievalMetrics>;
@@ -70,7 +73,7 @@ export default function RetrievalEvaluationPanel() {
   }
 
   return <section className="card explorer"><p className="eyebrow">QUALITY · RETRIEVAL</p><h2>Evaluate clause retrieval</h2>
-    <p className="sub">Compare ranked clauses against reviewed query labels. The local API reads the index directory and, for dense indexes, uses its operator-configured local model. This evaluation never assigns answer verdicts.</p>
+    <p className="sub">Compare ranked clauses against reviewed query labels. The local API reads the index directory and uses its operator-configured local embedding and optional reranker models. This evaluation never assigns answer verdicts.</p>
     <div className="explorer-grid"><form onSubmit={run}>
       <label htmlFor="retrieval-snapshot">SNAPSHOT JSON</label><input id="retrieval-snapshot" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], setSnapshot)} required />
       <label htmlFor="retrieval-labels">RETRIEVAL LABELS JSON</label><input id="retrieval-labels" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], setDataset)} required />
@@ -81,7 +84,8 @@ export default function RetrievalEvaluationPanel() {
     </form><div aria-live="polite">{result ? <>
       <p className="label">{result.dataset_name.toUpperCase()} · {result.query_count} QUERIES · {result.retrieval}</p>
       <p className="sub">{result.relevant_clause_assignments} reviewed relevant-clause labels. Dataset digest · <code>{result.dataset_sha256}</code></p>
-      {result.retrieval_provenance && <p className="sub">Model · {result.retrieval_provenance.model_id} @ {result.retrieval_provenance.model_revision} · <code>{result.retrieval_provenance.model_sha256}</code>{result.retrieval_provenance.fusion && <> · {result.retrieval_provenance.fusion} (k={result.retrieval_provenance.rrf_constant})</>}</p>}
+      {result.retrieval_provenance?.model_id && <p className="sub">Model · {result.retrieval_provenance.model_id} @ {result.retrieval_provenance.model_revision} · <code>{result.retrieval_provenance.model_sha256}</code>{result.retrieval_provenance.fusion && <> · {result.retrieval_provenance.fusion} (k={result.retrieval_provenance.rrf_constant})</>}</p>}
+      {result.retrieval_provenance?.reranker && <p className="sub">Reranker · {result.retrieval_provenance.reranker.model_id} @ {result.retrieval_provenance.reranker.model_revision} · {result.retrieval_provenance.reranker.candidate_count} candidates reranked (maximum {result.retrieval_provenance.reranker.candidate_limit}) · <code>{result.retrieval_provenance.reranker.model_sha256}</code></p>}
       <div className="case-table"><table><thead><tr><th>Top K</th><th>Recall</th><th>Hit rate</th><th>MRR</th><th>nDCG</th></tr></thead><tbody>
         {Object.entries(result.metrics_at_k).map(([k, metrics]) => <tr key={k}><td>{k}</td><td>{percent(metrics.mean_recall)}</td><td>{percent(metrics.hit_rate)}</td><td>{metrics.mean_mrr.toFixed(3)}</td><td>{metrics.mean_ndcg.toFixed(3)}</td></tr>)}
       </tbody></table></div>

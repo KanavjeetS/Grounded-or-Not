@@ -718,6 +718,23 @@ def _configured_embedding_model_dir() -> Path | None:
     return resolved
 
 
+def _configured_reranker_model_dir() -> Path | None:
+    """Read an operator-configured local reranker; API callers cannot select filesystem paths."""
+    configured = os.environ.get("GROUNDED_RERANKER_MODEL_DIR")
+    if not configured:
+        return None
+    path = Path(configured).expanduser()
+    if not path.is_absolute():
+        raise HTTPException(status_code=503, detail="GROUNDED_RERANKER_MODEL_DIR must be an absolute path.")
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError as error:
+        raise HTTPException(status_code=503, detail="Configured reranker model directory is unavailable.") from error
+    if not resolved.is_dir():
+        raise HTTPException(status_code=503, detail="Configured reranker model path must be a directory.")
+    return resolved
+
+
 @app.post("/v1/verify")
 def verify_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
     request = _validated_request(request)
@@ -1250,6 +1267,7 @@ def snapshot_review(request: SnapshotReviewRequest, http_request: Request) -> di
         return review_snapshot(request.snapshot, request.rules, request.answer, action=request.action,
                                index_path=_tenant_index_path(http_request, request.index_path) if request.index_path else None,
                                embedding_model_dir=_configured_embedding_model_dir(),
+                               reranker_model_dir=_configured_reranker_model_dir(),
                                include_models=request.include_models, grounding_service=grounding_service, nli_service=nli_service,
                                bindings=request.bindings, customer_context=request.customer_context, as_of=request.as_of)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
@@ -1312,6 +1330,7 @@ def search(request: SearchRequest, http_request: Request) -> dict[str, Any]:
             result = search_index(
                 request.snapshot, _tenant_index_path(http_request, request.index_path), request.query,
                 request.limit, request.rules, request.action, _configured_embedding_model_dir(),
+                _configured_reranker_model_dir(),
             )
             if span is not None:
                 span.set_attribute("grounded.retrieval.engine", result["retrieval"])
@@ -1331,7 +1350,7 @@ def evaluate_retrieval_endpoint(request: RetrievalEvaluationRequest, http_reques
     try:
         return evaluate_retrieval(
             request.snapshot, _tenant_index_path(http_request, request.index_path), request.dataset, request.ks,
-            _configured_embedding_model_dir(),
+            _configured_embedding_model_dir(), _configured_reranker_model_dir(),
         )
     except HTTPException:
         raise

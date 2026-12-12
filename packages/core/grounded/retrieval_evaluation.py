@@ -64,6 +64,7 @@ def evaluate_retrieval(
     dataset: object,
     ks: list[int] | tuple[int, ...] = (5, 10, 20),
     embedding_model_dir: Path | None = None,
+    reranker_model_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Measure clause recall and ranking quality without assigning answer verdicts."""
     errors = list(Draft202012Validator(RETRIEVAL_EVALUATION_SCHEMA).iter_errors(dataset))
@@ -98,7 +99,8 @@ def evaluate_retrieval(
     retrieval_provenance: dict[str, Any] | None = None
     for item in queries:
         result = search_index(snapshot, index_directory, item["query"], limit=maximum_k,
-                              embedding_model_dir=embedding_model_dir)
+                              embedding_model_dir=embedding_model_dir,
+                              reranker_model_dir=reranker_model_dir)
         if engine is None:
             engine = result["retrieval"]
             retrieval_provenance = result.get("retrieval_provenance")
