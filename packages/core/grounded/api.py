@@ -3,7 +3,8 @@
 from collections.abc import Callable, Coroutine
 import asyncio
 from datetime import timezone
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+import hashlib
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.routing import APIRoute
 from filelock import Timeout as PolicyStoreLockTimeout
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictInt, model_validator
@@ -12,12 +13,13 @@ import json
 import logging
 import os
 import re
+import tempfile
 from typing import Annotated, Any, Literal, cast
 import yaml
 
 from grounded.verifier import verify
 from grounded.evidence import close_evidence
-from grounded.policy import adjust_draft_clause_span, validate_draft_snapshot
+from grounded.policy import adjust_draft_clause_span, compile_text_policies, validate_draft_snapshot
 from grounded.rule_validation import validate_rule_set
 from grounded.evaluation import evaluate_gates, evaluate_suite
 from grounded.retrieval import search_index
@@ -401,9 +403,12 @@ class StrictJSONRoute(APIRoute):
             )
             status_code: int | None = None
             try:
-                body = await request.body()
                 is_multipart = request.headers.get("content-type", "").lower().startswith("multipart/form-data")
-                if body and not is_multipart:
+                if not is_multipart:
+                    body = await request.body()
+                else:
+                    body = b""
+                if body:
                     try:
                         load_json(body)
                     except (UnicodeError, ValueError) as error:
@@ -849,6 +854,110 @@ def replay_active_policy(request: ActivePolicyReplayRequest, http_request: Reque
 
 _MAX_BATCH_UPLOAD_BYTES = 8 * 1024 * 1024
 _MAX_BATCH_ITEMS = 500
+_MAX_POLICY_UPLOAD_FILE_BYTES = 64 * 1024 * 1024
+_MAX_POLICY_UPLOAD_TOTAL_BYTES = 512 * 1024 * 1024
+_MAX_POLICY_UPLOAD_FILES = 500
+_MAX_POLICY_UPLOAD_METADATA_BYTES = 2 * 1024 * 1024
+_POLICY_UPLOAD_SUFFIXES = {".txt", ".pdf", ".docx", ".html", ".htm"}
+
+
+async def _close_policy_uploads(files: list[UploadFile]) -> None:
+    for upload in files:
+        await upload.close()
+
+
+@app.post("/v1/policy/compile")
+async def compile_uploaded_policy(
+    files: list[UploadFile] = File(...),
+    pdf_parser: str = Form(default="pypdf"),
+    pdf_fallback: str = Form(default="none"),
+    metadata_json: str | None = Form(default=None, max_length=_MAX_POLICY_UPLOAD_METADATA_BYTES),
+) -> dict[str, Any]:
+    """Compile uploaded policy documents into a temporary, unapproved draft."""
+    if not files or len(files) > _MAX_POLICY_UPLOAD_FILES:
+        await _close_policy_uploads(files)
+        raise HTTPException(status_code=413, detail="Upload between one and 500 policy documents.")
+    if pdf_parser not in {"pypdf", "docling"} or pdf_fallback not in {"none", "granite_docling"}:
+        await _close_policy_uploads(files)
+        raise HTTPException(status_code=422, detail="Select a supported local PDF parser and fallback.")
+    if pdf_fallback != "none" and pdf_parser != "docling":
+        await _close_policy_uploads(files)
+        raise HTTPException(status_code=422, detail="Granite-Docling fallback requires the Docling PDF parser.")
+    request_limit = configured_max_request_bytes()
+    upload_limit = min(_MAX_POLICY_UPLOAD_TOTAL_BYTES, request_limit - 1_048_576)
+    if upload_limit <= 0:
+        await _close_policy_uploads(files)
+        raise HTTPException(status_code=413, detail="The configured request limit leaves no room for a policy upload.")
+
+    metadata: dict[str, Any] | None = None
+    if metadata_json is not None:
+        if len(metadata_json.encode("utf-8")) > _MAX_POLICY_UPLOAD_METADATA_BYTES:
+            await _close_policy_uploads(files)
+            raise HTTPException(status_code=413, detail="Policy metadata exceeds the 2 MiB limit.")
+        try:
+            parsed_metadata = load_json(metadata_json)
+        except (UnicodeError, ValueError) as error:
+            await _close_policy_uploads(files)
+            raise HTTPException(status_code=422, detail="Policy metadata must be valid strict JSON.") from error
+        if not isinstance(parsed_metadata, dict):
+            await _close_policy_uploads(files)
+            raise HTTPException(status_code=422, detail="Policy metadata root must be a JSON object.")
+        metadata = parsed_metadata
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="grounded-dashboard-policy-") as staging:
+            directory = Path(staging)
+            documents = directory / "documents"
+            documents.mkdir()
+            source_objects: list[dict[str, Any]] = []
+            total_bytes = 0
+            for index, upload in enumerate(files, start=1):
+                raw_name = (upload.filename or "").replace("\\", "/").rsplit("/", maxsplit=1)[-1]
+                suffix = Path(raw_name).suffix.lower()
+                if not raw_name or suffix not in _POLICY_UPLOAD_SUFFIXES:
+                    raise HTTPException(
+                        status_code=415,
+                        detail="Upload .txt, .pdf, .docx, .html, or .htm policy files.",
+                    )
+                target = documents / f"{index:04d}{suffix}"
+                digest = hashlib.sha256()
+                file_bytes = 0
+                try:
+                    with target.open("xb") as output:
+                        while chunk := await upload.read(1024 * 1024):
+                            file_bytes += len(chunk)
+                            total_bytes += len(chunk)
+                            if file_bytes > _MAX_POLICY_UPLOAD_FILE_BYTES:
+                                raise HTTPException(
+                                    status_code=413, detail="A policy document exceeds the 64 MiB per-file limit.",
+                                )
+                            if total_bytes > upload_limit:
+                                raise HTTPException(
+                                    status_code=413,
+                                    detail=f"Policy uploads exceed the effective {upload_limit}-byte limit "
+                                           "set by the API request ceiling.",
+                                )
+                            digest.update(chunk)
+                            output.write(chunk)
+                finally:
+                    await upload.close()
+                source_objects.append({
+                    "document_id": f"documents/{index:04d}{suffix}",
+                    "original_name": raw_name[:256],
+                    "source_sha256": digest.hexdigest(),
+                    "size_bytes": file_bytes,
+                })
+            source_connector = {"type": "dashboard_upload", "objects": source_objects}
+            snapshot = await asyncio.to_thread(
+                compile_text_policies, directory, include_pdf=True, metadata=metadata,
+                pdf_parser=pdf_parser, pdf_fallback=pdf_fallback, source_connector=source_connector,
+            )
+    except (ImportError, OSError, UnicodeError, ValueError, RuntimeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    finally:
+        for upload in files:
+            await upload.close()
+    return {"snapshot": snapshot, "rules": None, "draft_only": True}
 
 
 @app.post("/v1/batches", status_code=202)

@@ -108,6 +108,9 @@ export default function PolicyPublication() {
   const [diagnosticBusy, setDiagnosticBusy] = useState(false);
   const [storeBusy, setStoreBusy] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [compileBusy, setCompileBusy] = useState(false);
+  const [compileFiles, setCompileFiles] = useState<File[]>([]);
+  const [pdfParser, setPdfParser] = useState<'pypdf' | 'docling'>('pypdf');
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const readIds = useRef(new Map<string, number>());
@@ -115,6 +118,7 @@ export default function PolicyPublication() {
   const policyTestsRequestId = useRef(0);
   const policyTestRunRequestId = useRef(0);
   const idempotencyKeys = useRef(new Map<string, string>());
+  const compileFileInput = useRef<HTMLInputElement>(null);
 
   async function readFile(file: File | undefined, field: string, setter: (value: JsonObject | null) => void, changesBundle = false) {
     const current = (readIds.current.get(field) ?? 0) + 1;
@@ -155,6 +159,40 @@ export default function PolicyPublication() {
         } else setError(cause instanceof Error ? `${file.name}: ${cause.message}` : `Could not read ${file.name}.`);
       }
     }
+  }
+
+  async function compileUploadedFiles() {
+    if (!compileFiles.length) { setError('Choose one or more policy documents to compile.'); return; }
+    setCompileBusy(true); setBusy(true); setError(''); setStatus('');
+    const body = new FormData();
+    compileFiles.forEach(file => body.append('files', file));
+    body.append('pdf_parser', pdfParser);
+    try {
+      const response = await apiFetch('/v1/policy/compile', { method: 'POST', body });
+      const result: unknown = await response.json();
+      if (!response.ok) throw new Error(apiErrorMessage(result, `Policy compilation failed (${response.status}).`));
+      if (!isJsonObject(result) || !isJsonObject(result.snapshot) || !Array.isArray(result.snapshot.clauses) ||
+          result.draft_only !== true || result.rules !== null) {
+        throw new Error('The compiler returned an invalid draft response.');
+      }
+      const incomingSnapshot = result.snapshot;
+      readIds.current.set('snapshot', (readIds.current.get('snapshot') ?? 0) + 1);
+      readIds.current.set('rules', (readIds.current.get('rules') ?? 0) + 1);
+      readinessRequestId.current += 1; policyTestsRequestId.current += 1; policyTestRunRequestId.current += 1;
+      setSnapshot(incomingSnapshot); setSnapshotDraft(JSON.stringify(incomingSnapshot, null, 2));
+      setRules(null); setRulesDraft(''); setDraftErrors({ snapshot: '', rules: '' });
+      setSnapshotEditorMode('guided'); setRuleEditorMode('json');
+      setClauseSpanDrafts({}); setClauseSpanDirty(false); setClauseSpanError(''); setDirtyClauseId(''); setClauseSpanBusy(false);
+      setRuleNestedDrafts({}); setRuleNestedErrors({}); setReadiness(null); setReadinessBusy(false); setReadinessError('');
+      setPolicyTests(null); setPolicyTestsError(''); setPolicyTestsBusy(false); setPolicyTestReviews({});
+      setPolicyTestRun(null); setPolicyTestRunBusy(false); setPrepared(null); setApprovals(null); setKeyring(null);
+      setPublication(null); setProof(null); setCompileFiles([]);
+      setAsOf('');
+      if (compileFileInput.current) compileFileInput.current.value = '';
+      setStatus(`Created draft snapshot ${String(incomingSnapshot.snapshot_id ?? '')}. Source rules need separate review and authoring.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to compile the uploaded policy documents.');
+    } finally { setCompileBusy(false); setBusy(false); }
   }
 
   function updateDraft(kind: 'snapshot' | 'rules', source: string) {
@@ -495,7 +533,7 @@ export default function PolicyPublication() {
 
   async function prepare(event: React.FormEvent) {
     event.preventDefault();
-    if (!snapshot || !rules || clauseSpanDirty) return;
+    if (!snapshot || !rules || clauseSpanDirty || busy || compileBusy) return;
     if (policyTests?.cases.length && !policyTestRun?.publication_gate_passed) {
       setError('Run and pass every reviewed policy test before preparing approval bytes.'); return;
     }
@@ -513,7 +551,7 @@ export default function PolicyPublication() {
 
   async function publish(event: React.FormEvent) {
     event.preventDefault();
-    if (!snapshot || !rules || !approvals || !keyring) return;
+    if (!snapshot || !rules || !approvals || !keyring || busy || compileBusy) return;
     if (policyTests?.cases.length && !policyTestRun?.publication_gate_passed) {
       setError('Run and pass every reviewed policy test before creating a publication.'); return;
     }
@@ -739,6 +777,19 @@ export default function PolicyPublication() {
         <div className="policy-draft-editors">
           <div>
             <h3>Draft snapshot</h3>
+            <label htmlFor="policy-source-files">COMPILE SOURCE DOCUMENTS</label>
+            <input id="policy-source-files" ref={compileFileInput} type="file" accept=".txt,.pdf,.docx,.html,.htm" multiple
+              onChange={event => setCompileFiles(Array.from(event.target.files ?? []))} />
+            <div className="guided-rule-fields">
+              <div className="guided-rule-field"><label htmlFor="policy-pdf-parser">PDF EXTRACTION</label>
+                <select id="policy-pdf-parser" value={pdfParser} onChange={event => setPdfParser(event.target.value === 'docling' ? 'docling' : 'pypdf')}>
+                  <option value="pypdf">Embedded text (pypdf)</option><option value="docling">Local OCR and layout (Docling)</option>
+                </select>
+              </div>
+              <div className="guided-rule-field"><span>UPLOAD</span><button type="button" disabled={!compileFiles.length || compileBusy || busy}
+                onClick={() => void compileUploadedFiles()}>{compileBusy ? 'Compiling…' : `Compile ${compileFiles.length || ''} source files`}</button></div>
+            </div>
+            <p className="sub">Uploads are compiled in temporary server staging and deleted after the draft is returned. The API request limit defaults to 16 MiB; administrators can raise <code>GROUNDED_MAX_REQUEST_BYTES</code> for larger files. Compilation does not extract or approve rules.</p>
             <label htmlFor="publication-snapshot">LOAD SNAPSHOT JSON</label>
             <input id="publication-snapshot" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], 'snapshot', setSnapshot, true)} />
             <div className="rule-editor-toolbar">
@@ -1006,7 +1057,7 @@ export default function PolicyPublication() {
           {readiness.issues.length > 0 && <ul>{readiness.issues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul>}
           <p className="sub">This check validates policy content and rule readiness. Reviewer identity is not authenticated, and no signed publication has been created.</p>
         </div>}
-        <button disabled={!snapshot || !rules || clauseSpanDirty || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedEditorErrors || busy || policyTestRunBusy || Boolean(policyTests?.cases.length && !policyTestRun?.publication_gate_passed)}>{busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
+        <button disabled={!snapshot || !rules || clauseSpanDirty || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedEditorErrors || busy || policyTestRunBusy || Boolean(policyTests?.cases.length && !policyTestRun?.publication_gate_passed)}>{compileBusy ? 'Compiling…' : busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
       </form>
       {prepared && <div className="evidence" aria-live="polite"><span>SHA-256 POLICY BUNDLE · {prepared.bundle_hash}</span>
         <p className="sub">Signed Merkle root · {prepared.merkle_root}</p>
