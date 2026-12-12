@@ -56,6 +56,7 @@ USER root
 RUN apk upgrade --no-cache
 
 COPY deploy/docker/default.conf.template /etc/nginx/templates/default.conf.template
+COPY deploy/docker/10-read-grounded-api-key.sh /docker-entrypoint.d/10-read-grounded-api-key.sh
 COPY --from=dashboard-build /workspace/apps/dashboard/dist /usr/share/nginx/html
 USER 101
 EXPOSE 8080

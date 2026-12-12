@@ -7,6 +7,7 @@ dist/
 build/
 .pytest-temp/
 .env
+secrets/
 policy-store/
 test-results/
 playwright-report/
