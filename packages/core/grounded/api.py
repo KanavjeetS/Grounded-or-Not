@@ -39,7 +39,8 @@ from grounded.policy_store import (
 )
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
 from grounded.contracts import (
-    GroundedVerificationRequest, validate_action_analysis_request, validate_action_analysis_response, validate_request,
+    GroundedVerificationRequest, GuardrailResponse, validate_action_analysis_request,
+    validate_action_analysis_response, validate_request,
 )
 from grounded.serialization import load_json, load_yaml
 from grounded.runtime_health import runtime_health
@@ -690,7 +691,7 @@ def verify_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail=str(error)) from error
 
 
-@app.post("/v1/guardrail")
+@app.post("/v1/guardrail", response_model=GuardrailResponse)
 def guardrail_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
     """Return a buffered report and conservative provisional delivery action."""
     if request.mode != "inline":

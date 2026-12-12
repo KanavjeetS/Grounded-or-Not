@@ -342,6 +342,29 @@ class GroundedVerificationReport(ContractModel):
         return self
 
 
+class GuardrailDelivery(ContractModel):
+    """Bounded action contract for the provisional buffered guardrail."""
+
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    action: Literal["allow", "block", "handoff"]
+    reason: Literal[
+        "grounded", "policy_violation", "verification_incomplete", "verification_degraded", "unknown_verdict",
+    ]
+    provisional: Literal[True]
+    answer_verdict: AnswerVerdict | None
+    report_id: str | None
+
+
+class GuardrailResponse(ContractModel):
+    """Shared structured response for POST /v1/guardrail."""
+
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    report: GroundedVerificationReport
+    delivery: GuardrailDelivery
+
+
 class InlinePolicyDocument(ContractModel):
     name: str = Field(min_length=1, max_length=500)
     text: str = Field(min_length=1, max_length=1_000_000)
