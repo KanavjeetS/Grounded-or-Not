@@ -21,6 +21,7 @@ from grounded.contracts import validate_report
 from grounded.claim_reasoning import diagnose_claim
 from grounded.oidc_auth import InvalidOIDCToken, OIDCProviderUnavailable, configured_oidc_authenticator
 from grounded.policy_store import resolve_publication_at
+from grounded.published_claim_diagnostic import diagnose_published_phrase_at
 from grounded.serialization import load_json
 from grounded.telemetry import configure_telemetry, end_request_span, record_http_metrics, start_request_span
 from grounded.verifier import verify
@@ -86,6 +87,14 @@ class ClaimDiagnosticInput(BaseModel):
     timestamp: str = Field(min_length=1, max_length=40)
     claim: dict[str, Any]
     registry: dict[str, Any]
+    customer_context: dict[str, Any] | None = None
+
+
+class ApprovedPhraseInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    timestamp: str = Field(min_length=1, max_length=40)
+    answer: str = Field(min_length=1, max_length=100_000)
     customer_context: dict[str, Any] | None = None
 
 
@@ -318,6 +327,25 @@ def create_server() -> MCPServer:
             "registry_review_verified": False,
             "policy_coverage_verified": False,
         }
+
+    @server.tool()
+    def diagnose_approved_phrase(request: ApprovedPhraseInput) -> dict[str, Any]:
+        """Run a signed exact-phrase diagnostic using the publication's reviewed claim and fact registry."""
+        _required_scope("policy:read")
+        tenant_id = _tenant_id(_required_scope("verification:run"))
+        policy_root = _tenant_directory("GROUNDED_POLICY_STORE_DIR", tenant_id)
+        keyring = _trusted_keyring(tenant_id)
+        try:
+            return diagnose_published_phrase_at(
+                policy_root,
+                request.timestamp,
+                keyring,
+                request.answer,
+                request.customer_context,
+            )
+        except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError) as error:
+            logger.warning("Signed phrase diagnostic failed.", exc_info=error)
+            raise ValueError("No verified approved phrase diagnostic could be resolved for this tenant and time.") from error
 
     @server.tool()
     def explain_verdict(report: dict[str, Any]) -> dict[str, Any]:
