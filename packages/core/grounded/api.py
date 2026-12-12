@@ -7,6 +7,7 @@ from filelock import Timeout as PolicyStoreLockTimeout
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 from starlette.responses import JSONResponse, Response
 import os
+import re
 from typing import Annotated, Any, Literal, cast
 import yaml
 
@@ -353,14 +354,60 @@ def health_ready() -> JSONResponse:
     return JSONResponse(status_code=200, content=result)
 
 
-def _policy_store_root() -> Path:
+def _policy_store_root(request: Request) -> Path:
     configured = os.environ.get("GROUNDED_POLICY_STORE_DIR")
     if not configured:
         raise HTTPException(status_code=503, detail="Set GROUNDED_POLICY_STORE_DIR to enable local policy history.")
     root = Path(configured).expanduser()
     if not root.is_absolute():
         raise HTTPException(status_code=503, detail="GROUNDED_POLICY_STORE_DIR must be an absolute path.")
+    if getattr(request.state, "tenant_scoped", False):
+        tenant_id = getattr(request.state, "tenant_id", None)
+        if not isinstance(tenant_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", tenant_id):
+            raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing or invalid.")
+        try:
+            base_root = root.resolve()
+            tenant_root = root / tenant_id
+            tenant_root.mkdir(parents=True, exist_ok=True)
+            if tenant_root.is_symlink():
+                raise HTTPException(status_code=403, detail="Tenant policy directory must not be a symbolic link.")
+            root = tenant_root.resolve(strict=True)
+        except OSError as error:
+            raise HTTPException(status_code=503, detail="Unable to prepare tenant policy storage.") from error
+        if not root.is_relative_to(base_root):
+            raise HTTPException(status_code=403, detail="Tenant policy directory is outside the configured store.")
     return root
+
+
+def _tenant_index_path(request: Request, index_path: str) -> Path:
+    """Constrain filesystem-backed retrieval to the authenticated tenant directory."""
+    path = Path(index_path).expanduser()
+    if not getattr(request.state, "tenant_scoped", False):
+        return path
+    configured = os.environ.get("GROUNDED_TENANT_DATA_DIR")
+    if not configured:
+        raise HTTPException(status_code=503, detail="Set GROUNDED_TENANT_DATA_DIR for tenant-scoped index access.")
+    base = Path(configured).expanduser()
+    if not base.is_absolute():
+        raise HTTPException(status_code=503, detail="GROUNDED_TENANT_DATA_DIR must be an absolute path.")
+    tenant_id = getattr(request.state, "tenant_id", None)
+    if not isinstance(tenant_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", tenant_id):
+        raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing or invalid.")
+    try:
+        resolved_base = base.resolve(strict=True)
+        tenant_path = resolved_base / tenant_id
+        if tenant_path.is_symlink():
+            raise HTTPException(status_code=403, detail="Tenant data directory must not be a symbolic link.")
+        tenant_root = tenant_path.resolve(strict=True)
+        candidate = path if path.is_absolute() else tenant_root / path
+        resolved = candidate.resolve(strict=True)
+    except OSError as error:
+        raise HTTPException(status_code=404, detail="Tenant index path was not found.") from error
+    if not tenant_root.is_relative_to(resolved_base):
+        raise HTTPException(status_code=403, detail="Tenant data directory is outside the configured root.")
+    if not resolved.is_relative_to(tenant_root):
+        raise HTTPException(status_code=403, detail="Index path is outside the authenticated tenant data directory.")
+    return resolved
 
 
 @app.post("/v1/verify")
@@ -535,9 +582,9 @@ def verify_policy_publication_proof(request: VerifyPublicationProofRequest) -> d
 
 
 @app.post("/v1/policy-store/install")
-def install_policy_store_publication(request: PolicyStoreInstallRequest) -> dict[str, Any]:
+def install_policy_store_publication(request: PolicyStoreInstallRequest, http_request: Request) -> dict[str, Any]:
     """Install a signed publication into the explicitly configured local store."""
-    root = _policy_store_root()
+    root = _policy_store_root(http_request)
     try:
         return install_publication(root, request.publication, request.keyring)
     except PolicyStoreLockTimeout as error:
@@ -548,9 +595,9 @@ def install_policy_store_publication(request: PolicyStoreInstallRequest) -> dict
 
 
 @app.post("/v1/policy-store/inspect")
-def inspect_policy_store_history(request: PolicyStoreInspectRequest) -> dict[str, Any]:
+def inspect_policy_store_history(request: PolicyStoreInspectRequest, http_request: Request) -> dict[str, Any]:
     """Verify configured local policy history with the supplied reviewer keyring."""
-    root = _policy_store_root()
+    root = _policy_store_root(http_request)
     try:
         return inspect_policy_store(root, request.keyring)
     except PolicyStoreLockTimeout as error:
@@ -561,9 +608,9 @@ def inspect_policy_store_history(request: PolicyStoreInspectRequest) -> dict[str
 
 
 @app.post("/v1/policy-store/activate")
-def activate_policy_store_publication(request: PolicyStoreActivateRequest) -> dict[str, Any]:
+def activate_policy_store_publication(request: PolicyStoreActivateRequest, http_request: Request) -> dict[str, Any]:
     """Activate a previously stored publication in the configured local store."""
-    root = _policy_store_root()
+    root = _policy_store_root(http_request)
     try:
         return activate_publication(root, request.publication_hash, request.keyring)
     except PolicyStoreLockTimeout as error:
@@ -574,9 +621,9 @@ def activate_policy_store_publication(request: PolicyStoreActivateRequest) -> di
 
 
 @app.post("/v1/policy-store/resolve")
-def resolve_policy_store_publication(request: PolicyStoreResolveRequest) -> dict[str, Any]:
+def resolve_policy_store_publication(request: PolicyStoreResolveRequest, http_request: Request) -> dict[str, Any]:
     """Resolve the signed publication active at a historical UTC timestamp."""
-    root = _policy_store_root()
+    root = _policy_store_root(http_request)
     try:
         return resolve_publication_at(root, request.timestamp, request.keyring)
     except PolicyStoreLockTimeout as error:
@@ -587,9 +634,11 @@ def resolve_policy_store_publication(request: PolicyStoreResolveRequest) -> dict
 
 
 @app.post("/v1/policy-store/claim-diagnostic")
-def diagnose_claim_against_historical_policy(request: PolicyStoreClaimDiagnosticRequest) -> dict[str, Any]:
+def diagnose_claim_against_historical_policy(
+    request: PolicyStoreClaimDiagnosticRequest, http_request: Request,
+) -> dict[str, Any]:
     try:
-        return diagnose_published_claim_at(_policy_store_root(), request.timestamp, request.keyring,
+        return diagnose_published_claim_at(_policy_store_root(http_request), request.timestamp, request.keyring,
                                            request.claim, request.registry, request.customer_context)
     except PolicyStoreLockTimeout as error:
         raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
@@ -599,10 +648,10 @@ def diagnose_claim_against_historical_policy(request: PolicyStoreClaimDiagnostic
 
 
 @app.post("/v1/snapshot-review")
-def snapshot_review(request: SnapshotReviewRequest) -> dict[str, Any]:
+def snapshot_review(request: SnapshotReviewRequest, http_request: Request) -> dict[str, Any]:
     try:
         return review_snapshot(request.snapshot, request.rules, request.answer, action=request.action,
-                               index_path=Path(request.index_path) if request.index_path else None,
+                               index_path=_tenant_index_path(http_request, request.index_path) if request.index_path else None,
                                include_models=request.include_models, grounding_service=grounding_service, nli_service=nli_service,
                                bindings=request.bindings, customer_context=request.customer_context, as_of=request.as_of)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
@@ -657,9 +706,9 @@ def verify_review_adjudication(request: ReviewAdjudicationVerifyRequest) -> dict
 
 
 @app.post("/v1/search")
-def search(request: SearchRequest) -> dict[str, Any]:
+def search(request: SearchRequest, http_request: Request) -> dict[str, Any]:
     try:
-        return search_index(request.snapshot, Path(request.index_path), request.query,
+        return search_index(request.snapshot, _tenant_index_path(http_request, request.index_path), request.query,
                             request.limit, request.rules, request.action)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

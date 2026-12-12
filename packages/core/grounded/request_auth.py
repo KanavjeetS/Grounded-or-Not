@@ -1,8 +1,10 @@
-"""Optional bearer-key authentication for single-tenant API deployments."""
+"""Optional shared-key or tenant-key bearer authentication for API routes."""
 
 from __future__ import annotations
 
 import hmac
+import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -12,20 +14,36 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 _API_KEY_PATTERN = re.compile(r"[A-Za-z0-9._~+-]{32,512}\Z")
+_KEY_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
+_TENANT_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+_TOKEN_HASH_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 _PUBLIC_PATHS = frozenset({"/health/live", "/health/ready"})
 
 
 class APIKeyAuthMiddleware:
-    """Require a configured bearer key for API routes while leaving health probes public."""
+    """Authenticate one local key or tenant-scoped hashed keys; health probes remain public."""
 
     def __init__(self, app: ASGIApp, api_key: str | None = None, *, use_environment: bool = True) -> None:
         self.app = app
+        self.tenant_keys: tuple[tuple[str, str, str], ...] = ()
+        self.tenant_key_auth = False
         configured_key = api_key
         if configured_key is None and use_environment:
             environment_key = os.environ.get("GROUNDED_API_KEY") or None
             key_file = os.environ.get("GROUNDED_API_KEY_FILE") or None
-            if environment_key and key_file:
-                raise ValueError("Set only one of GROUNDED_API_KEY or GROUNDED_API_KEY_FILE.")
+            tenant_keys_file = os.environ.get("GROUNDED_API_TENANT_KEYS_FILE") or None
+            configured_sources = sum(bool(value) for value in (environment_key, key_file, tenant_keys_file))
+            if configured_sources > 1:
+                raise ValueError(
+                    "Set only one of GROUNDED_API_KEY, GROUNDED_API_KEY_FILE, or GROUNDED_API_TENANT_KEYS_FILE."
+                )
+            if tenant_keys_file:
+                tenant_keys_path = Path(tenant_keys_file).expanduser()
+                if not tenant_keys_path.is_absolute():
+                    raise ValueError("GROUNDED_API_TENANT_KEYS_FILE must be an absolute path.")
+                self.tenant_keys = _load_tenant_keys(tenant_keys_path)
+                self.tenant_key_auth = True
+                configured_key = None
             if key_file:
                 try:
                     with Path(key_file).open("rb") as secret_file:
@@ -49,7 +67,7 @@ class APIKeyAuthMiddleware:
         self.api_key = configured_key.encode("ascii") if configured_key is not None else None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or self.api_key is None or scope.get("path") in _PUBLIC_PATHS or scope.get("method") == "OPTIONS":
+        if scope["type"] != "http" or scope.get("path") in _PUBLIC_PATHS or scope.get("method") == "OPTIONS":
             await self.app(scope, receive, send)
             return
 
@@ -59,7 +77,25 @@ class APIKeyAuthMiddleware:
             supplied_key = credential.encode("ascii") if separator and scheme.lower() == "bearer" else b""
         except UnicodeEncodeError:
             supplied_key = b""
-        if hmac.compare_digest(supplied_key, self.api_key):
+        tenant_id = "local"
+        key_id = "local"
+        authenticated = self.api_key is None and not self.tenant_key_auth
+        if self.tenant_key_auth and supplied_key and len(supplied_key) <= 512 and _API_KEY_PATTERN.fullmatch(credential):
+            supplied_hash = hashlib.sha256(supplied_key).hexdigest()
+            for configured_hash, configured_tenant_id, configured_key_id in self.tenant_keys:
+                if hmac.compare_digest(supplied_hash, configured_hash):
+                    tenant_id = configured_tenant_id
+                    key_id = configured_key_id
+                    authenticated = True
+        elif self.api_key is not None and hmac.compare_digest(supplied_key, self.api_key):
+            authenticated = True
+
+        if authenticated:
+            if self.api_key is not None:
+                key_id = "shared"
+            state = dict(scope.get("state", {}))
+            state.update({"tenant_id": tenant_id, "tenant_scoped": self.tenant_key_auth, "api_key_id": key_id})
+            scope["state"] = state
             await self.app(scope, receive, send)
             return
 
@@ -69,3 +105,51 @@ class APIKeyAuthMiddleware:
             headers={"WWW-Authenticate": "Bearer"},
         )
         await response(scope, receive, send)
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate key in tenant key configuration: {key}")
+        result[key] = value
+    return result
+
+
+def _load_tenant_keys(path: Path) -> tuple[tuple[str, str, str], ...]:
+    try:
+        with path.open("rb") as key_file:
+            raw = key_file.read(65_537)
+    except OSError as error:
+        raise ValueError("Unable to read GROUNDED_API_TENANT_KEYS_FILE.") from error
+    if len(raw) > 65_536:
+        raise ValueError("GROUNDED_API_TENANT_KEYS_FILE must not exceed 64 KiB.")
+    try:
+        document = json.loads(raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as error:
+        raise ValueError("GROUNDED_API_TENANT_KEYS_FILE must contain valid JSON without duplicate keys.") from error
+    if (not isinstance(document, dict) or set(document) != {"schema_version", "keys"}
+            or document.get("schema_version") != "1" or not isinstance(document.get("keys"), list)
+            or not document["keys"] or len(document["keys"]) > 1000):
+        raise ValueError("Tenant key configuration must contain schema_version '1' and 1–1000 keys.")
+    keys: list[tuple[str, str, str]] = []
+    seen_ids: set[str] = set()
+    seen_hashes: set[str] = set()
+    for entry in document["keys"]:
+        if not isinstance(entry, dict) or set(entry) != {"key_id", "tenant_id", "token_sha256"}:
+            raise ValueError("Each tenant key must contain exactly key_id, tenant_id, and token_sha256.")
+        key_id = entry["key_id"]
+        tenant_id = entry["tenant_id"]
+        token_hash = entry["token_sha256"]
+        if not isinstance(key_id, str) or not _KEY_ID_PATTERN.fullmatch(key_id):
+            raise ValueError("Tenant key IDs must contain 1–64 letters, digits, underscores, or hyphens.")
+        if not isinstance(tenant_id, str) or not _TENANT_ID_PATTERN.fullmatch(tenant_id):
+            raise ValueError("Tenant IDs must be safe 1–64 character path segments.")
+        if not isinstance(token_hash, str) or not _TOKEN_HASH_PATTERN.fullmatch(token_hash):
+            raise ValueError("Tenant token_sha256 values must be lowercase SHA-256 hex digests.")
+        if key_id in seen_ids or token_hash in seen_hashes:
+            raise ValueError("Tenant key IDs and token hashes must be unique.")
+        seen_ids.add(key_id)
+        seen_hashes.add(token_hash)
+        keys.append((token_hash, tenant_id, key_id))
+    return tuple(keys)
