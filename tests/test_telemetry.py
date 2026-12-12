@@ -7,6 +7,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 import pytest
 
 import grounded.telemetry as telemetry
+from grounded.telemetry import record_batch_item_metrics, record_batch_job_metric, record_batch_lease_metric
 from grounded.api import StrictJSONRoute
 from grounded.request_ids import RequestIDMiddleware
 
@@ -72,6 +73,7 @@ def test_error_span_records_status_without_exception_content() -> None:
 def test_tracing_is_disabled_without_explicit_exporter_or_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", raising=False)
     monkeypatch.delenv("OTEL_METRICS_EXPORTER", raising=False)
     assert telemetry.configure_telemetry(FastAPI()) is None
 
@@ -79,7 +81,23 @@ def test_tracing_is_disabled_without_explicit_exporter_or_endpoint(monkeypatch: 
 def test_tracing_respects_standard_export_disable_setting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318")
     monkeypatch.setenv("OTEL_TRACES_EXPORTER", "none")
+    monkeypatch.setenv("OTEL_METRICS_EXPORTER", "none")
     assert telemetry.configure_telemetry(FastAPI()) is None
+
+
+def test_trace_endpoint_does_not_accidentally_enable_metrics(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", raising=False)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://collector:4318/v1/traces")
+    monkeypatch.setenv("OTEL_TRACES_EXPORTER", "otlp")
+    monkeypatch.setenv("OTEL_METRICS_EXPORTER", "otlp")
+    app = FastAPI()
+    provider = telemetry.configure_telemetry(app)
+    try:
+        assert provider is app.state.grounded_trace_provider
+        assert not hasattr(app.state, "grounded_metric_provider")
+    finally:
+        provider.shutdown()
 
 
 def test_tracing_rejects_invalid_sampling_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,3 +143,42 @@ def test_metrics_are_opt_in_and_exclude_request_content() -> None:
     rendered = repr((count.attributes, duration.attributes))
     for private_value in ("customer-secret", "person@example.com", "private-token", "request.safe-123"):
         assert private_value not in rendered
+
+
+def test_batch_metrics_use_only_bounded_outcome_attributes() -> None:
+    reader = InMemoryMetricReader()
+    app = FastAPI()
+    telemetry.configure_telemetry(app, metric_reader=reader)
+    record_batch_item_metrics(
+        app.state.grounded_batch_item_counter,
+        app.state.grounded_batch_item_duration,
+        "processed",
+        0.25,
+    )
+    record_batch_item_metrics(
+        app.state.grounded_batch_item_counter,
+        app.state.grounded_batch_item_duration,
+        "tenant-acme-private-answer",
+        4.0,
+    )
+    record_batch_job_metric(app.state.grounded_batch_job_counter, "succeeded")
+    record_batch_job_metric(app.state.grounded_batch_job_counter, "batch-id-secret")
+    record_batch_lease_metric(app.state.grounded_batch_lease_counter, "lost")
+    data = reader.get_metrics_data()
+
+    assert data is not None
+    metrics = {
+        metric.name: metric
+        for resource_metrics in data.resource_metrics
+        for scope_metrics in resource_metrics.scope_metrics
+        for metric in scope_metrics.metrics
+    }
+    items = metrics["grounded.batch.items.processed"].data.data_points
+    jobs = metrics["grounded.batch.jobs.completed"].data.data_points
+    leases = metrics["grounded.batch.worker.lease.events"].data.data_points
+    assert len(items) == 1
+    assert items[0].value == 1
+    assert items[0].attributes == {"grounded.batch.item.outcome": "processed"}
+    assert metrics["grounded.batch.items.duration"].data.data_points[0].count == 1
+    assert len(jobs) == 1 and jobs[0].attributes == {"grounded.batch.job.status": "succeeded"}
+    assert len(leases) == 1 and leases[0].attributes == {"grounded.batch.lease.outcome": "lost"}

@@ -49,6 +49,10 @@ async def run() -> None:
             task.cancel()
         if maintenance:
             await asyncio.gather(*maintenance, return_exceptions=True)
+        for provider_name in ("grounded_trace_provider", "grounded_metric_provider"):
+            provider = getattr(api.app.state, provider_name, None)
+            if provider is not None:
+                await asyncio.to_thread(provider.shutdown)
 
 
 def main() -> None:

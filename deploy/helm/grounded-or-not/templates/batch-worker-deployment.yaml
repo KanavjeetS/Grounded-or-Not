@@ -46,6 +46,30 @@ spec:
             capabilities:
               drop: ["ALL"]
           env:
+            - name: OTEL_SERVICE_NAME
+              value: grounded-batch-worker
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.api.telemetry.otlpEndpoint | quote }}
+            - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+              value: {{ .Values.api.telemetry.tracesEndpoint | quote }}
+            - name: OTEL_EXPORTER_OTLP_METRICS_ENDPOINT
+              value: {{ .Values.api.telemetry.metricsEndpoint | quote }}
+            - name: OTEL_TRACES_EXPORTER
+              value: {{ .Values.api.telemetry.tracesExporter | quote }}
+            - name: OTEL_METRICS_EXPORTER
+              value: {{ .Values.api.telemetry.metricsExporter | quote }}
+            - name: OTEL_TRACES_SAMPLER
+              value: {{ .Values.api.telemetry.tracesSampler | quote }}
+            - name: OTEL_TRACES_SAMPLER_ARG
+              value: {{ .Values.api.telemetry.tracesSamplerArg | quote }}
+            {{- if .Values.api.telemetry.existingHeadersSecret.name }}
+            - name: OTEL_EXPORTER_OTLP_HEADERS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.telemetry.existingHeadersSecret.name | quote }}
+                  key: {{ .Values.api.telemetry.existingHeadersSecret.key | quote }}
+                  optional: false
+            {{- end }}
             - name: GROUNDED_POLICY_STORE_DIR
               value: /var/lib/grounded/policies
             {{- if .Values.api.trustedPolicyKeyrings }}

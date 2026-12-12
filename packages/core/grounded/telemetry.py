@@ -14,11 +14,13 @@ def configure_telemetry(app: Any, *, exporter: Any | None = None, metric_reader:
     exports use the standard OTEL_EXPORTER_OTLP_* environment variables. Traces are
     enabled by default when an endpoint is set; metrics require OTEL_METRICS_EXPORTER=otlp.
     """
-    endpoint = os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+    generic_endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+    traces_endpoint = os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") or generic_endpoint
+    metrics_endpoint = os.environ.get("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") or generic_endpoint
     exporter_name = os.environ.get("OTEL_TRACES_EXPORTER", "otlp").lower()
     metrics_name = os.environ.get("OTEL_METRICS_EXPORTER", "none").lower()
-    traces_enabled = exporter is not None or (bool(endpoint) and exporter_name == "otlp")
-    metrics_enabled = metric_reader is not None or (bool(endpoint) and metrics_name == "otlp")
+    traces_enabled = exporter is not None or (bool(traces_endpoint) and exporter_name == "otlp")
+    metrics_enabled = metric_reader is not None or (bool(metrics_endpoint) and metrics_name == "otlp")
     if not traces_enabled and not metrics_enabled:
         return None
     if traces_enabled and exporter is None and exporter_name != "otlp":
@@ -81,6 +83,18 @@ def configure_telemetry(app: Any, *, exporter: Any | None = None, metric_reader:
         )
         app.state.grounded_request_duration = meter.create_histogram(
             "grounded.http.server.request.duration", unit="s", description="API route request duration."
+        )
+        app.state.grounded_batch_item_counter = meter.create_counter(
+            "grounded.batch.items.processed", unit="{item}", description="Batch items processed by outcome."
+        )
+        app.state.grounded_batch_item_duration = meter.create_histogram(
+            "grounded.batch.items.duration", unit="s", description="Batch item processing duration."
+        )
+        app.state.grounded_batch_job_counter = meter.create_counter(
+            "grounded.batch.jobs.completed", unit="{job}", description="Batch jobs reaching a terminal state."
+        )
+        app.state.grounded_batch_lease_counter = meter.create_counter(
+            "grounded.batch.worker.lease.events", unit="{event}", description="Batch worker lease events."
         )
         app.state.grounded_metric_provider = metric_provider
         app.router.on_shutdown.append(metric_provider.shutdown)
@@ -170,3 +184,31 @@ def record_http_metrics(
     }
     counter.add(1, attributes)
     duration_histogram.record(duration_seconds, attributes)
+
+
+def record_batch_item_metrics(
+    counter: Any | None,
+    duration_histogram: Any | None,
+    outcome: str,
+    duration_seconds: float,
+) -> None:
+    """Record a batch item using one of a fixed set of safe outcome labels."""
+    if outcome not in {"processed", "rejected", "failed"} or counter is None or duration_histogram is None:
+        return
+    attributes = {"grounded.batch.item.outcome": outcome}
+    counter.add(1, attributes)
+    duration_histogram.record(duration_seconds, attributes)
+
+
+def record_batch_job_metric(counter: Any | None, status: str) -> None:
+    """Record a terminal batch status with bounded cardinality."""
+    if status not in {"succeeded", "completed_with_errors", "cancelled"} or counter is None:
+        return
+    counter.add(1, {"grounded.batch.job.status": status})
+
+
+def record_batch_lease_metric(counter: Any | None, outcome: str) -> None:
+    """Record lease events without worker, tenant, or batch identifiers."""
+    if outcome not in {"renewed", "lost", "error"} or counter is None:
+        return
+    counter.add(1, {"grounded.batch.lease.outcome": outcome})

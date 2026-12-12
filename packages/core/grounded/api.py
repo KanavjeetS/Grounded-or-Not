@@ -57,7 +57,15 @@ from grounded.request_idempotency import RequestIdempotencyMiddleware, configure
 from grounded.request_ids import RequestIDMiddleware
 from grounded.response_security import NoStoreMiddleware
 from grounded.request_auth import APIKeyAuthMiddleware
-from grounded.telemetry import configure_telemetry, end_request_span, record_http_metrics, start_request_span
+from grounded.telemetry import (
+    configure_telemetry,
+    end_request_span,
+    record_batch_item_metrics,
+    record_batch_job_metric,
+    record_batch_lease_metric,
+    record_http_metrics,
+    start_request_span,
+)
 from grounded.telemetry import pipeline_stage
 from grounded import batch_jobs, batch_webhooks
 from grounded.guardrail import decide_delivery
@@ -506,8 +514,11 @@ async def _renew_batch_lease(batch_id: str, tenant_id: str, worker_id: str) -> N
         await asyncio.sleep(interval)
         try:
             if not await asyncio.to_thread(batch_jobs.heartbeat_batch, batch_id, tenant_id, worker_id):
+                record_batch_lease_metric(getattr(app.state, "grounded_batch_lease_counter", None), "lost")
                 return
+            record_batch_lease_metric(getattr(app.state, "grounded_batch_lease_counter", None), "renewed")
         except batch_jobs.BatchStoreError as error:
+            record_batch_lease_metric(getattr(app.state, "grounded_batch_lease_counter", None), "error")
             logger.error("Durable batch worker lease failed (%s).", type(error).__name__)
 
 
@@ -537,11 +548,14 @@ async def _run_verification_batch(
             lease_task = asyncio.create_task(_renew_batch_lease(batch_id, tenant_id, owner))
             cancelled = await asyncio.to_thread(batch_jobs.batch_cancel_requested, batch_id, tenant_id)
             if cancelled:
-                await asyncio.to_thread(batch_jobs.finish_batch, batch_id, tenant_id, worker_id=owner)
+                status = await asyncio.to_thread(batch_jobs.finish_batch, batch_id, tenant_id, worker_id=owner)
+                record_batch_job_metric(getattr(app.state, "grounded_batch_job_counter", None), status)
                 return
             item = await asyncio.to_thread(batch_jobs.claim_next_item, batch_id, tenant_id, worker_id=owner)
             if item is not None:
                 ordinal, request_json = item
+                item_started = perf_counter()
+                outcome = "processed"
                 try:
                     report = await asyncio.to_thread(_verify_batch_item, request_json)
                     result_json = json.dumps(report, ensure_ascii=False, separators=(",", ":"))
@@ -550,17 +564,28 @@ async def _run_verification_batch(
                         result_json=result_json, error_code=None, worker_id=owner,
                     )
                 except HTTPException as error:
+                    outcome = "rejected"
                     await asyncio.to_thread(
                         batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
                         result_json=None, error_code=f"request_rejected_{error.status_code}", worker_id=owner,
                     )
                 except Exception:
+                    outcome = "failed"
                     logger.warning("Verification failed for one durable batch item.")
                     await asyncio.to_thread(
                         batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
                         result_json=None, error_code="verification_failed", worker_id=owner,
                     )
+                finally:
+                    record_batch_item_metrics(
+                        getattr(app.state, "grounded_batch_item_counter", None),
+                        getattr(app.state, "grounded_batch_item_duration", None),
+                        outcome,
+                        perf_counter() - item_started,
+                    )
             status = await asyncio.to_thread(batch_jobs.finish_batch, batch_id, tenant_id, worker_id=owner)
+            if status in {"succeeded", "completed_with_errors", "cancelled"}:
+                record_batch_job_metric(getattr(app.state, "grounded_batch_job_counter", None), status)
             if status == "queued":
                 task = asyncio.current_task()
                 if task is not None:

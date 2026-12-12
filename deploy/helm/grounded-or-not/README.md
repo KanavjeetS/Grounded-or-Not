@@ -17,6 +17,8 @@ For a private registry, create an `imagePullSecret` in the release namespace and
 
 ## Install
 
+API and external worker telemetry is opt-in through `api.telemetry`. Set `tracesExporter: none` and `metricsExporter: none` to disable both signals. When enabling OTLP, configure `otlpEndpoint` or the signal-specific endpoint (`tracesEndpoint` / `metricsEndpoint`). Metrics include HTTP request counts and duration plus batch item counts and durations, terminal job states, and lease events. Attributes use only route templates, HTTP status codes, and fixed outcome labels; they do not contain tenant, batch, or answer identifiers. Store collector credentials as a Kubernetes Secret and set `api.telemetry.existingHeadersSecret.name` plus its key to expose the standard `OTEL_EXPORTER_OTLP_HEADERS` value to both services.
+
 Create the namespace, a Kubernetes Secret containing a 32–512 character URL-safe API key under key `api-key`, and (if using Ingress) a TLS Secret. Do not put secret values in Helm values, command-line `--set` arguments, or source control. Set the secret's name in `api.existingApiKeySecret.name`.
 
 Example `site-values.yaml`:

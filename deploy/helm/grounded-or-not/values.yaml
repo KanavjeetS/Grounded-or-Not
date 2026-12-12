@@ -12,6 +12,17 @@ api:
   maxRequestBytes: 16777216
   policyStoreLockTimeoutSeconds: 5
   policyStoreRestoreDir: /var/lib/grounded/policy-recovery
+  telemetry:
+    otlpEndpoint: ""
+    tracesEndpoint: ""
+    metricsEndpoint: ""
+    existingHeadersSecret:
+      name: ""
+      key: otel-headers
+    tracesExporter: none
+    metricsExporter: none
+    tracesSampler: parentbased_always_on
+    tracesSamplerArg: "1.0"
   embeddingModel:
     enabled: false
     existingClaim: ""

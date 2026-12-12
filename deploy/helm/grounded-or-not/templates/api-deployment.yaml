@@ -7,6 +7,18 @@
 {{- if or (lt (int .Values.api.quota.windowSeconds) 1) (gt (int .Values.api.quota.windowSeconds) 86400) -}}
 {{- fail "api.quota.windowSeconds must be between 1 and 86400" -}}
 {{- end -}}
+{{- if not (has .Values.api.telemetry.tracesExporter (list "otlp" "none")) -}}
+{{- fail "api.telemetry.tracesExporter must be otlp or none" -}}
+{{- end -}}
+{{- if not (has .Values.api.telemetry.metricsExporter (list "otlp" "none")) -}}
+{{- fail "api.telemetry.metricsExporter must be otlp or none" -}}
+{{- end -}}
+{{- if and (eq .Values.api.telemetry.tracesExporter "otlp") (empty .Values.api.telemetry.tracesEndpoint) (empty .Values.api.telemetry.otlpEndpoint) -}}
+{{- fail "api.telemetry.otlpEndpoint or tracesEndpoint is required when tracesExporter is otlp" -}}
+{{- end -}}
+{{- if and (eq .Values.api.telemetry.metricsExporter "otlp") (empty .Values.api.telemetry.metricsEndpoint) (empty .Values.api.telemetry.otlpEndpoint) -}}
+{{- fail "api.telemetry.otlpEndpoint or metricsEndpoint is required when metricsExporter is otlp" -}}
+{{- end -}}
 {{- $restorePath := clean .Values.api.policyStoreRestoreDir -}}
 {{- if not (hasPrefix "/" $restorePath) -}}
 {{- fail "api.policyStoreRestoreDir must be an absolute path" -}}
@@ -145,6 +157,30 @@ spec:
               containerPort: {{ .Values.api.port }}
               protocol: TCP
           env:
+            - name: OTEL_SERVICE_NAME
+              value: grounded-api
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.api.telemetry.otlpEndpoint | quote }}
+            - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+              value: {{ .Values.api.telemetry.tracesEndpoint | quote }}
+            - name: OTEL_EXPORTER_OTLP_METRICS_ENDPOINT
+              value: {{ .Values.api.telemetry.metricsEndpoint | quote }}
+            - name: OTEL_TRACES_EXPORTER
+              value: {{ .Values.api.telemetry.tracesExporter | quote }}
+            - name: OTEL_METRICS_EXPORTER
+              value: {{ .Values.api.telemetry.metricsExporter | quote }}
+            - name: OTEL_TRACES_SAMPLER
+              value: {{ .Values.api.telemetry.tracesSampler | quote }}
+            - name: OTEL_TRACES_SAMPLER_ARG
+              value: {{ .Values.api.telemetry.tracesSamplerArg | quote }}
+            {{- if .Values.api.telemetry.existingHeadersSecret.name }}
+            - name: OTEL_EXPORTER_OTLP_HEADERS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.telemetry.existingHeadersSecret.name | quote }}
+                  key: {{ .Values.api.telemetry.existingHeadersSecret.key | quote }}
+                  optional: false
+            {{- end }}
             - name: GROUNDED_POLICY_STORE_DIR
               value: /var/lib/grounded/policies
             {{- if .Values.api.trustedPolicyKeyrings }}
