@@ -1,4 +1,4 @@
-{{- if .Values.api.batchJobs.enabled }}
+{{- if and .Values.api.batchJobs.enabled (not .Values.api.batchJobs.database.existingSecret.name) }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

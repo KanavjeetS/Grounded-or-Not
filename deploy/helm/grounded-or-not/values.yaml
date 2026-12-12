@@ -26,6 +26,11 @@ api:
   batchJobs:
     enabled: false
     retentionDays: 14
+    database:
+      existingSecret:
+        name: ""
+        runtimeUrlKey: database-url
+        workerUrlKey: worker-database-url
     webhooks:
       existingSecret:
         name: ""

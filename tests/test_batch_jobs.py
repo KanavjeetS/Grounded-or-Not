@@ -10,6 +10,9 @@ from grounded import batch_jobs
 
 @pytest.fixture
 def isolated_batch_store(tmp_path, monkeypatch):
+    monkeypatch.delenv("GROUNDED_BATCH_DATABASE_URL", raising=False)
+    monkeypatch.delenv("GROUNDED_BATCH_WORKER_DATABASE_URL", raising=False)
+    monkeypatch.delenv("GROUNDED_BATCH_MIGRATION_DATABASE_URL", raising=False)
     monkeypatch.setenv("GROUNDED_BATCH_STORE_DIR", str(tmp_path / "batches"))
     monkeypatch.delenv("GROUNDED_BATCH_RETENTION_DAYS", raising=False)
     batch_jobs.set_webhook_tenants(set())

@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from filelock import FileLock, Timeout as FileLockTimeout
@@ -35,6 +35,7 @@ CREATE INDEX IF NOT EXISTS verification_batches_tenant_created
 CREATE INDEX IF NOT EXISTS verification_batches_completed
     ON verification_batches(completed_at);
 CREATE TABLE IF NOT EXISTS verification_batch_items (
+    tenant_id TEXT NOT NULL,
     batch_id TEXT NOT NULL REFERENCES verification_batches(batch_id) ON DELETE CASCADE,
     ordinal INTEGER NOT NULL CHECK(ordinal > 0),
     status TEXT NOT NULL CHECK(status IN ('queued', 'running', 'succeeded', 'failed')),
@@ -223,7 +224,14 @@ def retention_days() -> int:
     return days
 
 
-def _connect() -> sqlite3.Connection:
+def _connect(tenant_id: str | None = None) -> sqlite3.Connection:
+    if os.environ.get("GROUNDED_BATCH_DATABASE_URL", "").strip():
+        try:
+            from grounded.batch_postgres import connect
+
+            return cast(sqlite3.Connection, connect(tenant_id))
+        except (ImportError, RuntimeError) as error:
+            raise BatchStoreError("The PostgreSQL batch store could not be opened.") from error
     database = _database_path()
     connection: sqlite3.Connection | None = None
     try:
@@ -244,6 +252,16 @@ def _connect() -> sqlite3.Connection:
                     connection.execute("ALTER TABLE verification_batches ADD COLUMN idempotency_key_hash TEXT")
                 if "request_hash" not in columns:
                     connection.execute("ALTER TABLE verification_batches ADD COLUMN request_hash TEXT")
+                item_columns = {
+                    str(row["name"]) for row in connection.execute("PRAGMA table_info(verification_batch_items)")
+                }
+                if "tenant_id" not in item_columns:
+                    connection.execute("ALTER TABLE verification_batch_items ADD COLUMN tenant_id TEXT")
+                    connection.execute(
+                        "UPDATE verification_batch_items SET tenant_id = ("
+                        "SELECT tenant_id FROM verification_batches "
+                        "WHERE verification_batches.batch_id = verification_batch_items.batch_id)",
+                    )
                 connection.execute(
                     "CREATE UNIQUE INDEX IF NOT EXISTS verification_batches_idempotency "
                     "ON verification_batches(tenant_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL",
@@ -328,7 +346,7 @@ def create_batch(
         raise ValueError("Batch idempotency hashes must be lowercase SHA-256 digests.")
     batch_id = uuid4().hex
     timestamp = _now()
-    connection = _connect()
+    connection = _connect(tenant_id)
     try:
         if _purge_expired(connection, retention_days()) > 0:
             _reclaim_deleted_storage(connection)
@@ -372,9 +390,9 @@ def create_batch(
             (batch_id, tenant_id, len(requests), timestamp, timestamp, idempotency_key_hash, request_hash),
         )
         connection.executemany(
-            "INSERT INTO verification_batch_items(batch_id, ordinal, status, request_json, updated_at) "
-            "VALUES (?, ?, 'queued', ?, ?)",
-            [(batch_id, index, value, timestamp) for index, value in enumerate(requests, start=1)],
+            "INSERT INTO verification_batch_items(tenant_id, batch_id, ordinal, status, request_json, updated_at) "
+            "VALUES (?, ?, ?, 'queued', ?, ?)",
+            [(tenant_id, batch_id, index, value, timestamp) for index, value in enumerate(requests, start=1)],
         )
         connection.commit()
         return batch_id
@@ -427,7 +445,7 @@ def recover_pending_batches() -> list[tuple[str, str]]:
 def claim_next_item(batch_id: str, tenant_id: str) -> tuple[int, str] | None:
     _validate_batch_id(batch_id)
     _validate_owner(tenant_id)
-    connection = _connect()
+    connection = _connect(tenant_id)
     try:
         connection.execute("BEGIN IMMEDIATE")
         batch = connection.execute(
@@ -466,7 +484,7 @@ def claim_next_item(batch_id: str, tenant_id: str) -> tuple[int, str] | None:
 def start_batch(batch_id: str, tenant_id: str) -> bool:
     _validate_batch_id(batch_id)
     _validate_owner(tenant_id)
-    connection = _connect()
+    connection = _connect(tenant_id)
     try:
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
@@ -503,7 +521,7 @@ def start_batch(batch_id: str, tenant_id: str) -> bool:
 def batch_cancel_requested(batch_id: str, tenant_id: str) -> bool:
     _validate_batch_id(batch_id)
     _validate_owner(tenant_id)
-    connection = _connect()
+    connection = _connect(tenant_id)
     try:
         row = connection.execute(
             "SELECT cancel_requested FROM verification_batches WHERE batch_id = ? AND tenant_id = ?",
@@ -527,7 +545,7 @@ def record_item_result(
     _validate_batch_id(batch_id)
     _validate_owner(tenant_id)
     status = "succeeded" if result_json is not None else "failed"
-    connection = _connect()
+    connection = _connect(tenant_id)
     try:
         cursor = connection.execute(
             "UPDATE verification_batch_items SET status = ?, result_json = ?, error_code = ?, updated_at = ? "
@@ -546,7 +564,7 @@ def record_item_result(
 def finish_batch(batch_id: str, tenant_id: str) -> str:
     _validate_batch_id(batch_id)
     _validate_owner(tenant_id)
-    connection = _connect()
+    connection = _connect(tenant_id)
     try:
         connection.execute("BEGIN IMMEDIATE")
         batch = connection.execute(
@@ -590,7 +608,7 @@ def finish_batch(batch_id: str, tenant_id: str) -> str:
 def delete_batch(batch_id: str, tenant_id: str) -> bool | None:
     _validate_batch_id(batch_id)
     _validate_owner(tenant_id)
-    connection = _connect()
+    connection = _connect(tenant_id)
     try:
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
@@ -620,7 +638,7 @@ def delete_batch(batch_id: str, tenant_id: str) -> bool | None:
 def cancel_batch(batch_id: str, tenant_id: str) -> dict[str, Any] | None:
     _validate_batch_id(batch_id)
     _validate_owner(tenant_id)
-    connection = _connect()
+    connection = _connect(tenant_id)
     try:
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
@@ -658,7 +676,7 @@ def cancel_batch(batch_id: str, tenant_id: str) -> dict[str, Any] | None:
 def get_batch(batch_id: str, tenant_id: str) -> dict[str, Any] | None:
     _validate_batch_id(batch_id)
     _validate_owner(tenant_id)
-    connection = _connect()
+    connection = _connect(tenant_id)
     try:
         row = connection.execute(
             "SELECT batch_id, status, total, cancel_requested, created_at, updated_at, completed_at "
@@ -697,7 +715,7 @@ def get_batch(batch_id: str, tenant_id: str) -> dict[str, Any] | None:
 
 def list_batches(tenant_id: str, *, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
     _validate_owner(tenant_id)
-    connection = _connect()
+    connection = _connect(tenant_id)
     try:
         rows = connection.execute(
             "SELECT batch_id FROM verification_batches WHERE tenant_id = ? "
@@ -714,7 +732,7 @@ def list_batches(tenant_id: str, *, limit: int = 50, offset: int = 0) -> list[di
 def batch_items(batch_id: str, tenant_id: str, *, limit: int = 20, offset: int = 0) -> list[dict[str, Any]] | None:
     _validate_batch_id(batch_id)
     _validate_owner(tenant_id)
-    connection = _connect()
+    connection = _connect(tenant_id)
     try:
         exists = connection.execute(
             "SELECT 1 FROM verification_batches WHERE batch_id = ? AND tenant_id = ?",

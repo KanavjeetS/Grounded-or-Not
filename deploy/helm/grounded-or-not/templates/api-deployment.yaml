@@ -66,8 +66,11 @@
 {{- if or (lt (int .Values.api.batchJobs.retentionDays) 1) (gt (int .Values.api.batchJobs.retentionDays) 365) -}}
 {{- fail "api.batchJobs.retentionDays must be between 1 and 365" -}}
 {{- end -}}
-{{- if or (empty .Values.api.batchJobs.persistence.accessModes) (empty .Values.api.batchJobs.persistence.size) -}}
+{{- if and .Values.api.batchJobs.enabled (empty .Values.api.batchJobs.database.existingSecret.name) (or (empty .Values.api.batchJobs.persistence.accessModes) (empty .Values.api.batchJobs.persistence.size)) -}}
 {{- fail "api.batchJobs.persistence requires accessModes and a storage size" -}}
+{{- end -}}
+{{- if and .Values.api.batchJobs.database.existingSecret.name (not .Values.api.batchJobs.enabled) -}}
+{{- fail "api.batchJobs.enabled is required when a PostgreSQL batch secret is configured" -}}
 {{- end -}}
 {{- if and .Values.api.batchJobs.webhooks.existingSecret.name (not .Values.api.batchJobs.enabled) -}}
 {{- fail "api.batchJobs.enabled is required when batch webhook delivery is configured" -}}
@@ -145,8 +148,21 @@ spec:
               value: {{ .Values.api.rerankerModel.modelPath | quote }}
             {{- end }}
             {{- if .Values.api.batchJobs.enabled }}
+            {{- if .Values.api.batchJobs.database.existingSecret.name }}
+            - name: GROUNDED_BATCH_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.batchJobs.database.existingSecret.name | quote }}
+                  key: {{ .Values.api.batchJobs.database.existingSecret.runtimeUrlKey | quote }}
+            - name: GROUNDED_BATCH_WORKER_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.batchJobs.database.existingSecret.name | quote }}
+                  key: {{ .Values.api.batchJobs.database.existingSecret.workerUrlKey | quote }}
+            {{- else }}
             - name: GROUNDED_BATCH_STORE_DIR
               value: /var/lib/grounded-batches
+            {{- end }}
             - name: GROUNDED_BATCH_RETENTION_DAYS
               value: {{ .Values.api.batchJobs.retentionDays | quote }}
             {{- if .Values.api.batchJobs.webhooks.existingSecret.name }}
@@ -253,7 +269,7 @@ spec:
               mountPath: /var/lib/grounded/keyrings
               readOnly: true
             {{- end }}
-            {{- if .Values.api.batchJobs.enabled }}
+            {{- if and .Values.api.batchJobs.enabled (not .Values.api.batchJobs.database.existingSecret.name) }}
             - name: batch-store
               mountPath: /var/lib/grounded-batches
             {{- end }}
@@ -296,7 +312,7 @@ spec:
                       mode: 0440
               {{- end }}
         {{- end }}
-        {{- if .Values.api.batchJobs.enabled }}
+        {{- if and .Values.api.batchJobs.enabled (not .Values.api.batchJobs.database.existingSecret.name) }}
         - name: batch-store
           persistentVolumeClaim:
             claimName: {{ include "grounded-or-not.fullname" . }}-batches
