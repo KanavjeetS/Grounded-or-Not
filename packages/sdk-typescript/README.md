@@ -33,6 +33,8 @@ Policy signing helpers expose the signed publication workflow without handling p
 
 The policy-store methods expose the configured local history: `installPolicyPublication`, `inspectPolicyStore`, `activatePolicyPublication`, `resolvePolicyPublication`, and `diagnosePublishedClaim`. They validate object responses and the publication hash input. This store is single-tenant on the API host; the methods do not provide tenant identity or remote-store isolation.
 
+`evaluateSuite(suiteYaml, gatesYaml?)` submits YAML benchmark and optional gate definitions to `/v1/eval`. The output is descriptive evaluation data; callers still need representative, adjudicated held-out labels and approved release gates before using it as production evidence.
+
 The client accepts custom headers for use behind an authenticated gateway or the API's optional `GROUNDED_API_KEY` bearer-key guard. Verification requests are not retried automatically because the endpoint does not yet define idempotency keys. Callers can pass an `AbortSignal` per request and configure an overall timeout.
 
 ## Build and package

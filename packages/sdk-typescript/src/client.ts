@@ -159,6 +159,22 @@ export class GroundedClient {
     return body as GroundedActionAnalysisResponse;
   }
 
+  async evaluateSuite(
+    suiteYaml: string,
+    gatesYaml?: string,
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    if (!suiteYaml.trim() || suiteYaml.length > 2_000_000) {
+      throw new GroundedContractError('suiteYaml must be a non-empty string of at most 2,000,000 characters');
+    }
+    if (gatesYaml !== undefined && (!gatesYaml.trim() || gatesYaml.length > 100_000)) {
+      throw new GroundedContractError('gatesYaml must be a non-empty string of at most 100,000 characters');
+    }
+    return asRecord(await this.send('/v1/eval', {
+      suite: suiteYaml, ...(gatesYaml === undefined ? {} : { gates: gatesYaml }),
+    }, options), 'Evaluation response');
+  }
+
   async prepareApprovalMessage(
     snapshot: Record<string, unknown>,
     rules: Record<string, unknown>,

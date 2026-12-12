@@ -145,6 +145,17 @@ def _action_analysis_payload(request: GroundedActionAnalysisRequest | Mapping[st
     return validate_action_analysis_request(dict(request))
 
 
+def _evaluation_payload(suite_yaml: str, gates_yaml: str | None) -> dict[str, str]:
+    if not isinstance(suite_yaml, str) or not suite_yaml.strip() or len(suite_yaml) > 2_000_000:
+        raise ValueError("suite_yaml must be a non-empty string of at most 2,000,000 characters.")
+    payload = {"suite": suite_yaml}
+    if gates_yaml is not None:
+        if not isinstance(gates_yaml, str) or not gates_yaml.strip() or len(gates_yaml) > 100_000:
+            raise ValueError("gates_yaml must be a non-empty string of at most 100,000 characters.")
+        payload["gates"] = gates_yaml
+    return payload
+
+
 def _parse_action_analysis(response: Any) -> dict[str, Any]:
     _raise_for_status(response)
     try:
@@ -302,6 +313,14 @@ class GroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_action_analysis(response)
+
+    def evaluate_suite(self, suite_yaml: str, *, gates_yaml: str | None = None) -> dict[str, Any]:
+        """Evaluate a YAML suite through the API; metrics are descriptive, not release evidence by themselves."""
+        try:
+            response = self._http.post("v1/eval", json=_evaluation_payload(suite_yaml, gates_yaml))
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/eval")
 
     def prepare_approval_message(
         self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], *, as_of: str | None = None,
@@ -524,6 +543,14 @@ class AsyncGroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_action_analysis(response)
+
+    async def evaluate_suite(self, suite_yaml: str, *, gates_yaml: str | None = None) -> dict[str, Any]:
+        """Evaluate a YAML suite through the API; metrics are descriptive, not release evidence by themselves."""
+        try:
+            response = await self._http.post("v1/eval", json=_evaluation_payload(suite_yaml, gates_yaml))
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/eval")
 
     async def prepare_approval_message(
         self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], *, as_of: str | None = None,
