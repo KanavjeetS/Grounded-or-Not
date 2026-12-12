@@ -15,6 +15,9 @@ from urllib.parse import urlsplit
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
+from starlette.datastructures import FormData, UploadFile
+from starlette.formparsers import MultiPartException
+from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -26,7 +29,6 @@ _IDEMPOTENT_ROUTES = frozenset({
 _BATCH_MUTATION_ROUTE = re.compile(r"(?:POST /v1/batches/[0-9a-f]{32}/cancel|DELETE /v1/batches/[0-9a-f]{32})\Z")
 _KEY_PATTERN = re.compile(r"[A-Za-z0-9._~-]{1,128}\Z")
 _KEY_PREFIX_PATTERN = re.compile(r"[A-Za-z0-9:_-]{1,128}\Z")
-_MULTIPART_BOUNDARY = re.compile(rb"(?:^|;)\s*boundary=(?:\"([^\"]+)\"|([^;\s]+))", re.IGNORECASE)
 _MAX_CACHED_RESPONSE_BYTES = 1024 * 1024
 _PENDING_LEASE_SECONDS = 300
 _PENDING_RENEW_INTERVAL_SECONDS = 60
@@ -52,6 +54,45 @@ local record = cjson.decode(current)
 if record.owner ~= ARGV[1] then return 0 end
 return redis.call('DEL', KEYS[1])
 """
+
+
+async def _batch_request_body(scope: Scope, body: bytes) -> bytes:
+    """Hash parsed multipart fields so random boundaries do not affect retries."""
+    sent = False
+
+    async def replay_receive() -> Message:
+        nonlocal sent
+        if sent:
+            return {"type": "http.request", "body": b"", "more_body": False}
+        sent = True
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    form: FormData | None = None
+    try:
+        form = await Request(scope, replay_receive).form()
+        parts: list[dict[str, str | int]] = []
+        for name, value in form.multi_items():
+            if isinstance(value, UploadFile):
+                content_hash = hashlib.sha256()
+                content_size = 0
+                while chunk := await value.read(1024 * 1024):
+                    content_hash.update(chunk)
+                    content_size += len(chunk)
+                parts.append({
+                    "name": name, "filename": value.filename or "",
+                    "size": content_size, "sha256": content_hash.hexdigest(),
+                })
+            else:
+                parts.append({"name": name, "value": str(value)})
+        return json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    except (MultiPartException, ValueError, UnicodeError, OSError):
+        # Let FastAPI return its validation error; invalid uploads use exact bytes.
+        return body
+    finally:
+        if form is not None:
+            await form.close()
+
+
 def configured_idempotency() -> tuple[str, int, str] | None:
     """Return optional shared backend settings for idempotent writes."""
     redis_url = os.environ.get("GROUNDED_API_IDEMPOTENCY_REDIS_URL", "").strip()
@@ -146,10 +187,8 @@ class RequestIdempotencyMiddleware:
         if scope["path"] == "/v1/batches":
             content_types = [value for name, value in scope.get("headers", []) if name.lower() == b"content-type"]
             if len(content_types) == 1:
-                match = _MULTIPART_BOUNDARY.search(content_types[0])
-                boundary = (match.group(1) or match.group(2)) if match else None
-                if boundary and 1 <= len(boundary) <= 70:
-                    normalized_body = body_bytes.replace(boundary, b"grounded-idempotency-boundary")
+                if content_types[0].lower().startswith(b"multipart/form-data"):
+                    normalized_body = await _batch_request_body(scope, body_bytes)
         request_hash = hashlib.sha256(
             b"\0".join((scope["method"].encode(), scope["path"].encode(), scope.get("query_string", b""), normalized_body))
         ).hexdigest()
