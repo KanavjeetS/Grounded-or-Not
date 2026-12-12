@@ -26,7 +26,7 @@ class _Row(dict[str, Any]):
 
 
 def _row_factory(cursor: Any) -> Any:
-    names = [column.name for column in cursor.description]
+    names = [] if cursor.description is None else [column.name for column in cursor.description]
 
     def make_row(values: Sequence[Any]) -> _Row:
         return _Row(zip(names, values, strict=True))
