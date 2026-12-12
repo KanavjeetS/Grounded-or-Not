@@ -48,6 +48,8 @@ def runtime_health() -> dict[str, Any]:
         "policy_store": store_status,
         "factcg_model": _model_status("GROUNDED_FACTCG_MODEL_DIR"),
         "nli_model": _model_status("GROUNDED_NLI_MODEL_DIR"),
+        "qwen3_embedding_model": _model_status("GROUNDED_EMBEDDING_MODEL_DIR"),
+        "qwen3_reranker_model": _model_status("GROUNDED_RERANKER_MODEL_DIR"),
         "tier_a_parser_package": "available" if importlib.util.find_spec("spacy") else "not_installed",
     }
     return {
@@ -59,7 +61,13 @@ def runtime_health() -> dict[str, Any]:
         "verification": {
             "mode": "conservative_provisional",
             "automatic_verdicts": False,
-            "reason": "The current verifier abstains pending semantic policy binding and evidence verification.",
+            "limited_automatic_verdicts": True,
+            "automatic_verdict_scope": ["exact_policy_echo_v1", "exact_duration_subset_v1"],
+            "reason": (
+                "Only exact policy echoes and one narrowly constrained anchored-duration subset rule can emit "
+                "automatic verdicts. Other factual claims abstain because semantic policy binding and evidence "
+                "verification are unavailable; this provisional behavior is not production-qualified."
+            ),
         },
         "checks": checks,
         "optional_integrations": optional,
