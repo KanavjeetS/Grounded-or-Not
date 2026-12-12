@@ -1,29 +1,7 @@
 import React, { useState } from 'react';
 import { apiFetch } from './api';
-
-type Metrics = { evaluated_answers: number; answer_accuracy: number | null; abstention_rate: number | null; automatic_coverage: number | null; explicit_material_labels: number; material_label_coverage: number | null; material_violation_answers: number; unsafe_passes: number; unsafe_pass_rate: number | null; unsafe_pass_upper_95: number | null };
-type ClaimMetrics = {
-  annotated_cases: number; claim_annotation_coverage: number | null; expected_claims: number; reported_claims: number;
-  matched_claim_spans: number; missing_claims: number; extra_claims: number;
-  claim_span_precision: number | null; claim_span_recall: number | null; claim_label_accuracy: number | null;
-  explicit_material_claim_labels: number; material_claim_label_coverage: number | null; material_claims: number;
-  material_claim_precision: number | null; material_claim_recall: number | null;
-  per_label: Record<string, { precision: number | null; recall: number | null; recall_ci_95: [number, number] | null; f1: number | null }>;
-  material_claim_recall_ci_95: [number, number] | null;
-};
-type Evaluation = {
-  suite: string;
-  suite_sha256?: string;
-  verifier_pipeline?: string;
-  label_provenance?: { dataset_id: string; split: string; adjudication_artifact_sha256: string; reviewed_claims: number; answer_labels_included: boolean; reviewed_answers?: number };
-  statistical_scope: string;
-  metrics: Metrics;
-  domains: Record<string, Metrics>;
-  claim_metrics: ClaimMetrics | null;
-  claim_metrics_by_domain: Record<string, ClaimMetrics | null>;
-  cases: { id: string; status: string; evaluation_scope?: string; expected_answer?: string; actual_answer?: string; reasons: string[] }[];
-  gates?: { gate: string; threshold: number | string | boolean; measured: number | string | boolean | null; passed: boolean; reason?: string }[];
-};
+import { parseEvaluationResponse } from './contracts/evaluation-response';
+import type { GroundedOrNotEvaluationResponse as Evaluation } from './contracts/evaluation-response.generated';
 
 function percent(value: number | null) {
   return value === null ? '—' : `${(value * 100).toFixed(1)}%`;
@@ -64,7 +42,7 @@ export default function EvaluationPanel() {
       });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'The evaluation request is invalid.');
-      setResult(body);
+      setResult(parseEvaluationResponse(body));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to run evaluation.');
     } finally {

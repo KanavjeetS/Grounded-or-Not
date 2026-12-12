@@ -7,17 +7,20 @@ import actionAnalysisRequestSchema from './contracts/action-analysis-request.sch
 import actionAnalysisResponseSchema from './contracts/action-analysis-response.schema.json' with { type: 'json' };
 import policyTestRunSchema from './contracts/policy-test-run.schema.json' with { type: 'json' };
 import policyTestsRunRequestSchema from './contracts/policy-tests-run-request.schema.json' with { type: 'json' };
+import evaluationResponseSchema from './contracts/evaluation-response.schema.json' with { type: 'json' };
 import type { GroundedVerificationRequest } from './contracts/request.generated.js';
 import type { GroundedVerificationReport } from './contracts/report.generated.js';
 import type { GroundedDraftActionAnalysisRequest } from './contracts/action-analysis-request.generated.js';
 import type { GroundedDraftActionAnalysisResponse as ActionAnalysisResponse } from './contracts/action-analysis-response.generated.js';
 import type { ReviewedStructuredPolicyTestRun } from './contracts/policy-test-run.generated.js';
+import type { GroundedOrNotEvaluationResponse } from './contracts/evaluation-response.generated.js';
 
 export type { GroundedVerificationRequest } from './contracts/request.generated.js';
 export type { GroundedVerificationReport } from './contracts/report.generated.js';
 export type GroundedActionAnalysisRequest = GroundedDraftActionAnalysisRequest;
 export type GroundedActionAnalysisResponse = ActionAnalysisResponse;
 export type GroundedPolicyTestRun = ReviewedStructuredPolicyTestRun;
+export type { GroundedOrNotEvaluationResponse } from './contracts/evaluation-response.generated.js';
 
 export class GroundedAPIError extends Error {
   readonly statusCode: number;
@@ -207,6 +210,7 @@ const validateActionAnalysisRequest: ValidateFunction = ajv.compile(actionAnalys
 const validateActionAnalysisResponse: ValidateFunction = ajv.compile(actionAnalysisResponseSchema);
 const validatePolicyTestRun: ValidateFunction = ajv.compile(policyTestRunSchema);
 const validatePolicyTestsRunRequest: ValidateFunction = ajv.compile(policyTestsRunRequestSchema);
+const validateEvaluationResponse: ValidateFunction = ajv.compile(evaluationResponseSchema);
 
 function contractError(label: string, validate: ValidateFunction): GroundedContractError {
   const first = validate.errors?.[0];
@@ -329,16 +333,18 @@ export class GroundedClient {
     suiteYaml: string,
     gatesYaml?: string,
     options: RequestOptions = {},
-  ): Promise<Record<string, unknown>> {
+  ): Promise<GroundedOrNotEvaluationResponse> {
     if (!suiteYaml.trim() || suiteYaml.length > 2_000_000) {
       throw new GroundedContractError('suiteYaml must be a non-empty string of at most 2,000,000 characters');
     }
     if (gatesYaml !== undefined && (!gatesYaml.trim() || gatesYaml.length > 100_000)) {
       throw new GroundedContractError('gatesYaml must be a non-empty string of at most 100,000 characters');
     }
-    return asRecord(await this.send('/v1/eval', {
+    const body = await this.send('/v1/eval', {
       suite: suiteYaml, ...(gatesYaml === undefined ? {} : { gates: gatesYaml }),
-    }, options), 'Evaluation response');
+    }, options);
+    if (!validateEvaluationResponse(body)) throw contractError('Evaluation response', validateEvaluationResponse);
+    return body as GroundedOrNotEvaluationResponse;
   }
 
   async reviewSnapshot(

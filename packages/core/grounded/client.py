@@ -34,6 +34,12 @@ def _policy_test_request_validator() -> Draft202012Validator:
     return Draft202012Validator(schema, format_checker=FormatChecker())
 
 
+@lru_cache(maxsize=1)
+def _evaluation_response_validator() -> Draft202012Validator:
+    schema = json.loads(files("grounded").joinpath("evaluation-response.schema.json").read_text(encoding="utf-8"))
+    return Draft202012Validator(schema, format_checker=FormatChecker())
+
+
 def _validate_policy_test_request(payload: dict[str, Any]) -> None:
     errors = sorted(_policy_test_request_validator().iter_errors(payload),
                     key=lambda error: list(map(str, error.absolute_path)))
@@ -462,6 +468,17 @@ def _parse_object_response(response: Any, endpoint: str) -> dict[str, Any]:
     return result
 
 
+def _parse_evaluation_response(response: Any) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/eval")
+    errors = sorted(_evaluation_response_validator().iter_errors(result),
+                    key=lambda error: list(map(str, error.absolute_path)))
+    if errors:
+        error = errors[0]
+        location = ".".join(map(str, error.absolute_path)) or "root"
+        raise GroundedProtocolError(f"Invalid evaluation response at {location}: {error.message}")
+    return result
+
+
 def _parse_prepared_approval(response: Any) -> dict[str, Any]:
     result = _parse_object_response(response, "/v1/approval-message")
     for field in ("bundle_hash", "merkle_root"):
@@ -653,7 +670,7 @@ class GroundedClient:
             response = self._http.post("v1/eval", json=_evaluation_payload(suite_yaml, gates_yaml))
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
-        return _parse_object_response(response, "/v1/eval")
+        return _parse_evaluation_response(response)
 
     def review_snapshot(
         self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], answer: str, *, action: str | None = None,
@@ -1122,7 +1139,7 @@ class AsyncGroundedClient:
             response = await self._http.post("v1/eval", json=_evaluation_payload(suite_yaml, gates_yaml))
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
-        return _parse_object_response(response, "/v1/eval")
+        return _parse_evaluation_response(response)
 
     async def review_snapshot(
         self, snapshot: Mapping[str, Any], rules: Mapping[str, Any], answer: str, *, action: str | None = None,

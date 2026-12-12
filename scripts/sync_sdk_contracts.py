@@ -18,6 +18,11 @@ COPIES = {
     ROOT / "schemas/policy-test-run.schema.json": ROOT / "packages/sdk-typescript/src/contracts/policy-test-run.schema.json",
     ROOT / "apps/dashboard/src/contracts/policy-tests-run-request.generated.ts": ROOT / "packages/sdk-typescript/src/contracts/policy-tests-run-request.generated.ts",
     ROOT / "schemas/policy-tests-run-request.schema.json": ROOT / "packages/sdk-typescript/src/contracts/policy-tests-run-request.schema.json",
+    ROOT / "schemas/evaluation-response.schema.json": ROOT / "packages/sdk-typescript/src/contracts/evaluation-response.schema.json",
+    ROOT / "apps/dashboard/src/contracts/evaluation-response.generated.ts": ROOT / "packages/sdk-typescript/src/contracts/evaluation-response.generated.ts",
+}
+EXTRA_COPIES = {
+    ROOT / "schemas/evaluation-response.schema.json": ROOT / "packages/core/grounded/evaluation-response.schema.json",
 }
 
 
@@ -26,7 +31,7 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="Fail if generated SDK contract files are stale.")
     arguments = parser.parse_args()
     stale: list[Path] = []
-    for source, destination in COPIES.items():
+    for source, destination in [*COPIES.items(), *EXTRA_COPIES.items()]:
         expected = source.read_bytes()
         if arguments.check:
             if not destination.exists() or destination.read_bytes() != expected:

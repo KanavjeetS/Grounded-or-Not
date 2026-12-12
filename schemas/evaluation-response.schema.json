@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://grounded-or-not.dev/schemas/evaluation-response-0.1.json",
+  "title": "Grounded or Not evaluation response",
+  "type": "object",
+  "required": ["suite", "suite_sha256", "verifier_pipeline", "statistical_scope", "cases", "confusion", "material_label_method", "metrics", "domains", "claim_metrics", "claim_metrics_by_domain"],
+  "properties": {
+    "suite": {"type": "string", "minLength": 1},
+    "suite_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "verifier_pipeline": {"type": "string", "minLength": 1},
+    "statistical_scope": {"type": "string", "minLength": 1},
+    "material_label_method": {"type": "string", "minLength": 1},
+    "cases": {"type": "array", "items": {"$ref": "#/$defs/caseResult"}},
+    "confusion": {"type": "object", "required": ["GROUNDED", "PARTIALLY_GROUNDED", "POLICY_VIOLATION", "NEEDS_REVIEW"], "properties": {
+      "GROUNDED": {"$ref": "#/$defs/confusionRow"},
+      "PARTIALLY_GROUNDED": {"$ref": "#/$defs/confusionRow"},
+      "POLICY_VIOLATION": {"$ref": "#/$defs/confusionRow"},
+      "NEEDS_REVIEW": {"$ref": "#/$defs/confusionRow"}
+    }, "additionalProperties": false},
+    "metrics": {"$ref": "#/$defs/metrics"},
+    "domains": {"type": "object", "additionalProperties": {"$ref": "#/$defs/metrics"}},
+    "claim_metrics": {"oneOf": [{"$ref": "#/$defs/claimMetrics"}, {"type": "null"}]},
+    "claim_metrics_by_domain": {"type": "object", "additionalProperties": {"oneOf": [{"$ref": "#/$defs/claimMetrics"}, {"type": "null"}]}},
+    "label_provenance": {"$ref": "#/$defs/labelProvenance"},
+    "gates": {"type": "array", "items": {"$ref": "#/$defs/gate"}}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "ratio": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+    "interval": {"type": ["array", "null"], "items": {"type": "number", "minimum": 0, "maximum": 1}, "minItems": 2, "maxItems": 2},
+    "metrics": {"type": "object", "required": ["evaluated_answers", "answer_accuracy", "abstention_rate", "automatic_coverage", "explicit_material_labels", "material_label_coverage", "material_violation_answers", "unsafe_passes", "unsafe_pass_rate", "unsafe_pass_upper_95"], "properties": {
+      "evaluated_answers": {"type": "integer", "minimum": 0},
+      "answer_accuracy": {"$ref": "#/$defs/ratio"},
+      "abstention_rate": {"$ref": "#/$defs/ratio"},
+      "automatic_coverage": {"$ref": "#/$defs/ratio"},
+      "explicit_material_labels": {"type": "integer", "minimum": 0},
+      "material_label_coverage": {"$ref": "#/$defs/ratio"},
+      "material_violation_answers": {"type": "integer", "minimum": 0},
+      "unsafe_passes": {"type": "integer", "minimum": 0},
+      "unsafe_pass_rate": {"$ref": "#/$defs/ratio"},
+      "unsafe_pass_upper_95": {"$ref": "#/$defs/ratio"}
+    }, "additionalProperties": false},
+    "confusionRow": {"type": "object", "required": ["GROUNDED", "PARTIALLY_GROUNDED", "POLICY_VIOLATION", "NEEDS_REVIEW"], "properties": {
+      "GROUNDED": {"type": "integer", "minimum": 0},
+      "PARTIALLY_GROUNDED": {"type": "integer", "minimum": 0},
+      "POLICY_VIOLATION": {"type": "integer", "minimum": 0},
+      "NEEDS_REVIEW": {"type": "integer", "minimum": 0}
+    }, "additionalProperties": false},
+    "caseResult": {"type": "object", "required": ["id", "status", "reasons"], "properties": {
+      "id": {"type": "string", "minLength": 1},
+      "status": {"enum": ["passed", "failed", "skipped"]},
+      "reasons": {"type": "array", "items": {"type": "string"}},
+      "actual_answer": {"enum": ["GROUNDED", "PARTIALLY_GROUNDED", "POLICY_VIOLATION", "NEEDS_REVIEW"]},
+      "expected_answer": {"enum": ["GROUNDED", "PARTIALLY_GROUNDED", "POLICY_VIOLATION", "NEEDS_REVIEW"]},
+      "evaluation_scope": {"const": "claims_only"}
+    }, "additionalProperties": false},
+    "claimMetrics": {"type": "object", "required": ["annotated_cases", "claim_annotation_coverage", "expected_claims", "reported_claims", "matched_claim_spans", "missing_claims", "extra_claims", "claim_span_precision", "claim_span_recall", "claim_label_accuracy", "explicit_material_claim_labels", "material_claim_label_coverage", "material_claims", "material_claim_precision", "material_claim_recall", "material_claim_recall_ci_95", "per_label"], "properties": {
+      "annotated_cases": {"type": "integer", "minimum": 0},
+      "claim_annotation_coverage": {"$ref": "#/$defs/ratio"},
+      "expected_claims": {"type": "integer", "minimum": 0},
+      "reported_claims": {"type": "integer", "minimum": 0},
+      "matched_claim_spans": {"type": "integer", "minimum": 0},
+      "missing_claims": {"type": "integer", "minimum": 0},
+      "extra_claims": {"type": "integer", "minimum": 0},
+      "claim_span_precision": {"$ref": "#/$defs/ratio"},
+      "claim_span_recall": {"$ref": "#/$defs/ratio"},
+      "claim_label_accuracy": {"$ref": "#/$defs/ratio"},
+      "explicit_material_claim_labels": {"type": "integer", "minimum": 0},
+      "material_claim_label_coverage": {"$ref": "#/$defs/ratio"},
+      "material_claims": {"type": "integer", "minimum": 0},
+      "material_claim_precision": {"$ref": "#/$defs/ratio"},
+      "material_claim_recall": {"$ref": "#/$defs/ratio"},
+      "material_claim_recall_ci_95": {"$ref": "#/$defs/interval"},
+      "per_label": {"type": "object", "required": ["SUPPORTED", "CONDITION_OMITTED", "CONTRADICTED", "UNSUPPORTED", "OFF_TOPIC", "NOT_CHECKWORTHY", "ABSTAIN"], "properties": {
+        "SUPPORTED": {"$ref": "#/$defs/labelMetrics"},
+        "CONDITION_OMITTED": {"$ref": "#/$defs/labelMetrics"},
+        "CONTRADICTED": {"$ref": "#/$defs/labelMetrics"},
+        "UNSUPPORTED": {"$ref": "#/$defs/labelMetrics"},
+        "OFF_TOPIC": {"$ref": "#/$defs/labelMetrics"},
+        "NOT_CHECKWORTHY": {"$ref": "#/$defs/labelMetrics"},
+        "ABSTAIN": {"$ref": "#/$defs/labelMetrics"}
+      }, "additionalProperties": false}
+    }, "additionalProperties": false},
+    "labelMetrics": {"type": "object", "required": ["true_positive", "false_positive", "false_negative", "precision", "recall", "recall_ci_95", "f1"], "properties": {
+      "true_positive": {"type": "integer", "minimum": 0},
+      "false_positive": {"type": "integer", "minimum": 0},
+      "false_negative": {"type": "integer", "minimum": 0},
+      "precision": {"$ref": "#/$defs/ratio"},
+      "recall": {"$ref": "#/$defs/ratio"},
+      "recall_ci_95": {"$ref": "#/$defs/interval"},
+      "f1": {"$ref": "#/$defs/ratio"}
+    }, "additionalProperties": false},
+    "labelProvenance": {"type": "object", "required": ["dataset_id", "split", "adjudication_artifact_sha256", "reviewed_claims", "answer_labels_included"], "properties": {
+      "dataset_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+      "split": {"enum": ["fitting", "calibration", "held_out"]},
+      "adjudication_artifact_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+      "reviewed_claims": {"type": "integer", "minimum": 1},
+      "answer_labels_included": {"type": "boolean"},
+      "reviewed_answers": {"type": "integer", "minimum": 1}
+    }, "additionalProperties": false},
+    "gate": {"type": "object", "required": ["gate", "threshold", "measured", "passed"], "properties": {
+      "gate": {"type": "string", "minLength": 1},
+      "threshold": {"type": ["number", "string", "boolean"]},
+      "measured": {"type": ["number", "string", "boolean", "null"]},
+      "passed": {"type": "boolean"},
+      "reason": {"type": "string"}
+    }, "additionalProperties": false}
+  }
+}
