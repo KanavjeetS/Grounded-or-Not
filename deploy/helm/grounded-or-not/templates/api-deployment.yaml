@@ -54,6 +54,8 @@ spec:
               value: /var/lib/grounded/policies
             - name: GROUNDED_MAX_REQUEST_BYTES
               value: {{ .Values.api.maxRequestBytes | quote }}
+            - name: GROUNDED_POLICY_STORE_LOCK_TIMEOUT_SECONDS
+              value: {{ .Values.api.policyStoreLockTimeoutSeconds | quote }}
             {{- if .Values.api.existingApiKeySecret.name }}
             - name: GROUNDED_API_KEY
               valueFrom:

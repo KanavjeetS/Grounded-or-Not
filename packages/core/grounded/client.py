@@ -20,10 +20,13 @@ from .contracts import (
 class GroundedAPIError(RuntimeError):
     """An HTTP error returned by the Grounded API."""
 
-    def __init__(self, status_code: int, detail: object, request_id: str | None = None) -> None:
+    def __init__(
+        self, status_code: int, detail: object, request_id: str | None = None, retry_after: str | None = None,
+    ) -> None:
         self.status_code = status_code
         self.detail = detail
         self.request_id = request_id
+        self.retry_after = retry_after
         message = f"Grounded API returned HTTP {status_code}"
         if detail is not None:
             message += f": {detail}"
@@ -556,7 +559,9 @@ def _raise_for_status(response: Any) -> None:
     except ValueError:
         body = None
     detail = body.get("detail") if isinstance(body, dict) else response.text or None
-    raise GroundedAPIError(response.status_code, detail, response.headers.get("x-request-id"))
+    raise GroundedAPIError(
+        response.status_code, detail, response.headers.get("x-request-id"), response.headers.get("retry-after"),
+    )
 
 
 def _parse_report(response: Any) -> GroundedVerificationReport:

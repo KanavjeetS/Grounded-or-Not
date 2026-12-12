@@ -3,6 +3,7 @@
 from collections.abc import Callable, Coroutine
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.routing import APIRoute
+from filelock import Timeout as PolicyStoreLockTimeout
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 from starlette.responses import JSONResponse, Response
 import os
@@ -539,6 +540,9 @@ def install_policy_store_publication(request: PolicyStoreInstallRequest) -> dict
     root = _policy_store_root()
     try:
         return install_publication(root, request.publication, request.keyring)
+    except PolicyStoreLockTimeout as error:
+        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -549,6 +553,9 @@ def inspect_policy_store_history(request: PolicyStoreInspectRequest) -> dict[str
     root = _policy_store_root()
     try:
         return inspect_policy_store(root, request.keyring)
+    except PolicyStoreLockTimeout as error:
+        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -559,6 +566,9 @@ def activate_policy_store_publication(request: PolicyStoreActivateRequest) -> di
     root = _policy_store_root()
     try:
         return activate_publication(root, request.publication_hash, request.keyring)
+    except PolicyStoreLockTimeout as error:
+        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -569,6 +579,9 @@ def resolve_policy_store_publication(request: PolicyStoreResolveRequest) -> dict
     root = _policy_store_root()
     try:
         return resolve_publication_at(root, request.timestamp, request.keyring)
+    except PolicyStoreLockTimeout as error:
+        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -578,6 +591,9 @@ def diagnose_claim_against_historical_policy(request: PolicyStoreClaimDiagnostic
     try:
         return diagnose_published_claim_at(_policy_store_root(), request.timestamp, request.keyring,
                                            request.claim, request.registry, request.customer_context)
+    except PolicyStoreLockTimeout as error:
+        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

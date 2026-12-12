@@ -19,14 +19,16 @@ export class GroundedAPIError extends Error {
   readonly statusCode: number;
   readonly detail: unknown;
   readonly requestId?: string;
+  readonly retryAfter?: string;
 
-  constructor(statusCode: number, detail: unknown, requestId: string | null) {
+  constructor(statusCode: number, detail: unknown, requestId: string | null, retryAfter: string | null = null) {
     const description = typeof detail === 'string' ? detail : detail === undefined ? '' : JSON.stringify(detail);
     super(`Grounded API returned HTTP ${statusCode}${description ? `: ${description}` : ''}${requestId ? ` (request ID: ${requestId})` : ''}`);
     this.name = 'GroundedAPIError';
     this.statusCode = statusCode;
     this.detail = detail;
     if (requestId) this.requestId = requestId;
+    if (retryAfter) this.retryAfter = retryAfter;
   }
 }
 
@@ -304,7 +306,7 @@ export class GroundedClient {
       try {
         payload = JSON.parse(raw) as unknown;
       } catch (error) {
-        if (!response.ok) throw new GroundedAPIError(response.status, raw, response.headers.get('x-request-id'));
+        if (!response.ok) throw new GroundedAPIError(response.status, raw, response.headers.get('x-request-id'), response.headers.get('retry-after'));
         throw new GroundedProtocolError(`Grounded API HTTP ${response.status} response was not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
@@ -312,7 +314,7 @@ export class GroundedClient {
       const detail = payload !== null && typeof payload === 'object' && 'detail' in payload
         ? (payload as { detail: unknown }).detail
         : payload;
-      throw new GroundedAPIError(response.status, detail, response.headers.get('x-request-id'));
+      throw new GroundedAPIError(response.status, detail, response.headers.get('x-request-id'), response.headers.get('retry-after'));
     }
     if (payload === undefined) throw new GroundedProtocolError('Grounded API returned an empty response');
     return payload;

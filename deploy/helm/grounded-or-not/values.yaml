@@ -10,6 +10,7 @@ api:
     pullPolicy: IfNotPresent
   port: 18091
   maxRequestBytes: 16777216
+  policyStoreLockTimeoutSeconds: 5
   existingApiKeySecret:
     name: ""
     key: api-key

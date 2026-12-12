@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+import os
 from pathlib import Path
 import re
 from typing import Any, cast
@@ -18,6 +19,21 @@ _HASH_PATTERN = re.compile(r"^sha256:([0-9a-f]{64})$")
 _EVENT_FIELDS = {
     "schema_version", "sequence", "action", "publication_hash", "previous_event_hash", "recorded_at", "event_hash",
 }
+
+_STORE_LOCK_TIMEOUT_ENV = "GROUNDED_POLICY_STORE_LOCK_TIMEOUT_SECONDS"
+_DEFAULT_STORE_LOCK_TIMEOUT_SECONDS = 5.0
+_MAX_STORE_LOCK_TIMEOUT_SECONDS = 300.0
+
+
+def _store_lock(root: Path) -> FileLock:
+    raw_timeout = os.environ.get(_STORE_LOCK_TIMEOUT_ENV, str(_DEFAULT_STORE_LOCK_TIMEOUT_SECONDS))
+    try:
+        timeout = float(raw_timeout)
+    except ValueError as error:
+        raise ValueError(f"{_STORE_LOCK_TIMEOUT_ENV} must be a number between 0.1 and 300 seconds.") from error
+    if not 0.1 <= timeout <= _MAX_STORE_LOCK_TIMEOUT_SECONDS:
+        raise ValueError(f"{_STORE_LOCK_TIMEOUT_ENV} must be a number between 0.1 and 300 seconds.")
+    return FileLock(str(root / ".grounded-policy-store.lock"), timeout=timeout)
 
 
 def _publication_path(root: Path, publication_hash: str) -> Path:
@@ -164,7 +180,7 @@ def install_publication(root: Path, artifact: dict[str, Any], keyring: object) -
     root.mkdir(parents=True, exist_ok=True)
     (root / "objects").mkdir(exist_ok=True)
     (root / "events").mkdir(exist_ok=True)
-    with FileLock(str(root / ".grounded-policy-store.lock"), timeout=30):
+    with _store_lock(root):
         events = _read_events(root)
         destination = _publication_path(root, summary["publication_hash"])
         if destination.exists():
@@ -191,7 +207,7 @@ def install_publication(root: Path, artifact: dict[str, Any], keyring: object) -
 def activate_publication(root: Path, publication_hash: str, keyring: object) -> dict[str, Any]:
     """Activate a previously installed publication, recording a rollback event."""
     root.mkdir(parents=True, exist_ok=True)
-    with FileLock(str(root / ".grounded-policy-store.lock"), timeout=30):
+    with _store_lock(root):
         events = _read_events(root)
         known = {event["publication_hash"] for event in events}
         if publication_hash not in known:
@@ -215,7 +231,7 @@ def activate_publication(root: Path, publication_hash: str, keyring: object) -> 
 
 def inspect_policy_store(root: Path, keyring: object) -> dict[str, Any]:
     """Verify the event hash chain and every publication referenced by it."""
-    with FileLock(str(root / ".grounded-policy-store.lock"), timeout=30):
+    with _store_lock(root):
         events = _read_events(root)
         verified = _verify_referenced_publications(root, events, keyring)
         hot_ready = _refresh_hot_cache(root, events)
@@ -229,7 +245,7 @@ def inspect_policy_store(root: Path, keyring: object) -> dict[str, Any]:
 def resolve_publication_at(root: Path, timestamp: str, keyring: object) -> dict[str, Any]:
     """Resolve the publication activated at a historical UTC instant."""
     target = _utc_timestamp(timestamp, "Resolution timestamp")
-    with FileLock(str(root / ".grounded-policy-store.lock"), timeout=30):
+    with _store_lock(root):
         events = _read_events(root)
         selected: dict[str, Any] | None = None
         for event in events:

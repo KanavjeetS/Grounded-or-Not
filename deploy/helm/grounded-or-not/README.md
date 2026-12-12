@@ -60,6 +60,6 @@ The template refuses to render an Ingress without TLS and an external-auth URL. 
 
 - API and dashboard pods use non-root UIDs, read-only root filesystems, dropped capabilities, RuntimeDefault seccomp, no service-account token, resource requests/limits, and HTTP health probes.
 - API uses a Recreate update strategy and one replica to avoid two writers sharing the same policy volume.
-- API and dashboard write scratch/configuration data only to bounded memory-backed `emptyDir` mounts.
+- API and dashboard write scratch/configuration data only to bounded memory-backed `emptyDir` mounts. The policy-store lock wait defaults to 5 seconds (`api.policyStoreLockTimeoutSeconds`); API lock timeouts return HTTP 503 with `Retry-After: 1`.
 - The chart does not configure external telemetry, backups, retention, network policies, OIDC/SAML, or tenant isolation. Those remain required before a multi-tenant or regulated production rollout.
 - The chart does not publish or sign images. Use the repository's container SBOM and vulnerability scan workflow, and add image signing/provenance in the release pipeline before production distribution.
