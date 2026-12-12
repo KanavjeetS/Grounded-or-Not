@@ -73,3 +73,41 @@ def test_postgres_batch_worker_and_idempotency_use_durable_tenant_rows(postgres_
         ).fetchone()["tenant_id"] == owner
     finally:
         connection.close()
+
+
+def test_postgres_expired_worker_lease_reassigns_batch_safely(postgres_batch_store):
+    owner = f"tenant-{uuid4().hex}"
+    batch_id = postgres_batch_store.create_batch(owner, ["{}", "{}"])
+    assert postgres_batch_store.claim_queued_batch("worker-old") == (batch_id, owner)
+    assert postgres_batch_store.claim_next_item(
+        batch_id, owner, worker_id="worker-old",
+    ) == (1, "{}")
+
+    connection = postgres_batch_store._connect()
+    try:
+        connection.execute(
+            "UPDATE verification_batches SET lease_expires_at = ? WHERE batch_id = ?",
+            ("2000-01-01T00:00:00.000000Z", batch_id),
+        )
+    finally:
+        connection.close()
+
+    assert postgres_batch_store.claim_queued_batch("worker-new") == (batch_id, owner)
+    assert postgres_batch_store.claim_next_item(
+        batch_id, owner, worker_id="worker-old",
+    ) is None
+    assert postgres_batch_store.claim_next_item(
+        batch_id, owner, worker_id="worker-new",
+    ) == (1, "{}")
+    with pytest.raises(postgres_batch_store.BatchStoreError):
+        postgres_batch_store.record_item_result(
+            batch_id, owner, 1, result_json='{"stale":true}', error_code=None,
+            worker_id="worker-old",
+        )
+    postgres_batch_store.record_item_result(
+        batch_id, owner, 1, result_json='{"current":true}', error_code=None,
+        worker_id="worker-new",
+    )
+    assert postgres_batch_store.finish_batch(
+        batch_id, owner, worker_id="worker-new",
+    ) == "queued"

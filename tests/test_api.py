@@ -21,7 +21,7 @@ import yaml
 def test_batch_worker_logs_storage_error_type_without_exception_text(monkeypatch, caplog):
     secret_text = "customer@example.com"
 
-    def fail_to_start(batch_id: str, tenant_id: str) -> bool:
+    def fail_to_start(batch_id: str, tenant_id: str, *, worker_id: str) -> bool:
         raise grounded_api.batch_jobs.BatchStoreError(secret_text)
 
     monkeypatch.setattr(grounded_api.batch_jobs, "start_batch", fail_to_start)
@@ -51,6 +51,15 @@ def test_batch_startup_accepts_postgres_storage_for_webhooks(monkeypatch):
     monkeypatch.setattr(grounded_api, "_BATCH_RETENTION_TASK", None)
 
     asyncio.run(recover_and_stop())
+
+
+def test_external_batch_mode_leaves_execution_to_worker_process(monkeypatch):
+    monkeypatch.setenv("GROUNDED_BATCH_WORKER_MODE", "external")
+    before = set(grounded_api._BATCH_TASKS)
+
+    grounded_api._schedule_batch("a" * 32, "tenant-a")
+
+    assert grounded_api._BATCH_TASKS == before
 
 
 def test_api_uses_same_core_and_validates_input():

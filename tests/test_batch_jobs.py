@@ -132,3 +132,43 @@ def test_parallel_workers_claim_distinct_batch_items(isolated_batch_store):
     summary = isolated_batch_store.get_batch(batch_id, "tenant-a")
     assert summary is not None
     assert summary["running"] == 8
+
+
+def test_expired_worker_lease_requeues_work_and_rejects_stale_owner(isolated_batch_store):
+    batch_id = isolated_batch_store.create_batch("tenant-a", ["{}", "{}"])
+    claimed = isolated_batch_store.claim_queued_batch("worker-old")
+    assert claimed == (batch_id, "tenant-a")
+    assert isolated_batch_store.claim_next_item(
+        batch_id, "tenant-a", worker_id="worker-old",
+    ) == (1, "{}")
+
+    connection = isolated_batch_store._connect()
+    try:
+        connection.execute(
+            "UPDATE verification_batches SET lease_expires_at = ? WHERE batch_id = ?",
+            ("2000-01-01T00:00:00.000000Z", batch_id),
+        )
+    finally:
+        connection.close()
+
+    assert isolated_batch_store.recover_pending_batches() == [(batch_id, "tenant-a")]
+    assert isolated_batch_store.claim_queued_batch("worker-new") == (batch_id, "tenant-a")
+    assert isolated_batch_store.claim_next_item(
+        batch_id, "tenant-a", worker_id="worker-old",
+    ) is None
+    assert isolated_batch_store.claim_next_item(
+        batch_id, "tenant-a", worker_id="worker-new",
+    ) == (1, "{}")
+    with pytest.raises(isolated_batch_store.BatchStoreError):
+        isolated_batch_store.record_item_result(
+            batch_id, "tenant-a", 1, result_json='{"stale":true}', error_code=None,
+            worker_id="worker-old",
+        )
+
+    isolated_batch_store.record_item_result(
+        batch_id, "tenant-a", 1, result_json='{"current":true}', error_code=None,
+        worker_id="worker-new",
+    )
+    assert isolated_batch_store.finish_batch(
+        batch_id, "tenant-a", worker_id="worker-new",
+    ) == "queued"

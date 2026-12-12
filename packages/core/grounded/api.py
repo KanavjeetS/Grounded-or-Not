@@ -15,6 +15,7 @@ import os
 import re
 import tempfile
 from typing import Annotated, Any, Literal, cast
+from uuid import uuid4
 import yaml
 
 from grounded.verifier import verify
@@ -443,6 +444,7 @@ app = FastAPI(title="Grounded local development API", version="0.1.0")
 logger = logging.getLogger("grounded.api")
 _BATCH_TASKS: set[asyncio.Task[None]] = set()
 _BATCH_WORKER = asyncio.Semaphore(1)
+_BATCH_WORKER_ID = uuid4().hex
 _BATCH_RETENTION_TASK: asyncio.Task[None] | None = None
 _BATCH_WEBHOOK_TASK: asyncio.Task[None] | None = None
 _BATCH_WEBHOOK_TARGETS: dict[str, batch_webhooks.WebhookTarget] = {}
@@ -467,6 +469,8 @@ def _batch_tenant_id(request: Request) -> str:
 
 
 def _schedule_batch(batch_id: str, tenant_id: str) -> None:
+    if _batch_worker_mode() == "external":
+        return
     if any(task.get_name() == batch_id for task in _BATCH_TASKS):
         return
     task = asyncio.create_task(_run_verification_batch(batch_id, tenant_id), name=batch_id)
@@ -495,17 +499,46 @@ def _verify_batch_item(request_json: str) -> dict[str, Any]:
     return _run_request_verification(request)
 
 
-async def _run_verification_batch(batch_id: str, tenant_id: str) -> None:
-    async with _BATCH_WORKER:
+async def _renew_batch_lease(batch_id: str, tenant_id: str, worker_id: str) -> None:
+    interval = max(5, batch_jobs.worker_lease_seconds() // 3)
+    while True:
+        await asyncio.sleep(interval)
         try:
-            started = await asyncio.to_thread(batch_jobs.start_batch, batch_id, tenant_id)
+            if not await asyncio.to_thread(batch_jobs.heartbeat_batch, batch_id, tenant_id, worker_id):
+                return
+        except batch_jobs.BatchStoreError as error:
+            logger.error("Durable batch worker lease failed (%s).", type(error).__name__)
+
+
+def _batch_worker_mode() -> str:
+    mode = os.environ.get("GROUNDED_BATCH_WORKER_MODE", "inline").strip().lower()
+    if mode not in {"inline", "external"}:
+        raise RuntimeError("GROUNDED_BATCH_WORKER_MODE must be inline or external.")
+    return mode
+
+
+async def _run_verification_batch(
+    batch_id: str,
+    tenant_id: str,
+    *,
+    worker_id: str | None = None,
+    already_claimed: bool = False,
+) -> None:
+    owner = worker_id or _BATCH_WORKER_ID
+    async with _BATCH_WORKER:
+        lease_task: asyncio.Task[None] | None = None
+        try:
+            started = already_claimed or await asyncio.to_thread(
+                batch_jobs.start_batch, batch_id, tenant_id, worker_id=owner,
+            )
             if not started:
                 return
+            lease_task = asyncio.create_task(_renew_batch_lease(batch_id, tenant_id, owner))
             cancelled = await asyncio.to_thread(batch_jobs.batch_cancel_requested, batch_id, tenant_id)
             if cancelled:
-                await asyncio.to_thread(batch_jobs.finish_batch, batch_id, tenant_id)
+                await asyncio.to_thread(batch_jobs.finish_batch, batch_id, tenant_id, worker_id=owner)
                 return
-            item = await asyncio.to_thread(batch_jobs.claim_next_item, batch_id, tenant_id)
+            item = await asyncio.to_thread(batch_jobs.claim_next_item, batch_id, tenant_id, worker_id=owner)
             if item is not None:
                 ordinal, request_json = item
                 try:
@@ -513,20 +546,20 @@ async def _run_verification_batch(batch_id: str, tenant_id: str) -> None:
                     result_json = json.dumps(report, ensure_ascii=False, separators=(",", ":"))
                     await asyncio.to_thread(
                         batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
-                        result_json=result_json, error_code=None,
+                        result_json=result_json, error_code=None, worker_id=owner,
                     )
                 except HTTPException as error:
                     await asyncio.to_thread(
                         batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
-                        result_json=None, error_code=f"request_rejected_{error.status_code}",
+                        result_json=None, error_code=f"request_rejected_{error.status_code}", worker_id=owner,
                     )
                 except Exception:
                     logger.warning("Verification failed for one durable batch item.")
                     await asyncio.to_thread(
                         batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
-                        result_json=None, error_code="verification_failed",
+                        result_json=None, error_code="verification_failed", worker_id=owner,
                     )
-            status = await asyncio.to_thread(batch_jobs.finish_batch, batch_id, tenant_id)
+            status = await asyncio.to_thread(batch_jobs.finish_batch, batch_id, tenant_id, worker_id=owner)
             if status == "queued":
                 task = asyncio.current_task()
                 if task is not None:
@@ -537,6 +570,10 @@ async def _run_verification_batch(batch_id: str, tenant_id: str) -> None:
             raise
         except batch_jobs.BatchStoreError as error:
             logger.error("Durable verification batch storage failed (%s).", type(error).__name__)
+        finally:
+            if lease_task is not None:
+                lease_task.cancel()
+                await asyncio.gather(lease_task, return_exceptions=True)
 
 
 async def _recover_verification_batches() -> None:
@@ -555,6 +592,8 @@ async def _recover_verification_batches() -> None:
         # Batch storage is optional; an unset store leaves the rest of the API available.
         if batch_store_configured or _BATCH_WEBHOOK_TARGETS:
             raise
+        return
+    if _batch_worker_mode() == "external":
         return
     if _BATCH_WEBHOOK_TARGETS and (_BATCH_WEBHOOK_TASK is None or _BATCH_WEBHOOK_TASK.done()):
         _BATCH_WEBHOOK_TASK = asyncio.create_task(_batch_webhook_loop(), name="grounded-batch-webhooks")

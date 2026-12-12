@@ -28,7 +28,9 @@ CREATE TABLE IF NOT EXISTS verification_batches (
     updated_at TEXT NOT NULL,
     completed_at TEXT,
     idempotency_key_hash TEXT,
-    request_hash TEXT
+    request_hash TEXT,
+    worker_id TEXT,
+    lease_expires_at TEXT
 );
 CREATE INDEX IF NOT EXISTS verification_batches_tenant_created
     ON verification_batches(tenant_id, created_at DESC);
@@ -224,6 +226,29 @@ def retention_days() -> int:
     return days
 
 
+def worker_lease_seconds() -> int:
+    raw = os.environ.get("GROUNDED_BATCH_WORKER_LEASE_SECONDS", "120").strip()
+    try:
+        seconds = int(raw)
+    except ValueError as error:
+        raise BatchStoreError("GROUNDED_BATCH_WORKER_LEASE_SECONDS must be between 30 and 3600.") from error
+    if not 30 <= seconds <= 3600:
+        raise BatchStoreError("GROUNDED_BATCH_WORKER_LEASE_SECONDS must be between 30 and 3600.")
+    return seconds
+
+
+def _validate_worker_id(worker_id: str) -> None:
+    if not isinstance(worker_id, str) or not _TENANT_ID.fullmatch(worker_id):
+        raise ValueError("A valid batch worker identity is required.")
+
+
+def _lease_expiry(timestamp: str | None = None) -> str:
+    now = datetime.now(UTC) if timestamp is None else datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    return (now + timedelta(seconds=worker_lease_seconds())).isoformat(timespec="microseconds").replace(
+        "+00:00", "Z",
+    )
+
+
 def _connect(tenant_id: str | None = None) -> sqlite3.Connection:
     if os.environ.get("GROUNDED_BATCH_DATABASE_URL", "").strip():
         try:
@@ -252,6 +277,10 @@ def _connect(tenant_id: str | None = None) -> sqlite3.Connection:
                     connection.execute("ALTER TABLE verification_batches ADD COLUMN idempotency_key_hash TEXT")
                 if "request_hash" not in columns:
                     connection.execute("ALTER TABLE verification_batches ADD COLUMN request_hash TEXT")
+                if "worker_id" not in columns:
+                    connection.execute("ALTER TABLE verification_batches ADD COLUMN worker_id TEXT")
+                if "lease_expires_at" not in columns:
+                    connection.execute("ALTER TABLE verification_batches ADD COLUMN lease_expires_at TEXT")
                 item_columns = {
                     str(row["name"]) for row in connection.execute("PRAGMA table_info(verification_batch_items)")
                 }
@@ -265,6 +294,10 @@ def _connect(tenant_id: str | None = None) -> sqlite3.Connection:
                 connection.execute(
                     "CREATE UNIQUE INDEX IF NOT EXISTS verification_batches_idempotency "
                     "ON verification_batches(tenant_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL",
+                )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS verification_batches_lease "
+                    "ON verification_batches(status, lease_expires_at)",
                 )
                 connection.commit()
             except sqlite3.Error:
@@ -312,6 +345,32 @@ def purge_expired_batches() -> None:
             _reclaim_deleted_storage(connection)
     finally:
         connection.close()
+
+
+def _recover_expired_leases(connection: sqlite3.Connection, timestamp: str) -> None:
+    expired = "status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)"
+    connection.execute(
+        "UPDATE verification_batch_items SET status = 'queued', updated_at = ? "
+        "WHERE status = 'running' AND batch_id IN "
+        f"(SELECT batch_id FROM verification_batches WHERE {expired})",
+        (timestamp, timestamp),
+    )
+    connection.execute(
+        "UPDATE verification_batches SET status = 'queued', updated_at = ?, worker_id = NULL, "
+        "lease_expires_at = NULL WHERE " + expired + " AND cancel_requested = 0",
+        (timestamp, timestamp),
+    )
+    cancelled = connection.execute(
+        "SELECT batch_id, tenant_id FROM verification_batches WHERE " + expired + " AND cancel_requested = 1",
+        (timestamp,),
+    ).fetchall()
+    connection.execute(
+        "UPDATE verification_batches SET status = 'cancelled', updated_at = ?, completed_at = ?, "
+        "worker_id = NULL, lease_expires_at = NULL WHERE " + expired + " AND cancel_requested = 1",
+        (timestamp, timestamp, timestamp),
+    )
+    for row in cancelled:
+        _enqueue_webhook(connection, str(row["batch_id"]), str(row["tenant_id"]), "cancelled", timestamp)
 
 
 def _validate_owner(tenant_id: str) -> None:
@@ -409,27 +468,7 @@ def recover_pending_batches() -> list[tuple[str, str]]:
     try:
         timestamp = _now()
         connection.execute("BEGIN IMMEDIATE")
-        connection.execute(
-            "UPDATE verification_batch_items SET status = 'queued', updated_at = ? "
-            "WHERE status = 'running' AND batch_id IN "
-            "(SELECT batch_id FROM verification_batches WHERE status = 'running')",
-            (timestamp,),
-        )
-        connection.execute(
-            "UPDATE verification_batches SET status = 'queued', updated_at = ? "
-            "WHERE status = 'running' AND cancel_requested = 0",
-            (timestamp,),
-        )
-        cancelled = connection.execute(
-            "SELECT batch_id, tenant_id FROM verification_batches WHERE status = 'running' AND cancel_requested = 1",
-        ).fetchall()
-        connection.execute(
-            "UPDATE verification_batches SET status = 'cancelled', updated_at = ?, completed_at = ? "
-            "WHERE status = 'running' AND cancel_requested = 1",
-            (timestamp, timestamp),
-        )
-        for row in cancelled:
-            _enqueue_webhook(connection, str(row["batch_id"]), str(row["tenant_id"]), "cancelled", timestamp)
+        _recover_expired_leases(connection, timestamp)
         rows = connection.execute(
             "SELECT batch_id, tenant_id FROM verification_batches WHERE status = 'queued' ORDER BY created_at",
         ).fetchall()
@@ -442,17 +481,54 @@ def recover_pending_batches() -> list[tuple[str, str]]:
         connection.close()
 
 
-def claim_next_item(batch_id: str, tenant_id: str) -> tuple[int, str] | None:
+def claim_queued_batch(worker_id: str) -> tuple[str, str] | None:
+    """Atomically reserve one queued batch for a worker with an expiring lease."""
+    _validate_worker_id(worker_id)
+    connection = _connect()
+    try:
+        timestamp = _now()
+        lease = _lease_expiry(timestamp)
+        connection.execute("BEGIN IMMEDIATE")
+        _recover_expired_leases(connection, timestamp)
+        row = connection.execute(
+            "SELECT batch_id, tenant_id FROM verification_batches "
+            "WHERE status = 'queued' AND cancel_requested = 0 ORDER BY created_at LIMIT 1",
+        ).fetchone()
+        if row is None:
+            connection.commit()
+            return None
+        cursor = connection.execute(
+            "UPDATE verification_batches SET status = 'running', worker_id = ?, lease_expires_at = ?, "
+            "updated_at = ? WHERE batch_id = ? AND tenant_id = ? AND status = 'queued'",
+            (worker_id, lease, timestamp, row["batch_id"], row["tenant_id"]),
+        )
+        connection.commit()
+        if cursor.rowcount != 1:
+            return None
+        return str(row["batch_id"]), str(row["tenant_id"])
+    except sqlite3.Error as error:
+        connection.rollback()
+        raise BatchStoreError("A queued batch could not be reserved.") from error
+    finally:
+        connection.close()
+
+
+def claim_next_item(
+    batch_id: str, tenant_id: str, *, worker_id: str = "legacy-inline",
+) -> tuple[int, str] | None:
     _validate_batch_id(batch_id)
     _validate_owner(tenant_id)
+    _validate_worker_id(worker_id)
     connection = _connect(tenant_id)
     try:
         connection.execute("BEGIN IMMEDIATE")
         batch = connection.execute(
-            "SELECT status, cancel_requested FROM verification_batches WHERE batch_id = ? AND tenant_id = ?",
+            "SELECT status, cancel_requested, worker_id FROM verification_batches "
+            "WHERE batch_id = ? AND tenant_id = ?",
             (batch_id, tenant_id),
         ).fetchone()
-        if batch is None or batch["status"] != "running" or batch["cancel_requested"]:
+        if (batch is None or batch["status"] != "running" or batch["cancel_requested"]
+                or batch["worker_id"] != worker_id):
             connection.commit()
             return None
         item = connection.execute(
@@ -465,12 +541,14 @@ def claim_next_item(batch_id: str, tenant_id: str) -> tuple[int, str] | None:
             return None
         timestamp = _now()
         connection.execute(
-            "UPDATE verification_batch_items SET status = 'running', updated_at = ? WHERE batch_id = ? AND ordinal = ?",
-            (timestamp, batch_id, item["ordinal"]),
+            "UPDATE verification_batch_items SET status = 'running', updated_at = ? "
+            "WHERE batch_id = ? AND tenant_id = ? AND ordinal = ?",
+            (timestamp, batch_id, tenant_id, item["ordinal"]),
         )
         connection.execute(
-            "UPDATE verification_batches SET updated_at = ? WHERE batch_id = ?",
-            (timestamp, batch_id),
+            "UPDATE verification_batches SET updated_at = ?, lease_expires_at = ? "
+            "WHERE batch_id = ? AND tenant_id = ? AND worker_id = ?",
+            (timestamp, _lease_expiry(timestamp), batch_id, tenant_id, worker_id),
         )
         connection.commit()
         return int(item["ordinal"]), str(item["request_json"])
@@ -481,9 +559,10 @@ def claim_next_item(batch_id: str, tenant_id: str) -> tuple[int, str] | None:
         connection.close()
 
 
-def start_batch(batch_id: str, tenant_id: str) -> bool:
+def start_batch(batch_id: str, tenant_id: str, *, worker_id: str = "legacy-inline") -> bool:
     _validate_batch_id(batch_id)
     _validate_owner(tenant_id)
+    _validate_worker_id(worker_id)
     connection = _connect(tenant_id)
     try:
         connection.execute("BEGIN IMMEDIATE")
@@ -498,22 +577,43 @@ def start_batch(batch_id: str, tenant_id: str) -> bool:
         if row["cancel_requested"]:
             connection.execute(
                 "UPDATE verification_batches SET status = 'cancelled', updated_at = ?, completed_at = ? "
-                "WHERE batch_id = ? AND tenant_id = ?",
+                "worker_id = NULL, lease_expires_at = NULL WHERE batch_id = ? AND tenant_id = ?",
                 (timestamp, timestamp, batch_id, tenant_id),
             )
             _enqueue_webhook(connection, batch_id, tenant_id, "cancelled", timestamp)
             connection.commit()
             return False
         cursor = connection.execute(
-            "UPDATE verification_batches SET status = 'running', updated_at = ? "
+            "UPDATE verification_batches SET status = 'running', updated_at = ?, worker_id = ?, "
+            "lease_expires_at = ? "
             "WHERE batch_id = ? AND tenant_id = ? AND status = 'queued'",
-            (timestamp, batch_id, tenant_id),
+            (timestamp, worker_id, _lease_expiry(timestamp), batch_id, tenant_id),
         )
         connection.commit()
         return cursor.rowcount == 1
     except sqlite3.Error as error:
         connection.rollback()
         raise BatchStoreError("The batch could not be started.") from error
+    finally:
+        connection.close()
+
+
+def heartbeat_batch(batch_id: str, tenant_id: str, worker_id: str) -> bool:
+    """Extend a live batch lease only when the caller still owns it."""
+    _validate_batch_id(batch_id)
+    _validate_owner(tenant_id)
+    _validate_worker_id(worker_id)
+    connection = _connect(tenant_id)
+    try:
+        timestamp = _now()
+        cursor = connection.execute(
+            "UPDATE verification_batches SET lease_expires_at = ?, updated_at = ? "
+            "WHERE batch_id = ? AND tenant_id = ? AND status = 'running' AND worker_id = ?",
+            (_lease_expiry(timestamp), timestamp, batch_id, tenant_id, worker_id),
+        )
+        return cursor.rowcount == 1
+    except sqlite3.Error as error:
+        raise BatchStoreError("The batch worker lease could not be renewed.") from error
     finally:
         connection.close()
 
@@ -541,17 +641,22 @@ def record_item_result(
     *,
     result_json: str | None,
     error_code: str | None,
+    worker_id: str = "legacy-inline",
 ) -> None:
     _validate_batch_id(batch_id)
     _validate_owner(tenant_id)
+    _validate_worker_id(worker_id)
     status = "succeeded" if result_json is not None else "failed"
     connection = _connect(tenant_id)
     try:
         cursor = connection.execute(
             "UPDATE verification_batch_items SET status = ?, result_json = ?, error_code = ?, updated_at = ? "
             "WHERE batch_id = ? AND ordinal = ? AND status = 'running' "
-            "AND batch_id IN (SELECT batch_id FROM verification_batches WHERE tenant_id = ?)",
-            (status, result_json, error_code, _now(), batch_id, ordinal, tenant_id),
+            "AND tenant_id = ? AND EXISTS (SELECT 1 FROM verification_batches "
+            "WHERE verification_batches.batch_id = verification_batch_items.batch_id "
+            "AND verification_batches.tenant_id = ? AND verification_batches.status = 'running' "
+            "AND verification_batches.worker_id = ?)",
+            (status, result_json, error_code, _now(), batch_id, ordinal, tenant_id, tenant_id, worker_id),
         )
         if cursor.rowcount == 0:
             raise BatchStoreError("The batch item state changed before its result was recorded.")
@@ -561,18 +666,22 @@ def record_item_result(
         connection.close()
 
 
-def finish_batch(batch_id: str, tenant_id: str) -> str:
+def finish_batch(batch_id: str, tenant_id: str, *, worker_id: str = "legacy-inline") -> str:
     _validate_batch_id(batch_id)
     _validate_owner(tenant_id)
+    _validate_worker_id(worker_id)
     connection = _connect(tenant_id)
     try:
         connection.execute("BEGIN IMMEDIATE")
         batch = connection.execute(
-            "SELECT status, cancel_requested FROM verification_batches WHERE batch_id = ? AND tenant_id = ?",
+            "SELECT status, cancel_requested, worker_id FROM verification_batches "
+            "WHERE batch_id = ? AND tenant_id = ?",
             (batch_id, tenant_id),
         ).fetchone()
         if batch is None:
             raise BatchStoreError("The batch disappeared before it could be finalized.")
+        if batch["worker_id"] != worker_id:
+            raise BatchStoreError("The batch worker lease was lost before finalization.")
         if batch["cancel_requested"]:
             status = "cancelled"
         else:
@@ -590,7 +699,8 @@ def finish_batch(batch_id: str, tenant_id: str) -> str:
         timestamp = _now()
         completed_at = timestamp if status in {"cancelled", "succeeded", "completed_with_errors"} else None
         connection.execute(
-            "UPDATE verification_batches SET status = ?, updated_at = ?, completed_at = ? "
+            "UPDATE verification_batches SET status = ?, updated_at = ?, completed_at = ?, "
+            "worker_id = NULL, lease_expires_at = NULL "
             "WHERE batch_id = ? AND tenant_id = ?",
             (status, timestamp, completed_at, batch_id, tenant_id),
         )

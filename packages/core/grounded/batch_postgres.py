@@ -102,6 +102,8 @@ _SCHEMA = (
         completed_at TEXT,
         idempotency_key_hash TEXT,
         request_hash TEXT,
+        worker_id TEXT,
+        lease_expires_at TEXT,
         UNIQUE(tenant_id, batch_id)
     )""",
     """CREATE TABLE IF NOT EXISTS verification_batch_items (
@@ -133,6 +135,9 @@ _SCHEMA = (
     )""",
     "CREATE INDEX IF NOT EXISTS verification_batches_tenant_created ON verification_batches(tenant_id, created_at DESC)",
     "CREATE INDEX IF NOT EXISTS verification_batches_completed ON verification_batches(completed_at)",
+    "ALTER TABLE verification_batches ADD COLUMN IF NOT EXISTS worker_id TEXT",
+    "ALTER TABLE verification_batches ADD COLUMN IF NOT EXISTS lease_expires_at TEXT",
+    "CREATE INDEX IF NOT EXISTS verification_batches_lease ON verification_batches(status, lease_expires_at)",
     "CREATE INDEX IF NOT EXISTS verification_batch_webhooks_due ON verification_batch_webhook_events(delivered_at, next_attempt_at, locked_until)",
     "CREATE UNIQUE INDEX IF NOT EXISTS verification_batches_idempotency ON verification_batches(tenant_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL",
     "ALTER TABLE verification_batches ENABLE ROW LEVEL SECURITY",
