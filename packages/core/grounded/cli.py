@@ -964,7 +964,7 @@ def inspect_evidence(
 def index_policy(
     snapshot: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
     out: Path = typer.Option(..., "--out", help="New local index directory."),
-    engine: str = typer.Option("qdrant-edge", "--engine", help="Index engine: qdrant-edge, sqlite, or qwen3-dense."),
+    engine: str = typer.Option("qdrant-edge", "--engine", help="Index engine: qdrant-edge, sqlite, qwen3-dense, or hybrid."),
     model_dir: Path = typer.Option(None, "--model-dir", exists=True, file_okay=False, readable=True,
                                    help="Local Qwen3 Embedding artifact directory for qwen3-dense."),
 ) -> None:

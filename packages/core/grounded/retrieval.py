@@ -39,12 +39,39 @@ def build_index(
 ) -> dict[str, Any]:
     """Create a new local index; an existing destination is never replaced."""
     validate_draft_snapshot(snapshot)
-    if engine not in ("qdrant-edge", "sqlite", "qwen3-dense"):
-        raise ValueError("Index engine must be 'qdrant-edge', 'sqlite', or 'qwen3-dense'.")
+    if engine not in ("qdrant-edge", "sqlite", "qwen3-dense", "hybrid"):
+        raise ValueError("Index engine must be 'qdrant-edge', 'sqlite', 'qwen3-dense', or 'hybrid'.")
     clauses = _clauses(snapshot)
-    if engine == "qwen3-dense":
+    if engine in ("qwen3-dense", "hybrid"):
         if embedding_model_dir is None:
-            raise ValueError("The qwen3-dense engine requires --model-dir with a local model artifact.")
+            raise ValueError("Dense retrieval requires --model-dir with the pinned local Qwen3 artifact.")
+        if engine == "hybrid":
+            if not clauses:
+                raise ValueError("Hybrid retrieval requires at least one policy clause.")
+            directory.mkdir()
+            lexical_meta = build_sqlite_index(clauses, directory / "lexical")
+            dense_meta = build_dense_index(clauses, directory / "dense", embedding_model_dir)
+            dense_manifest = {"index_version": INDEX_VERSION, "snapshot_id": snapshot["snapshot_id"],
+                              "clause_count": len(clauses), **dense_meta}
+            with (directory / "dense" / "manifest.json").open("x", encoding="utf-8", newline="\n") as file:
+                json.dump(dense_manifest, file, indent=2, sort_keys=True)
+                file.write("\n")
+            hybrid_manifest = {
+                "index_version": INDEX_VERSION, "snapshot_id": snapshot["snapshot_id"],
+                "clause_count": len(clauses), "engine": "hybrid-rrf", "engine_version": "0.1",
+                "lexical_engine": "sqlite-fts5-bm25", "lexical_engine_version": lexical_meta["engine_version"],
+                "lexical_index_sha256": lexical_meta["index_sha256"],
+                "dense_engine": DENSE_ENGINE, "model_family": dense_meta["model_family"],
+                "model_id": dense_meta["model_id"], "model_revision": dense_meta["model_revision"],
+                "query_instruction": dense_meta["query_instruction"], "pooling": dense_meta["pooling"],
+                "model_sha256": dense_meta["model_sha256"], "vector_dimension": dense_meta["vector_dimension"],
+                "vector_dtype": dense_meta["vector_dtype"], "dense_index_sha256": dense_meta["index_sha256"],
+                "rrf_constant": 60,
+            }
+            with (directory / "manifest.json").open("x", encoding="utf-8", newline="\n") as file:
+                json.dump(hybrid_manifest, file, indent=2, sort_keys=True)
+                file.write("\n")
+            return hybrid_manifest
         dense_meta = build_dense_index(clauses, directory, embedding_model_dir)
         dense_manifest = {"index_version": INDEX_VERSION, "snapshot_id": snapshot["snapshot_id"],
                           "clause_count": len(clauses), **dense_meta}
@@ -105,7 +132,80 @@ def search_index(
               "clause_count": len(clauses)}
     candidates: list[dict[str, Any]] = []
     engine_name = manifest.get("engine") if isinstance(manifest, dict) else None
-    if engine_name == DENSE_ENGINE:
+    if engine_name == "hybrid-rrf":
+        if embedding_model_dir is None:
+            raise ValueError("This hybrid index requires the same local embedding model artifact used to build it.")
+        expected_fields = {
+            "index_version", "snapshot_id", "clause_count", "engine", "engine_version", "lexical_engine",
+            "lexical_engine_version", "lexical_index_sha256", "dense_engine", "model_family", "model_id",
+            "model_revision", "query_instruction", "pooling", "model_sha256", "vector_dimension",
+            "vector_dtype", "dense_index_sha256", "rrf_constant",
+        }
+        if (not isinstance(manifest, dict) or set(manifest) != expected_fields
+                or manifest.get("index_version") != INDEX_VERSION
+                or manifest.get("snapshot_id") != snapshot["snapshot_id"]
+                or manifest.get("clause_count") != len(clauses)
+                or manifest.get("engine_version") != "0.1"
+                or manifest.get("lexical_engine") != "sqlite-fts5-bm25"
+                or manifest.get("lexical_engine_version") != SQLITE_INDEX_VERSION
+                or manifest.get("lexical_index_sha256") != hashlib.sha256(
+                    ((directory / "lexical") / "index.sqlite3").read_bytes()).hexdigest()
+                or manifest.get("dense_engine") != DENSE_ENGINE
+                or manifest.get("model_family") != MODEL_FAMILY
+                or manifest.get("model_id") != MODEL_ID
+                or manifest.get("model_revision") != MODEL_REVISION
+                or manifest.get("query_instruction") != INSTRUCTION
+                or manifest.get("pooling") != POOLING
+                or manifest.get("vector_dtype") != "float32"
+                or manifest.get("rrf_constant") != 60):
+            raise ValueError("Hybrid index manifest does not match the snapshot or required engines.")
+        dense_manifest = load_json(((directory / "dense") / "manifest.json").read_text(encoding="utf-8"))
+        if (not isinstance(dense_manifest, dict)
+                or dense_manifest.get("snapshot_id") != snapshot["snapshot_id"]
+                or dense_manifest.get("clause_count") != len(clauses)
+                or dense_manifest.get("engine") != DENSE_ENGINE
+                or dense_manifest.get("engine_version") != "0.1"
+                or dense_manifest.get("model_family") != manifest.get("model_family")
+                or dense_manifest.get("model_sha256") != manifest.get("model_sha256")
+                or dense_manifest.get("model_id") != manifest.get("model_id")
+                or dense_manifest.get("model_revision") != manifest.get("model_revision")
+                or dense_manifest.get("query_instruction") != manifest.get("query_instruction")
+                or dense_manifest.get("pooling") != manifest.get("pooling")
+                or dense_manifest.get("vector_dimension") != manifest.get("vector_dimension")
+                or dense_manifest.get("vector_dtype") != manifest.get("vector_dtype")
+                or dense_manifest.get("index_sha256") != manifest.get("dense_index_sha256")):
+            raise ValueError("Hybrid dense index manifest does not match the combined index.")
+        lexical_limit = min(len(clauses), max(limit, 1000))
+        lexical_candidates, _ = search_sqlite_index(directory / "lexical", clauses, query, lexical_limit)
+        dense_candidates, _ = search_dense_index(clauses, directory / "dense", query, lexical_limit, embedding_model_dir)
+        lexical_by_id = {item["clause"]: item for item in lexical_candidates}
+        dense_by_id = {item["clause"]: item for item in dense_candidates}
+        fusion_scores: dict[str, float] = {}
+        for rank, clause_id in enumerate(lexical_by_id, start=1):
+            fusion_scores[clause_id] = fusion_scores.get(clause_id, 0.0) + 1 / (60 + rank)
+        for rank, clause_id in enumerate(dense_by_id, start=1):
+            fusion_scores[clause_id] = fusion_scores.get(clause_id, 0.0) + 1 / (60 + rank)
+        by_id = {clause["clause_id"]: clause for clause in clauses}
+        fused = sorted(fusion_scores.items(), key=lambda item: (-round(item[1], 9), item[0]))
+        for clause_id, score in fused[:limit]:
+            clause = by_id[clause_id]
+            item: dict[str, Any] = {
+                "clause": clause_id, "document": clause["document_id"], "chars": clause["chars"],
+                "text": clause["text"], "score": round(score, 9),
+                "retrieval_sources": [name for name, rows in (("bm25", lexical_by_id), ("dense", dense_by_id))
+                                      if clause_id in rows],
+                "component_scores": {
+                    name: rows[clause_id]["score"] for name, rows in (("bm25", lexical_by_id), ("dense", dense_by_id))
+                    if clause_id in rows
+                },
+            }
+            for optional in ("page", "source_path", "source_regions"):
+                if optional in clause:
+                    item[optional] = clause[optional]
+            candidates.append(item)
+        match_count = len(clauses)
+        retrieval_name = "hybrid-rrf"
+    elif engine_name == DENSE_ENGINE:
         if embedding_model_dir is None:
             raise ValueError("This dense index requires the same local embedding model artifact used to build it.")
         expected_fields = {"index_version", "snapshot_id", "clause_count", "engine", "engine_version",

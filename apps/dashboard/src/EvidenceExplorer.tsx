@@ -16,7 +16,7 @@ type Closure = {
 };
 
 type SearchSummary = {
-  retrieval: 'qdrant-edge-bm25' | 'sqlite-fts5-bm25' | 'qwen3-embedding-local';
+  retrieval: 'qdrant-edge-bm25' | 'sqlite-fts5-bm25' | 'qwen3-embedding-local' | 'hybrid-rrf';
   match_count: number;
   candidate_truncated: boolean;
   candidates: { clause: string; score: number }[];

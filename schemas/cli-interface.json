@@ -3130,7 +3130,7 @@
           ],
           "required": false,
           "multiple": false,
-          "help": "Index engine: qdrant-edge, sqlite, or qwen3-dense.",
+          "help": "Index engine: qdrant-edge, sqlite, qwen3-dense, or hybrid.",
           "constraints": {
             "choices": [
               "qdrant-edge",
