@@ -1,0 +1,65 @@
+# Grounded or Not Helm chart
+
+This chart installs a **single-tenant** API and dashboard into an existing Kubernetes cluster. It is a deployment baseline, not the PRD's complete SaaS platform: the API uses one replica and a persistent filesystem policy store, with no tenant identity, database migration, managed key custody, or backup controller.
+
+## Build and publish images
+
+The default image names are local placeholders. Build the API and dashboard images from the repository root, push them to a registry available to the cluster, then set each repository and either an immutable tag or digest in a protected values file. A `sha256:` digest takes precedence over the tag:
+
+```powershell
+docker build --target api -t registry.example.com/grounded/api:0.1.0 .
+docker build --target dashboard -t registry.example.com/grounded/dashboard:0.1.0 .
+docker push registry.example.com/grounded/api:0.1.0
+docker push registry.example.com/grounded/dashboard:0.1.0
+```
+
+For a private registry, create an `imagePullSecret` in the release namespace and set `imagePullSecrets` in the values file. Use immutable release tags and record the image digests in the deployment record.
+
+## Install
+
+Create the namespace, a Kubernetes Secret containing a 32–512 character URL-safe API key under key `api-key`, and (if using Ingress) a TLS Secret. Do not put secret values in Helm values, command-line `--set` arguments, or source control. Set the secret's name in `api.existingApiKeySecret.name`.
+
+Example `site-values.yaml`:
+
+```yaml
+api:
+  image:
+    repository: registry.example.com/grounded/api
+    tag: 0.1.0
+    # Prefer digest: sha256:<64-lowercase-hex-from-registry> for immutable pinning.
+  existingApiKeySecret:
+    name: grounded-api-key
+dashboard:
+  image:
+    repository: registry.example.com/grounded/dashboard
+    tag: 0.1.0
+```
+
+Install the release:
+
+```powershell
+helm upgrade --install grounded deploy/helm/grounded-or-not `
+  --namespace grounded --create-namespace `
+  --values site-values.yaml
+```
+
+The API is a ClusterIP service and has exactly one replica because the local policy store is single-writer. Its persistent volume claim defaults to 10 GiB and ReadWriteOnce. Confirm the cluster's default StorageClass or set `api.persistence.storageClassName` explicitly. Plan and rehearse storage snapshots and restores outside this chart.
+
+## External access
+
+The dashboard Service is cluster-internal by default. To use this chart's NGINX Ingress, configure all of the following:
+
+- A TLS Secret in the release namespace.
+- An authenticated external-auth service supported by the NGINX Ingress controller.
+- An API key Secret referenced by `api.existingApiKeySecret.name`.
+- `ingress.enabled`, `ingress.host`, `ingress.tlsSecretName`, and `ingress.authUrl` using HTTPS in the protected values file.
+
+The template refuses to render an Ingress without TLS and an external-auth URL. If a different gateway is used, leave chart Ingress disabled and route through that gateway. The dashboard does not authenticate users; the API key is a shared service credential, not user identity or tenant isolation.
+
+## Operational behavior
+
+- API and dashboard pods use non-root UIDs, read-only root filesystems, dropped capabilities, RuntimeDefault seccomp, no service-account token, resource requests/limits, and HTTP health probes.
+- API uses a Recreate update strategy and one replica to avoid two writers sharing the same policy volume.
+- API and dashboard write scratch/configuration data only to bounded memory-backed `emptyDir` mounts.
+- The chart does not configure external telemetry, backups, retention, network policies, OIDC/SAML, or tenant isolation. Those remain required before a multi-tenant or regulated production rollout.
+- The chart does not publish or sign images. Use the repository's container SBOM and vulnerability scan workflow, and add image signing/provenance in the release pipeline before production distribution.

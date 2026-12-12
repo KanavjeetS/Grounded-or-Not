@@ -11,7 +11,7 @@ server {
     add_header X-Frame-Options DENY always;
 
     location /v1/ {
-        proxy_pass http://api:18091/v1/;
+        proxy_pass http://${GROUNDED_API_UPSTREAM}/v1/;
         proxy_http_version 1.1;
         proxy_set_header Authorization "Bearer ${GROUNDED_API_KEY}";
         proxy_set_header Host $host;
@@ -24,14 +24,14 @@ server {
     }
 
     location /health/ {
-        proxy_pass http://api:18091/health/;
+        proxy_pass http://${GROUNDED_API_UPSTREAM}/health/;
         proxy_set_header Host $host;
         proxy_connect_timeout 5s;
         proxy_read_timeout 10s;
     }
 
     location = /openapi.json {
-        proxy_pass http://api:18091/openapi.json;
+        proxy_pass http://${GROUNDED_API_UPSTREAM}/openapi.json;
         proxy_set_header Authorization "Bearer ${GROUNDED_API_KEY}";
         proxy_set_header Host $host;
     }

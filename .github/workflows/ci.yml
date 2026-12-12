@@ -66,6 +66,30 @@ jobs:
       - run: npm audit --prefix ../../packages/sdk-typescript --audit-level=high
       - run: npm test --prefix ../../packages/sdk-typescript
       - run: npm run pack:check --prefix ../../packages/sdk-typescript
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install checksum-verified Helm
+        run: |
+          curl --fail --location --silent --show-error \
+            https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz --output helm.tar.gz
+          echo 'd1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983  helm.tar.gz' | sha256sum --check
+          tar -xzf helm.tar.gz
+          echo "$PWD/linux-amd64" >> "$GITHUB_PATH"
+      - name: Lint Kubernetes chart
+        run: helm lint --strict deploy/helm/grounded-or-not
+      - name: Render private cluster deployment
+        run: helm template grounded deploy/helm/grounded-or-not --namespace grounded --output-dir rendered
+      - name: Render TLS and external-auth Ingress
+        run: >-
+          helm template grounded deploy/helm/grounded-or-not --namespace grounded
+          --set ingress.enabled=true
+          --set api.existingApiKeySecret.name=grounded-api-key
+          --set ingress.tlsSecretName=grounded-tls
+          --set ingress.authUrl=https://auth.example.com/check
+      - name: Package Kubernetes chart
+        run: helm package deploy/helm/grounded-or-not --destination "$RUNNER_TEMP"
   container:
     runs-on: ubuntu-latest
     steps:

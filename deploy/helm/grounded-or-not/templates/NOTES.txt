@@ -1,0 +1,14 @@
+Grounded or Not is installed as a single-tenant release.
+
+The API service is cluster-internal. The API uses one replica because the local policy history is backed by a single-writer filesystem store.
+
+To reach the dashboard for a private operator check:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "grounded-or-not.fullname" . }}-dashboard 8080:{{ .Values.dashboard.port }}
+
+Open http://127.0.0.1:8080 after the dashboard pod is ready.
+
+{{- if not .Values.api.existingApiKeySecret.name }}
+No API key Secret was configured. Create a Kubernetes Secret and set api.existingApiKeySecret.name/key to require the shared API key.
+{{- end }}
+
+This chart does not provide user identity or tenant isolation. If you enable Ingress, it requires TLS and an external-auth URL; review the auth controller configuration before exposing the dashboard.

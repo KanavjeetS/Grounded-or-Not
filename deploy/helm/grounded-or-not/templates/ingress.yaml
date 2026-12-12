@@ -1,0 +1,39 @@
+{{- if .Values.ingress.enabled }}
+{{- if not .Values.ingress.host }}{{ fail "ingress.host is required when ingress.enabled is true" }}{{ end }}
+{{- if not .Values.ingress.tlsSecretName }}{{ fail "ingress.tlsSecretName is required; terminate TLS at the trusted ingress" }}{{ end }}
+{{- if not .Values.ingress.authUrl }}{{ fail "ingress.authUrl is required; the dashboard does not authenticate users" }}{{ end }}
+{{- if not (regexMatch "^https://" .Values.ingress.authUrl) }}{{ fail "ingress.authUrl must use HTTPS" }}{{ end }}
+{{- if not .Values.api.existingApiKeySecret.name }}{{ fail "api.existingApiKeySecret.name is required when Ingress is enabled" }}{{ end }}
+{{- if hasKey (.Values.ingress.annotations | default dict) "nginx.ingress.kubernetes.io/auth-url" }}{{ fail "ingress.auth-url is managed by ingress.authUrl and cannot be overridden in annotations" }}{{ end }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "grounded-or-not.fullname" . }}
+  labels:
+    {{- include "grounded-or-not.labels" . | nindent 4 }}
+  annotations:
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    nginx.ingress.kubernetes.io/auth-url: {{ .Values.ingress.authUrl | quote }}
+    {{- with .Values.ingress.authSignInUrl }}
+    nginx.ingress.kubernetes.io/auth-signin: {{ . | quote }}
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className | quote }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host | quote }}
+      secretName: {{ .Values.ingress.tlsSecretName | quote }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "grounded-or-not.fullname" . }}-dashboard
+                port:
+                  number: {{ .Values.dashboard.port }}
+{{- end }}

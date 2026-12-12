@@ -1,0 +1,90 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "grounded-or-not.fullname" . }}-dashboard
+  labels:
+    {{- include "grounded-or-not.labels" . | nindent 4 }}
+    app.kubernetes.io/component: dashboard
+spec:
+  replicas: {{ .Values.dashboard.replicas }}
+  selector:
+    matchLabels:
+      {{- include "grounded-or-not.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: dashboard
+  template:
+    metadata:
+      labels:
+        {{- include "grounded-or-not.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: dashboard
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.dashboard.securityContext.runAsUser }}
+        runAsGroup: {{ .Values.dashboard.securityContext.runAsGroup }}
+        fsGroup: {{ .Values.dashboard.securityContext.runAsGroup }}
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: dashboard
+          image: {{ include "grounded-or-not.image" .Values.dashboard.image | quote }}
+          imagePullPolicy: {{ .Values.dashboard.image.pullPolicy }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ .Values.dashboard.securityContext.runAsUser }}
+            runAsGroup: {{ .Values.dashboard.securityContext.runAsGroup }}
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: {{ .Values.dashboard.port }}
+              protocol: TCP
+          env:
+            - name: GROUNDED_API_UPSTREAM
+              value: {{ printf "%s-api:%v" (include "grounded-or-not.fullname" .) .Values.api.port | quote }}
+            - name: NGINX_ENVSUBST_FILTER
+              value: "^(GROUNDED_API_KEY|GROUNDED_API_UPSTREAM)$"
+            {{- if .Values.api.existingApiKeySecret.name }}
+            - name: GROUNDED_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.existingApiKeySecret.name | quote }}
+                  key: {{ .Values.api.existingApiKeySecret.key | quote }}
+                  optional: false
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.dashboard.resources | nindent 12 }}
+          volumeMounts:
+            - name: nginx-config
+              mountPath: /etc/nginx/conf.d
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: nginx-config
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi

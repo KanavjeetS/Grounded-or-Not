@@ -66,7 +66,8 @@ services:
       - /etc/nginx/conf.d:rw,noexec,nosuid,size=1m,uid=101,gid=101,mode=0755
     environment:
       GROUNDED_API_KEY: ${GROUNDED_API_KEY:-}
-      NGINX_ENVSUBST_FILTER: ^GROUNDED_API_KEY$
+      GROUNDED_API_UPSTREAM: api:18091
+      NGINX_ENVSUBST_FILTER: "^(GROUNDED_API_KEY|GROUNDED_API_UPSTREAM)$"
     ports:
       - "127.0.0.1:${GROUNDED_DASHBOARD_PORT:-18080}:8080"
     depends_on:

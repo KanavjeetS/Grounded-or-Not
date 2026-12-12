@@ -1,0 +1,59 @@
+nameOverride: ""
+fullnameOverride: ""
+imagePullSecrets: []
+
+api:
+  image:
+    repository: grounded-or-not-api
+    tag: local
+    digest: ""
+    pullPolicy: IfNotPresent
+  port: 18091
+  maxRequestBytes: 16777216
+  existingApiKeySecret:
+    name: ""
+    key: api-key
+  persistence:
+    enabled: true
+    storageClassName: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 10Gi
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+  securityContext:
+    runAsUser: 1001
+    runAsGroup: 1001
+
+dashboard:
+  replicas: 1
+  image:
+    repository: grounded-or-not-dashboard
+    tag: local
+    digest: ""
+    pullPolicy: IfNotPresent
+  port: 8080
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  securityContext:
+    runAsUser: 101
+    runAsGroup: 101
+
+ingress:
+  enabled: false
+  className: nginx
+  host: grounded.example.com
+  tlsSecretName: ""
+  authUrl: ""
+  authSignInUrl: ""
+  annotations: {}
