@@ -28,6 +28,7 @@ def close_evidence(
         raise ValueError("Invalid rule set: " + " ".join(errors))
 
     clauses = {clause["clause_id"]: clause for clause in snapshot["clauses"]}
+    source_reviews = {item["clause_id"]: item for item in rule_set.get("source_coverage_reviews", [])}
     unknown = sorted(set(clause_ids) - clauses.keys())
     if unknown:
         raise ValueError("Unknown clause IDs: " + ", ".join(unknown))
@@ -133,6 +134,36 @@ def close_evidence(
             item["source_path"] = clause["source_path"]
         if "source_regions" in clause:
             item["source_regions"] = clause["source_regions"]
+        coverage_review = source_reviews.get(clause_id)
+        if coverage_review is None:
+            item["source_coverage_review"] = None
+        else:
+            disposition = coverage_review["disposition"]
+            approval = coverage_review["review"]
+            cited_spans = sorted(
+                source["chars"]
+                for rule in rules.values() if rule["rule_id"] in coverage_review["rule_ids"]
+                for source in rule["source"] if source["clause"] == clause_id
+            )
+            start, end = clause["chars"]
+            cursor = start
+            for span_start, span_end in cited_spans:
+                if span_start > cursor:
+                    break
+                cursor = max(cursor, span_end)
+            disposition_complete = (
+                disposition == "GOVERNING" and cursor >= end or
+                disposition == "NON_GOVERNING" and bool(coverage_review["rationale"].strip())
+            )
+            item["source_coverage_review"] = {
+                "disposition": disposition,
+                "rationale": coverage_review["rationale"],
+                "status": approval["status"],
+                "reviewers": approval["by"],
+                "review_record_complete": (
+                    approval["status"] == "approved" and len(approval["by"]) >= 2 and disposition_complete
+                ),
+            }
         evidence.append(item)
     return {
         "schema_version": "0.1",
