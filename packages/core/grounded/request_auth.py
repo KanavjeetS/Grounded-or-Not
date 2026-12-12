@@ -27,6 +27,7 @@ _RFC3339_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-
 _PUBLIC_PATHS = frozenset({"/health/live", "/health/ready"})
 _ROUTE_SCOPES: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/v1/verify"): ("verification:run",),
+    ("POST", "/v1/guardrail"): ("verification:run",),
     ("POST", "/v1/model-review"): ("verification:run",),
     ("POST", "/v1/duration-comparison"): ("verification:run",),
     ("POST", "/v1/ensemble-diagnostic"): ("verification:run",),
