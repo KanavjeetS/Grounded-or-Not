@@ -164,6 +164,15 @@ spec:
               value: {{ .Values.api.quota.windowSeconds | quote }}
             - name: GROUNDED_API_QUOTA_KEY_PREFIX
               value: {{ .Values.api.quota.keyPrefix | quote }}
+            {{- if or .Values.api.quota.tierLimits .Values.api.quota.tenantTiers }}
+            {{- if or (not .Values.api.quota.tierLimits) (not .Values.api.quota.tenantTiers) }}
+            {{- fail "api.quota.tierLimits and api.quota.tenantTiers must both be configured" }}
+            {{- end }}
+            - name: GROUNDED_API_QUOTA_TIER_LIMITS_JSON
+              value: {{ .Values.api.quota.tierLimits | toJson | quote }}
+            - name: GROUNDED_API_QUOTA_TENANT_TIERS_JSON
+              value: {{ .Values.api.quota.tenantTiers | toJson | quote }}
+            {{- end }}
             {{- end }}
             {{- if .Values.api.idempotency.existingRedisSecret.name }}
             - name: GROUNDED_API_IDEMPOTENCY_REDIS_URL

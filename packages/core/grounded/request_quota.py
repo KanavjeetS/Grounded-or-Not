@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from typing import Any
@@ -34,11 +35,15 @@ def _positive_integer(name: str, value: str, maximum: int) -> int:
     return parsed
 
 
-def configured_request_quota() -> tuple[str, int, int, str] | None:
+def configured_request_quota() -> tuple[str, int, int, str, dict[str, int], dict[str, str]] | None:
     """Return the external quota backend configuration, or disable quotas."""
     redis_url = os.environ.get("GROUNDED_API_QUOTA_REDIS_URL", "").strip()
     raw_limit = os.environ.get("GROUNDED_API_QUOTA_MAX_REQUESTS", "").strip()
+    raw_tier_limits = os.environ.get("GROUNDED_API_QUOTA_TIER_LIMITS_JSON", "").strip()
+    raw_tenant_tiers = os.environ.get("GROUNDED_API_QUOTA_TENANT_TIERS_JSON", "").strip()
     if not redis_url and not raw_limit:
+        if raw_tier_limits or raw_tenant_tiers:
+            raise RuntimeError("API quota tiers require shared quotas to be enabled.")
         return None
     if not redis_url or not raw_limit:
         raise RuntimeError(
@@ -59,17 +64,45 @@ def configured_request_quota() -> tuple[str, int, int, str] | None:
     prefix = os.environ.get("GROUNDED_API_QUOTA_KEY_PREFIX", "grounded:api:quota").strip()
     if not _PREFIX_PATTERN.fullmatch(prefix):
         raise RuntimeError("GROUNDED_API_QUOTA_KEY_PREFIX must be 1–128 letters, digits, colons, underscores, or hyphens.")
-    return redis_url, maximum, window, prefix
+    if bool(raw_tier_limits) != bool(raw_tenant_tiers):
+        raise RuntimeError(
+            "Configure both GROUNDED_API_QUOTA_TIER_LIMITS_JSON and GROUNDED_API_QUOTA_TENANT_TIERS_JSON."
+        )
+    tier_limits: dict[str, int] = {}
+    tenant_tiers: dict[str, str] = {}
+    if raw_tier_limits and raw_tenant_tiers:
+        try:
+            limits_value = json.loads(raw_tier_limits)
+            tenants_value = json.loads(raw_tenant_tiers)
+        except json.JSONDecodeError as error:
+            raise RuntimeError("API quota tier configuration must contain valid JSON objects.") from error
+        if (not isinstance(limits_value, dict) or not limits_value
+                or any(not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", name)
+                       or type(limit) is not int or not 1 <= limit <= 1_000_000
+                       for name, limit in limits_value.items())):
+            raise RuntimeError("GROUNDED_API_QUOTA_TIER_LIMITS_JSON must map tier names to limits from 1 to 1000000.")
+        if (not isinstance(tenants_value, dict) or not tenants_value
+                or any(not isinstance(tenant, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", tenant)
+                       or not isinstance(tier, str) or tier not in limits_value
+                       for tenant, tier in tenants_value.items())):
+            raise RuntimeError("GROUNDED_API_QUOTA_TENANT_TIERS_JSON must map tenant IDs to configured tiers.")
+        tier_limits = limits_value
+        tenant_tiers = tenants_value
+    return redis_url, maximum, window, prefix, tier_limits, tenant_tiers
 
 
 class RequestQuotaMiddleware:
     """Apply an atomic per-tenant fixed-window quota across API replicas."""
 
-    def __init__(self, app: ASGIApp, config: tuple[str, int, int, str] | None) -> None:
+    def __init__(
+        self, app: ASGIApp, config: tuple[str, int, int, str, dict[str, int], dict[str, str]] | None,
+    ) -> None:
         self.app = app
         self.maximum = config[1] if config else 0
         self.window_seconds = config[2] if config else 0
         self.key_prefix = config[3] if config else ""
+        self.tier_limits = config[4] if config else {}
+        self.tenant_tiers = config[5] if config else {}
         self.redis = Redis.from_url(
             config[0], socket_connect_timeout=1, socket_timeout=1, retry_on_timeout=False
         ) if config else None
@@ -96,6 +129,8 @@ class RequestQuotaMiddleware:
             return
         tenant_hash = hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()
         key = f"{self.key_prefix}:{tenant_hash}"
+        tier = self.tenant_tiers.get(tenant_id)
+        maximum = self.tier_limits.get(tier, self.maximum) if tier else self.maximum
         try:
             result = await self.redis.eval(_TAKE_QUOTA, 1, key, self.window_seconds)
             count, ttl = int(result[0]), int(result[1])
@@ -107,14 +142,14 @@ class RequestQuotaMiddleware:
             await response(scope, receive, send)
             return
 
-        remaining = max(0, self.maximum - count)
+        remaining = max(0, maximum - count)
         reset_after = max(1, ttl)
         quota_headers = [
-            (b"ratelimit-limit", str(self.maximum).encode("ascii")),
+            (b"ratelimit-limit", str(maximum).encode("ascii")),
             (b"ratelimit-remaining", str(remaining).encode("ascii")),
             (b"ratelimit-reset", str(reset_after).encode("ascii")),
         ]
-        if count > self.maximum:
+        if count > maximum:
             quota_headers.append((b"retry-after", str(reset_after).encode("ascii")))
             response = JSONResponse(
                 {"detail": "Tenant API request quota exceeded."}, status_code=429, headers=dict(

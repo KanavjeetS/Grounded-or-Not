@@ -69,6 +69,8 @@ api:
     maxRequestsPerWindow: 0
     windowSeconds: 60
     keyPrefix: grounded:api:quota
+    tierLimits: {}
+    tenantTiers: {}
   idempotency:
     existingRedisSecret:
       name: ""
