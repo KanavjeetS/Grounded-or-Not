@@ -15,17 +15,18 @@ function configuredApiKey(): string | undefined {
 }
 
 const apiKey = configuredApiKey();
+const apiTarget = process.env.GROUNDED_DASHBOARD_API_TARGET || 'http://127.0.0.1:18091';
 
 export default defineConfig({
   server: {
     proxy: {
       '/v1': {
-        target: 'http://127.0.0.1:18091',
+        target: apiTarget,
         configure(proxy) {
           if (apiKey) proxy.on('proxyReq', proxyRequest => proxyRequest.setHeader('authorization', `Bearer ${apiKey}`));
         },
       },
-      '/health': 'http://127.0.0.1:18091',
+      '/health': apiTarget,
     },
   },
   build: {

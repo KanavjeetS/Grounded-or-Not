@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const reportPath = new URL('../../../packages/core/grounded/sample_report.json', import.meta.url);
 const report = JSON.parse(readFileSync(reportPath, 'utf8')) as Record<string, unknown>;
@@ -62,4 +63,30 @@ test('rejects an applied diagnostic when whole-answer coverage is incomplete', a
   await page.getByRole('button', { name: 'Check answer' }).click();
   await expect(page.getByRole('alert')).toContainText('coverage and applied diagnostics are inconsistent');
   await expect(page.getByText('SIGNED POLICY REVIEW CANDIDATES', { exact: true })).toHaveCount(0);
+});
+
+test('connects a tenant and verifies then replays its generated signed policy through the dashboard', async ({ page }) => {
+  const stateFile = process.env.GROUNDED_E2E_ACTIVE_DEMO_STATE;
+  test.skip(!stateFile, 'Run through npm run test:e2e to provision the isolated tenant demo.');
+  const state = JSON.parse(readFileSync(stateFile!, 'utf8')) as { demoDir: string; token: string };
+  const answer = readFileSync(join(state.demoDir, 'answer.txt'), 'utf8');
+  const context = JSON.parse(readFileSync(join(state.demoDir, 'context.json'), 'utf8')) as Record<string, unknown>;
+
+  await page.goto('http://127.0.0.1:4174');
+  await page.getByLabel('TENANT API KEY OR OIDC ACCESS TOKEN').fill(state.token);
+  await page.getByRole('button', { name: 'Connect tenant' }).click();
+  await expect(page.getByText('Tenant: synthetic-tenant')).toBeVisible();
+
+  await page.locator('#customer-context').fill(JSON.stringify(context));
+  await page.locator('#answer').fill(answer);
+  await page.getByLabel("Verify against the tenant's signed active policy").check();
+  await page.getByRole('button', { name: 'Check answer' }).click();
+
+  await expect(page.getByText('SIGNED POLICY VERDICT', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Signed policy verdict applied: contradicted\. Answer verdict: policy violation\./)).toBeVisible();
+  await expect(page.getByText('PROVISIONAL DELIVERY DECISION · HANDOFF', { exact: true })).toBeVisible();
+  await expect(page.locator('.evidence').filter({ hasText: 'refunds.txt/' })).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'Replay signed policy' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Historical signed-policy replay matched the report hash.' })).toBeVisible();
 });

@@ -20,3 +20,16 @@ test('rejects duplicate keys in JSON text fields', async ({ page }) => {
   await page.getByRole('button', { name: 'Analyze action', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Duplicate JSON object key: "tier".');
 });
+
+test('rejects duplicate keys in Playground customer context before verification', async ({ page }) => {
+  let requestSent = false;
+  await page.route('**/v1/verify', async route => {
+    requestSent = true;
+    await route.fulfill({ status: 500, contentType: 'application/json', body: '{}' });
+  });
+  await page.goto('/');
+  await page.locator('#customer-context').fill('{"item":{"category":"clearance","category":"regular"}}');
+  await page.getByRole('button', { name: 'Check answer' }).click();
+  await expect(page.getByRole('alert')).toContainText('Duplicate JSON object key: "category".');
+  expect(requestSent).toBe(false);
+});
