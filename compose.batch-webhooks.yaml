@@ -1,0 +1,6 @@
+services:
+  api:
+    environment:
+      GROUNDED_BATCH_WEBHOOK_CONFIG_FILE: /run/secrets/batch-webhooks.json
+    volumes:
+      - ${GROUNDED_BATCH_WEBHOOKS_FILE_SOURCE:?Set GROUNDED_BATCH_WEBHOOKS_FILE_SOURCE to a protected config file}:/run/secrets/batch-webhooks.json:ro

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+import json
 import os
 from pathlib import Path
 import re
@@ -13,6 +14,7 @@ from uuid import uuid4
 
 _TENANT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 _BATCH_ID = re.compile(r"[0-9a-f]{32}\Z")
+_WEBHOOK_TENANTS: frozenset[str] = frozenset()
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS verification_batches (
     batch_id TEXT PRIMARY KEY,
@@ -38,6 +40,22 @@ CREATE TABLE IF NOT EXISTS verification_batch_items (
     updated_at TEXT NOT NULL,
     PRIMARY KEY(batch_id, ordinal)
 );
+CREATE TABLE IF NOT EXISTS verification_batch_webhook_events (
+    event_id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT NOT NULL,
+    locked_until TEXT,
+    delivered_at TEXT,
+    last_error_code TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(batch_id, event_type)
+);
+CREATE INDEX IF NOT EXISTS verification_batch_webhooks_due
+    ON verification_batch_webhook_events(delivered_at, next_attempt_at, locked_until);
 """
 
 
@@ -56,6 +74,112 @@ _MAX_RETAINED_BATCHES_PER_TENANT = 500
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def set_webhook_tenants(tenant_ids: set[str]) -> None:
+    """Enable completion events only for tenants with configured destinations."""
+    global _WEBHOOK_TENANTS
+    for tenant_id in tenant_ids:
+        _validate_owner(tenant_id)
+    _WEBHOOK_TENANTS = frozenset(tenant_ids)
+
+
+def _enqueue_webhook(connection: sqlite3.Connection, batch_id: str, tenant_id: str,
+                     status: str, completed_at: str) -> None:
+    if tenant_id not in _WEBHOOK_TENANTS:
+        return
+    counts = connection.execute(
+        "SELECT status, COUNT(*) AS count FROM verification_batch_items WHERE batch_id = ? GROUP BY status",
+        (batch_id,),
+    ).fetchall()
+    progress = {str(row["status"]): int(row["count"]) for row in counts}
+    event_id = uuid4().hex
+    event_type = "batch.completed"
+    payload = {
+        "event_id": event_id,
+        "event_type": event_type,
+        "tenant_id": tenant_id,
+        "batch_id": batch_id,
+        "status": status,
+        "total": sum(progress.values()),
+        "succeeded": progress.get("succeeded", 0),
+        "failed": progress.get("failed", 0),
+        "completed_at": completed_at,
+    }
+    connection.execute(
+        "INSERT OR IGNORE INTO verification_batch_webhook_events "
+        "(event_id, batch_id, tenant_id, event_type, payload_json, next_attempt_at, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (event_id, batch_id, tenant_id, event_type, json.dumps(payload, separators=(",", ":")),
+         completed_at, completed_at),
+    )
+
+
+def claim_webhook_event() -> dict[str, Any] | None:
+    """Claim one due outbox event with a short lease for crash recovery."""
+    connection = _connect()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        now = datetime.now(UTC)
+        now_text = now.isoformat(timespec="microseconds").replace("+00:00", "Z")
+        row = connection.execute(
+            "SELECT event_id, tenant_id, event_type, payload_json, attempts "
+            "FROM verification_batch_webhook_events WHERE delivered_at IS NULL "
+            "AND next_attempt_at <= ? AND (locked_until IS NULL OR locked_until <= ?) "
+            "ORDER BY next_attempt_at, created_at LIMIT 1",
+            (now_text, now_text),
+        ).fetchone()
+        if row is None:
+            connection.commit()
+            return None
+        lease = (now + timedelta(seconds=30)).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        connection.execute(
+            "UPDATE verification_batch_webhook_events SET locked_until = ? WHERE event_id = ?",
+            (lease, row["event_id"]),
+        )
+        connection.commit()
+        return {key: row[key] for key in ("event_id", "tenant_id", "event_type", "payload_json", "attempts")}
+    except sqlite3.Error as error:
+        connection.rollback()
+        raise BatchStoreError("A batch webhook event could not be claimed.") from error
+    finally:
+        connection.close()
+
+
+def finish_webhook_event(event_id: str, *, error_code: str | None) -> None:
+    """Record delivery and schedule bounded retry after a safe failure code."""
+    connection = _connect()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT attempts FROM verification_batch_webhook_events WHERE event_id = ? AND delivered_at IS NULL",
+            (event_id,),
+        ).fetchone()
+        if row is None:
+            connection.commit()
+            return
+        timestamp = datetime.now(UTC)
+        if error_code is None:
+            connection.execute(
+                "UPDATE verification_batch_webhook_events SET delivered_at = ?, locked_until = NULL, "
+                "last_error_code = NULL WHERE event_id = ?",
+                (timestamp.isoformat(timespec="microseconds").replace("+00:00", "Z"), event_id),
+            )
+        else:
+            attempts = int(row["attempts"]) + 1
+            next_attempt = timestamp + timedelta(seconds=min(2 ** min(attempts, 12), 3600))
+            connection.execute(
+                "UPDATE verification_batch_webhook_events SET attempts = ?, next_attempt_at = ?, "
+                "locked_until = NULL, last_error_code = ? WHERE event_id = ?",
+                (attempts, next_attempt.isoformat(timespec="microseconds").replace("+00:00", "Z"),
+                 error_code, event_id),
+            )
+        connection.commit()
+    except sqlite3.Error as error:
+        connection.rollback()
+        raise BatchStoreError("A batch webhook delivery result could not be saved.") from error
+    finally:
+        connection.close()
 
 
 def _database_path() -> Path:
@@ -119,7 +243,12 @@ def _purge_expired(connection: sqlite3.Connection, days: int) -> int:
         "DELETE FROM verification_batches WHERE completed_at IS NOT NULL AND completed_at < ?",
         (cutoff,),
     )
-    return max(cursor.rowcount, 0)
+    removed = max(cursor.rowcount, 0)
+    events = connection.execute(
+        "DELETE FROM verification_batch_webhook_events WHERE delivered_at IS NOT NULL AND created_at < ?",
+        (cutoff,),
+    )
+    return removed + max(events.rowcount, 0)
 
 
 def _reclaim_deleted_storage(connection: sqlite3.Connection) -> None:
@@ -220,11 +349,16 @@ def recover_pending_batches() -> list[tuple[str, str]]:
             "WHERE status = 'running' AND cancel_requested = 0",
             (timestamp,),
         )
+        cancelled = connection.execute(
+            "SELECT batch_id, tenant_id FROM verification_batches WHERE status = 'running' AND cancel_requested = 1",
+        ).fetchall()
         connection.execute(
             "UPDATE verification_batches SET status = 'cancelled', updated_at = ?, completed_at = ? "
             "WHERE status = 'running' AND cancel_requested = 1",
             (timestamp, timestamp),
         )
+        for row in cancelled:
+            _enqueue_webhook(connection, str(row["batch_id"]), str(row["tenant_id"]), "cancelled", timestamp)
         rows = connection.execute(
             "SELECT batch_id, tenant_id FROM verification_batches WHERE status = 'queued' ORDER BY created_at",
         ).fetchall()
@@ -296,6 +430,7 @@ def start_batch(batch_id: str, tenant_id: str) -> bool:
                 "WHERE batch_id = ? AND tenant_id = ?",
                 (timestamp, timestamp, batch_id, tenant_id),
             )
+            _enqueue_webhook(connection, batch_id, tenant_id, "cancelled", timestamp)
             connection.commit()
             return False
         cursor = connection.execute(
@@ -388,6 +523,8 @@ def finish_batch(batch_id: str, tenant_id: str) -> str:
             "WHERE batch_id = ? AND tenant_id = ?",
             (status, timestamp, completed_at, batch_id, tenant_id),
         )
+        if completed_at is not None:
+            _enqueue_webhook(connection, batch_id, tenant_id, status, completed_at)
         connection.commit()
         return status
     except sqlite3.Error as error:
@@ -449,6 +586,7 @@ def cancel_batch(batch_id: str, tenant_id: str) -> dict[str, Any] | None:
                 "updated_at = ?, completed_at = ? WHERE batch_id = ? AND tenant_id = ?",
                 (timestamp, timestamp, batch_id, tenant_id),
             )
+            _enqueue_webhook(connection, batch_id, tenant_id, status, timestamp)
         elif status == "running":
             connection.execute(
                 "UPDATE verification_batches SET cancel_requested = 1, updated_at = ? "
@@ -481,12 +619,22 @@ def get_batch(batch_id: str, tenant_id: str) -> dict[str, Any] | None:
             (batch_id,),
         ).fetchall()
         progress = {str(item["status"]): int(item["count"]) for item in counts}
+        webhook = connection.execute(
+            "SELECT attempts, next_attempt_at, delivered_at, last_error_code "
+            "FROM verification_batch_webhook_events WHERE batch_id = ? AND tenant_id = ?",
+            (batch_id, tenant_id),
+        ).fetchone()
         return {
             "batch_id": str(row["batch_id"]), "status": str(row["status"]), "total": int(row["total"]),
             "succeeded": progress.get("succeeded", 0), "failed": progress.get("failed", 0),
             "pending": progress.get("queued", 0), "running": progress.get("running", 0),
             "cancel_requested": bool(row["cancel_requested"]), "created_at": str(row["created_at"]),
             "updated_at": str(row["updated_at"]), "completed_at": row["completed_at"],
+            "webhook_delivery": None if webhook is None else {
+                "status": "delivered" if webhook["delivered_at"] is not None else "pending",
+                "attempts": int(webhook["attempts"]), "delivered_at": webhook["delivered_at"],
+                "next_attempt_at": webhook["next_attempt_at"], "last_error_code": webhook["last_error_code"],
+            },
         }
     except sqlite3.Error as error:
         raise BatchStoreError("The batch status could not be read.") from error

@@ -15,6 +15,10 @@ api:
   batchJobs:
     enabled: false
     retentionDays: 14
+    webhooks:
+      existingSecret:
+        name: ""
+        key: batch-webhooks.json
     persistence:
       storageClassName: ""
       accessModes:

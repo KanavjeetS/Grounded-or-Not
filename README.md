@@ -104,7 +104,25 @@ curl.exe -H "Authorization: Bearer $env:GROUNDED_TOKEN" `
   "http://127.0.0.1:18080/v1/batches/BATCH_ID/items?limit=10&offset=0"
 ```
 
-Set `GROUNDED_BATCH_STORE_DIR` to an absolute writable directory on persistent storage to enable durable jobs. Docker Compose stores jobs on a dedicated named volume separate from policy data. The optional Helm integration is enabled with `api.batchJobs.enabled: true` and provisions a dedicated PVC. Requests and reports are stored in a tenant-scoped SQLite database for 14 days by default; set `GROUNDED_BATCH_RETENTION_DAYS` or `api.batchJobs.retentionDays` from 1 to 365. Retention cleanup removes only terminal jobs; `DELETE /v1/batches/{id}` deletes a terminal job from the active store sooner. Protect the batch volume with the same access controls and storage encryption used for policy data. Cancellation takes effect between requests, so an in-flight verification finishes before the batch stops. This first batch path uses the single API instance and persistent volume; helpdesk and object-storage connectors, webhooks, MCP Tasks, and distributed queue operation remain open.
+Set `GROUNDED_BATCH_STORE_DIR` to an absolute writable directory on persistent storage to enable durable jobs. Docker Compose stores jobs on a dedicated named volume separate from policy data. The optional Helm integration is enabled with `api.batchJobs.enabled: true` and provisions a dedicated PVC. Requests and reports are stored in a tenant-scoped SQLite database for 14 days by default; set `GROUNDED_BATCH_RETENTION_DAYS` or `api.batchJobs.retentionDays` from 1 to 365. Retention cleanup removes only terminal jobs; `DELETE /v1/batches/{id}` deletes a terminal job from the active store sooner. Protect the batch volume with the same access controls and storage encryption used for policy data. Cancellation takes effect between requests, so an in-flight verification finishes before the batch stops.
+
+#### Signed completion webhooks
+
+Configure optional per-tenant HTTPS destinations in a protected JSON file matching [`schemas/batch-webhooks.schema.json`](schemas/batch-webhooks.schema.json). Set `GROUNDED_BATCH_WEBHOOK_CONFIG_FILE` to its absolute path; the API validates it at startup and requires protected file permissions. Each tenant entry has its own destination and 32–256 character signing secret. The API emits `batch.completed` once when a batch reaches a terminal state. The bounded payload contains the tenant, batch ID, status, item counts, and completion time; it contains no submitted answers or reports. The SQLite outbox retries failed deliveries with exponential backoff capped at one hour. Batch status includes `webhook_delivery` with pending/delivered state, attempt count, timestamps, and a low-cardinality error code.
+
+```json
+{
+  "version": 1,
+  "tenants": {
+    "acme": {
+      "url": "https://hooks.example.com/grounded",
+      "secret": "replace-with-at-least-32-random-safe-characters"
+    }
+  }
+}
+```
+
+Headers include `X-Grounded-Event-ID`, `X-Grounded-Event`, `X-Grounded-Timestamp`, and `X-Grounded-Signature`. Verify the signature as `HMAC-SHA256(secret, timestamp + "." + raw_request_body)` and enforce a short timestamp tolerance and event-ID deduplication at the receiver. Redirects are rejected and requests time out after five seconds. In Docker Compose, use `docker compose -f compose.yaml -f compose.batch-webhooks.yaml up` and set `GROUNDED_BATCH_WEBHOOKS_FILE_SOURCE` to the host config file; the default network is internal, so the endpoint must be reachable from that network. In Helm, create a Kubernetes Secret with key `batch-webhooks.json`, then set `api.batchJobs.enabled: true` and `api.batchJobs.webhooks.existingSecret.name`. Configure deployment egress to allow only the intended webhook hosts.
 
 ### Shared API quotas
 

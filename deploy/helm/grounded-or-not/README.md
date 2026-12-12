@@ -79,6 +79,8 @@ The API is a ClusterIP service and has exactly one replica because the local pol
 
 Durable batch jobs are optional. Enable `api.batchJobs.enabled` to mount their tenant-scoped SQLite store on a separate PVC, isolated from the MCP pod's read-only policy-store mount. Configure `api.batchJobs.persistence.size`, `.storageClassName`, and `.accessModes` for the cluster. Jobs contain submitted answers and verification reports; the retention period defaults to 14 days and is configurable from 1 to 365.
 
+Signed completion hooks are optional. Put the protected per-tenant configuration JSON in a Kubernetes Secret under the `batch-webhooks.json` key, enable batch jobs, and set `api.batchJobs.webhooks.existingSecret.name`. The API mounts the file read-only, signs bounded completion metadata with each tenant's key, and retries from the durable SQLite outbox. The cluster must allow egress only to the intended HTTPS destinations. See the root README for the payload, signature, and receiver guidance.
+
 ## MCP service
 
 Enable `mcp.enabled` to deploy the stateless `grounded-mcp` entry point from the API image. MCP requires the API's signed policy store to be shared read-only, so configure the policy PVC with a storage class that supports `ReadWriteMany`. The chart fails rendering if persistence, RWX access, OIDC issuer/audience/JWKS, a public HTTPS resource URL, or tenant keyrings are missing. MCP defaults to the API OIDC audience; set `mcp.audience` only when the identity provider issues a distinct audience. The service has no policy-write tools.

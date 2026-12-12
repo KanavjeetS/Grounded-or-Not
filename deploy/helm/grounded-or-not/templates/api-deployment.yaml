@@ -48,6 +48,9 @@
 {{- if or (empty .Values.api.batchJobs.persistence.accessModes) (empty .Values.api.batchJobs.persistence.size) -}}
 {{- fail "api.batchJobs.persistence requires accessModes and a storage size" -}}
 {{- end -}}
+{{- if and .Values.api.batchJobs.webhooks.existingSecret.name (not .Values.api.batchJobs.enabled) -}}
+{{- fail "api.batchJobs.enabled is required when batch webhook delivery is configured" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -113,6 +116,10 @@ spec:
               value: /var/lib/grounded-batches
             - name: GROUNDED_BATCH_RETENTION_DAYS
               value: {{ .Values.api.batchJobs.retentionDays | quote }}
+            {{- if .Values.api.batchJobs.webhooks.existingSecret.name }}
+            - name: GROUNDED_BATCH_WEBHOOK_CONFIG_FILE
+              value: /run/secrets/batch-webhooks.json
+            {{- end }}
             {{- end }}
             {{- if gt (int .Values.api.quota.maxRequestsPerWindow) 0 }}
             - name: GROUNDED_API_QUOTA_REDIS_URL
@@ -193,6 +200,11 @@ spec:
             - name: batch-store
               mountPath: /var/lib/grounded-batches
             {{- end }}
+            {{- if .Values.api.batchJobs.webhooks.existingSecret.name }}
+            - name: batch-webhooks
+              mountPath: /run/secrets
+              readOnly: true
+            {{- end }}
             - name: tmp
               mountPath: /tmp
       volumes:
@@ -207,6 +219,15 @@ spec:
         - name: batch-store
           persistentVolumeClaim:
             claimName: {{ include "grounded-or-not.fullname" . }}-batches
+        {{- end }}
+        {{- if .Values.api.batchJobs.webhooks.existingSecret.name }}
+        - name: batch-webhooks
+          secret:
+            secretName: {{ .Values.api.batchJobs.webhooks.existingSecret.name | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.api.batchJobs.webhooks.existingSecret.key | quote }}
+                path: batch-webhooks.json
         {{- end }}
         - name: tmp
           emptyDir:

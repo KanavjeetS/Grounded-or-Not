@@ -50,7 +50,7 @@ from grounded.request_ids import RequestIDMiddleware
 from grounded.response_security import NoStoreMiddleware
 from grounded.request_auth import APIKeyAuthMiddleware
 from grounded.telemetry import configure_telemetry, end_request_span, record_http_metrics, start_request_span
-from grounded import batch_jobs
+from grounded import batch_jobs, batch_webhooks
 from pathlib import Path
 from time import perf_counter
 
@@ -400,6 +400,8 @@ logger = logging.getLogger("grounded.api")
 _BATCH_TASKS: set[asyncio.Task[None]] = set()
 _BATCH_WORKER = asyncio.Semaphore(1)
 _BATCH_RETENTION_TASK: asyncio.Task[None] | None = None
+_BATCH_WEBHOOK_TASK: asyncio.Task[None] | None = None
+_BATCH_WEBHOOK_TARGETS: dict[str, batch_webhooks.WebhookTarget] = {}
 _IDEMPOTENCY_CONFIG = configured_idempotency()
 app.add_middleware(RequestIdempotencyMiddleware, config=_IDEMPOTENCY_CONFIG)
 app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=configured_max_request_bytes())
@@ -492,16 +494,47 @@ async def _run_verification_batch(batch_id: str, tenant_id: str) -> None:
 
 
 async def _recover_verification_batches() -> None:
-    global _BATCH_RETENTION_TASK
+    global _BATCH_RETENTION_TASK, _BATCH_WEBHOOK_TASK, _BATCH_WEBHOOK_TARGETS
+    _BATCH_WEBHOOK_TARGETS = await asyncio.to_thread(batch_webhooks.load_targets)
+    batch_jobs.set_webhook_tenants(set(_BATCH_WEBHOOK_TARGETS))
+    if _BATCH_WEBHOOK_TARGETS and not os.environ.get("GROUNDED_BATCH_STORE_DIR", "").strip():
+        raise RuntimeError("Batch webhook delivery requires GROUNDED_BATCH_STORE_DIR.")
     try:
         pending = await asyncio.to_thread(batch_jobs.recover_pending_batches)
     except batch_jobs.BatchStoreError:
         # Batch storage is optional; an unset store leaves the rest of the API available.
         return
+    if _BATCH_WEBHOOK_TARGETS and (_BATCH_WEBHOOK_TASK is None or _BATCH_WEBHOOK_TASK.done()):
+        _BATCH_WEBHOOK_TASK = asyncio.create_task(_batch_webhook_loop(), name="grounded-batch-webhooks")
     for batch_id, tenant_id in pending:
         _schedule_batch(batch_id, tenant_id)
     if _BATCH_RETENTION_TASK is None or _BATCH_RETENTION_TASK.done():
         _BATCH_RETENTION_TASK = asyncio.create_task(_batch_retention_loop(), name="grounded-batch-retention")
+
+
+async def _batch_webhook_loop() -> None:
+    while True:
+        try:
+            event = await asyncio.to_thread(batch_jobs.claim_webhook_event)
+        except batch_jobs.BatchStoreError:
+            logger.warning("Batch webhook outbox could not be read.")
+            await asyncio.sleep(5)
+            continue
+        if event is None:
+            await asyncio.sleep(1)
+            continue
+        target = _BATCH_WEBHOOK_TARGETS.get(str(event["tenant_id"]))
+        payload = str(event["payload_json"]).encode("utf-8")
+        if target is None:
+            error_code = "configuration_missing"
+        else:
+            error_code = await asyncio.to_thread(
+                batch_webhooks.deliver, payload, target, str(event["event_id"]), str(event["event_type"]),
+            )
+        try:
+            await asyncio.to_thread(batch_jobs.finish_webhook_event, str(event["event_id"]), error_code=error_code)
+        except batch_jobs.BatchStoreError:
+            logger.warning("Batch webhook delivery state could not be saved.")
 
 
 async def _batch_retention_loop() -> None:
@@ -517,6 +550,8 @@ async def _stop_verification_batches() -> None:
     tasks_list = list(_BATCH_TASKS)
     if _BATCH_RETENTION_TASK is not None:
         tasks_list.append(_BATCH_RETENTION_TASK)
+    if _BATCH_WEBHOOK_TASK is not None:
+        tasks_list.append(_BATCH_WEBHOOK_TASK)
     tasks = tuple(tasks_list)
     for task in tasks:
         task.cancel()
