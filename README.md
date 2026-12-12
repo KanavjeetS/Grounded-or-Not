@@ -90,6 +90,22 @@ The optional `GROUNDED_API_TENANT_KEYS_FILE` mode authenticates distinct bearer 
 
 For the full dashboard workflow, provision the key with `verification:run`, `policy:read`, `policy:prepare`, `policy:publish`, `policy:install`, `policy:activate`, `evaluation:run`, `review:read`, and `review:adjudicate`. A narrower integration should receive only the scopes for its routes.
 
+Example protected key file (replace the example digest with the generated SHA-256 digest):
+
+```json
+{
+  "schema_version": "1",
+  "keys": [
+    {
+      "key_id": "dashboard-prod",
+      "tenant_id": "acme",
+      "token_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "scopes": ["verification:run", "policy:read", "policy:prepare", "policy:publish", "policy:install", "policy:activate", "evaluation:run", "review:read", "review:adjudicate"]
+    }
+  ]
+}
+```
+
 For a directly run API, configure the protected file and absolute data roots before starting `grounded serve`. The dashboard prompts for a tenant bearer key after a 401, keeps it in page memory only, and sends it in the `Authorization` header for API requests. It is cleared on reload or when disconnected. Do not configure a shared API key in the API or dashboard proxy at the same time; the tenant token must pass through to the API.
 
 ```powershell

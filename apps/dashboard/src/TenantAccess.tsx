@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { apiFetch, setTenantBearerToken } from './api';
+import { apiErrorMessage, apiFetch, setTenantBearerToken } from './api';
 
 type TenantIdentity = {
   schema_version: '0.1';
@@ -22,11 +22,6 @@ function isIdentity(value: unknown): value is TenantIdentity {
     && identity.scopes.every(scope => typeof scope === 'string');
 }
 
-function responseDetail(value: unknown, fallback: string): string {
-  if (typeof value !== 'object' || value === null || !('detail' in value)) return fallback;
-  return typeof value.detail === 'string' ? value.detail : fallback;
-}
-
 export default function TenantAccess() {
   const [identity, setIdentity] = useState<TenantIdentity | null>(null);
   const [token, setToken] = useState('');
@@ -45,7 +40,7 @@ export default function TenantAccess() {
         return;
       }
       const body: unknown = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(responseDetail(body, `Could not read API identity (${response.status}).`));
+      if (!response.ok) throw new Error(apiErrorMessage(body, `Could not read API identity (${response.status}).`));
       if (!isIdentity(body)) throw new Error('The API returned an invalid identity response.');
       setIdentity(body);
       setRequired(false);
@@ -74,7 +69,7 @@ export default function TenantAccess() {
     try {
       const response = await apiFetch('/v1/auth/identity');
       const body: unknown = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(responseDetail(body, `Tenant authentication failed (${response.status}).`));
+      if (!response.ok) throw new Error(apiErrorMessage(body, `Tenant authentication failed (${response.status}).`));
       if (!isIdentity(body) || !body.tenant_scoped || body.auth_mode !== 'tenant_key') {
         throw new Error('The API accepted the request but did not return a tenant-scoped identity.');
       }

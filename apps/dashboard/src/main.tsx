@@ -15,7 +15,7 @@ import PolicyPublication from './PolicyPublication';
 import './style.css';
 import AnswerHighlights from './AnswerHighlights';
 import TenantAccess from './TenantAccess';
-import { apiFetch } from './api';
+import { apiErrorMessage, apiFetch } from './api';
 
 type ModelObservation = { claim_id: string; status: string; reason?: string; signals?: { support: { score: number }; nli: { scores: Record<string, number> } } };
 type ServiceReadiness = { status: string; production_ready: boolean; verification?: { reason: string } };
@@ -80,9 +80,7 @@ function App() {
       });
       if (!response.ok) {
         const body: unknown = await response.json().catch(() => null);
-        const detail = typeof body === 'object' && body !== null && 'detail' in body && typeof body.detail === 'string'
-          ? body.detail : `Verification request failed (${response.status}).`;
-        throw new Error(detail);
+        throw new Error(apiErrorMessage(body, `Verification request failed (${response.status}).`));
       }
       const body: unknown = await response.json();
       if (modelReview) {

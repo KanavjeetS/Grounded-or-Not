@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { parseJsonStrict } from './contracts/json';
-import { apiFetch } from './api';
+import { apiErrorMessage, apiFetch } from './api';
 
 type JsonObject = Record<string, unknown>;
 type PreparedApproval = { bundle_hash: string; merkle_root: string; message_base64: string };
@@ -122,9 +122,7 @@ export default function PolicyPublication() {
     const response = await apiFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const result: unknown = await response.json();
     if (!response.ok) {
-      const detail = typeof result === 'object' && result !== null && 'detail' in result && typeof result.detail === 'string'
-        ? result.detail : `Request failed (${response.status}).`;
-      throw new Error(detail);
+      throw new Error(apiErrorMessage(result, `Request failed (${response.status}).`));
     }
     return asObject(result);
   }
