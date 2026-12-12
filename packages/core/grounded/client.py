@@ -54,6 +54,23 @@ class GroundedConversationTurn(TypedDict):
     content: str
 
 
+class GroundedActionAnalysisRequest(TypedDict):
+    """Structured action request for the draft-rule analysis endpoint."""
+
+    snapshot: dict[str, Any]
+    rules: dict[str, Any]
+    subject: str
+    action: str
+    object: str
+    customer_context: NotRequired[dict[str, Any] | None]
+    as_of: NotRequired[str | None]
+    assumptions: NotRequired[list[dict[str, Any]]]
+    favorable_open_exceptions: NotRequired[bool]
+    required_exception_ids: NotRequired[list[str] | None]
+    assume_exceptions_absent: NotRequired[list[str] | None]
+    assumption_alternatives: NotRequired[list[list[dict[str, Any]]] | None]
+
+
 class GroundedReplayResult(TypedDict):
     """Integrity result from a same-pipeline local replay."""
 
@@ -82,6 +99,58 @@ def _base_url(value: str) -> str:
 def _request_payload(request: GroundedVerificationRequest | Mapping[str, Any]) -> dict[str, Any]:
     model = GroundedVerificationRequest.model_validate(request)
     return model.model_dump(mode="json", exclude_none=True)
+
+
+def _action_analysis_payload(request: GroundedActionAnalysisRequest | Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(request, Mapping):
+        raise ValueError("Action analysis request must be an object.")
+    allowed = {
+        "snapshot", "rules", "subject", "action", "object", "customer_context", "as_of", "assumptions",
+        "favorable_open_exceptions", "required_exception_ids", "assume_exceptions_absent", "assumption_alternatives",
+    }
+    if set(request) - allowed:
+        raise ValueError("Action analysis request has unsupported fields.")
+    if (not isinstance(request.get("snapshot"), Mapping) or not isinstance(request.get("rules"), Mapping)
+            or any(not isinstance(request.get(field), str) or not request[field].strip()
+                   for field in ("subject", "action", "object"))):
+        raise ValueError("Action analysis needs snapshot and rules objects and nonempty subject, action, and object strings.")
+    context = request.get("customer_context")
+    if context is not None and not isinstance(context, Mapping):
+        raise ValueError("Action analysis customer_context must be an object or null.")
+    if "as_of" in request and request["as_of"] is not None and not isinstance(request["as_of"], str):
+        raise ValueError("Action analysis as_of must be a string or null.")
+    assumptions = request.get("assumptions", [])
+    if not isinstance(assumptions, list) or any(not isinstance(item, Mapping) for item in assumptions):
+        raise ValueError("Action analysis assumptions must be an array of objects.")
+    if "favorable_open_exceptions" in request and type(request["favorable_open_exceptions"]) is not bool:
+        raise ValueError("Action analysis favorable_open_exceptions must be a boolean.")
+    for field in ("required_exception_ids", "assume_exceptions_absent"):
+        identifiers = request.get(field)
+        if identifiers is not None and (not isinstance(identifiers, list) or any(not isinstance(item, str) for item in identifiers)):
+            raise ValueError(f"Action analysis {field} must be an array of strings or null.")
+    alternatives = request.get("assumption_alternatives")
+    if alternatives is not None and (
+        not isinstance(alternatives, list) or not alternatives
+        or any(not isinstance(group, list) or not group or any(not isinstance(item, Mapping) for item in group)
+               for group in alternatives)
+    ):
+        raise ValueError("Action analysis assumption_alternatives must be a nonempty array of nonempty object arrays or null.")
+    return dict(request)
+
+
+def _parse_action_analysis(response: Any) -> dict[str, Any]:
+    _raise_for_status(response)
+    try:
+        body = response.json()
+    except ValueError as error:
+        raise GroundedProtocolError("Grounded API returned invalid JSON from /v1/action-analysis") from error
+    if (not isinstance(body, dict) or body.get("schema_version") != "0.1"
+            or body.get("analysis_scope") != "supplied_rules" or body.get("coverage_verified") is not False
+            or not isinstance(body.get("status"), str) or not isinstance(body.get("sources"), list)
+            or not isinstance(body.get("governing_rules"), list)
+            or type(body.get("favorable_open_exceptions")) is not bool):
+        raise GroundedProtocolError("Grounded API action analysis response does not match the draft diagnostic contract")
+    return body
 
 
 def _replay_request_payload(request: GroundedReplayInputs | Mapping[str, Any]) -> dict[str, Any]:
@@ -150,6 +219,17 @@ class GroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_report(response)
+
+    def analyze_action(
+        self, request: GroundedActionAnalysisRequest | Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Run structured draft-rule analysis; this does not verify natural-language answers."""
+        payload = _action_analysis_payload(request)
+        try:
+            response = self._http.post("v1/action-analysis", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_action_analysis(response)
 
     def replay(
         self,
@@ -240,6 +320,17 @@ class AsyncGroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_report(response)
+
+    async def analyze_action(
+        self, request: GroundedActionAnalysisRequest | Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Run structured draft-rule analysis; this does not verify natural-language answers."""
+        payload = _action_analysis_payload(request)
+        try:
+            response = await self._http.post("v1/action-analysis", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_action_analysis(response)
 
     async def replay(
         self,
