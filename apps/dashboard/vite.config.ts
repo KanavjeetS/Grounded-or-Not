@@ -1,4 +1,20 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
+
+function configuredApiKey(): string | undefined {
+  const environmentKey = process.env.GROUNDED_API_KEY;
+  const keyFile = process.env.GROUNDED_API_KEY_FILE;
+  if (environmentKey && keyFile) throw new Error('Set only one of GROUNDED_API_KEY or GROUNDED_API_KEY_FILE.');
+  if (environmentKey) return environmentKey;
+  if (!keyFile) return undefined;
+  let key = readFileSync(keyFile, 'utf8');
+  if (key.endsWith('\r\n')) key = key.slice(0, -2);
+  else if (key.endsWith('\r') || key.endsWith('\n')) key = key.slice(0, -1);
+  if (!/^[A-Za-z0-9._~+-]{32,512}$/.test(key)) throw new Error('GROUNDED_API_KEY_FILE must contain a 32–512 character URL-safe key.');
+  return key;
+}
+
+const apiKey = configuredApiKey();
 
 export default defineConfig({
   server: {
@@ -6,7 +22,6 @@ export default defineConfig({
       '/v1': {
         target: 'http://127.0.0.1:18091',
         configure(proxy) {
-          const apiKey = process.env.GROUNDED_API_KEY;
           if (apiKey) proxy.on('proxyReq', proxyRequest => proxyRequest.setHeader('authorization', `Bearer ${apiKey}`));
         },
       },
