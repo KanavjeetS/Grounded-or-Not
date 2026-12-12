@@ -32,6 +32,7 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "compile": {"success": 0, "invalid_input": 2},
     "compile-s3": {"success": 0, "invalid_input": 2},
     "compile-zendesk": {"success": 0, "invalid_input": 2},
+    "compile-freshdesk": {"success": 0, "invalid_input": 2},
     "zendesk-login": {"success": 0, "invalid_input": 2},
     "zendesk-logout": {"success": 0, "invalid_input": 2},
     "adjust-clause-span": {"success": 0, "invalid_input": 2},
