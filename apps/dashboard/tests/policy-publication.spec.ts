@@ -19,6 +19,37 @@ function storeState() {
     current_publication_hash: activePublication, current_bundle_hash: 'sha256:abc', current_snapshot_id: 'refunds@draft', events: history };
 }
 
+test('guided policy rule fields stay synchronized with the raw JSON draft', async ({ page }) => {
+  const ruleSet = { schema_version: '0.1', ontology: {}, rules: [{
+    rule_id: 'refunds/R-4.2', kind: 'PERMISSION', subject: 'customer', action: 'receive_refund', object: 'item',
+    applies_to: {}, conditions: [], exceptions: [], overridden_by: [], materiality: 'eligibility', source: [],
+    review: { status: 'proposed', by: [] },
+  }], claim_bindings: [] };
+  await page.goto('/');
+  await page.locator('#publication-rules').setInputFiles({ name: 'rules.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(ruleSet)) });
+  await expect(page.locator('#rule-0-subject')).toHaveValue('customer');
+  await page.locator('#rule-0-subject').fill('member');
+  await page.getByRole('button', { name: 'Edit raw rules JSON' }).click();
+  const rawDraft = JSON.parse(await page.locator('#publication-rules-editor').inputValue()) as typeof ruleSet;
+  expect(rawDraft.rules[0]?.subject).toBe('member');
+  await page.getByRole('button', { name: 'Use guided rule fields' }).click();
+  await expect(page.locator('#rule-0-subject')).toHaveValue('member');
+  await page.locator('.guided-rule-advanced summary').click();
+  const condition = [{ var: 'days_since_delivery', op: '<=', value: 14 }];
+  await page.locator('#rule-0-conditions').fill(JSON.stringify(condition));
+  await expect(page.locator('#rule-0-conditions')).toHaveAttribute('aria-invalid', 'false');
+  await page.locator('#rule-0-conditions').fill('{');
+  await expect(page.locator('#rule-0-conditions')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByRole('button', { name: 'Check publication readiness' }).first()).toBeDisabled();
+  await page.getByRole('button', { name: 'Edit raw rules JSON' }).click();
+  expect(JSON.parse(await page.locator('#publication-rules-editor').inputValue()).rules[0].conditions).toEqual(condition);
+  await page.getByRole('button', { name: 'Use guided rule fields' }).click();
+  await page.getByRole('button', { name: 'Add rule' }).click();
+  await expect(page.locator('#rule-1-rule_id')).toHaveValue('rule-2');
+  await page.getByRole('button', { name: 'Remove rule' }).last().click();
+  await expect(page.locator('#rule-1-rule_id')).toHaveCount(0);
+});
+
 test('prepares, verifies, and downloads a signed policy publication', async ({ page }) => {
   activePublication = 'sha256:old';
   idempotencyEnabled = false;

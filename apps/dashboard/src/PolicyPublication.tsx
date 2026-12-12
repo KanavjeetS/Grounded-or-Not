@@ -36,6 +36,9 @@ export default function PolicyPublication() {
   const [rules, setRules] = useState<JsonObject | null>(null);
   const [snapshotDraft, setSnapshotDraft] = useState('');
   const [rulesDraft, setRulesDraft] = useState('');
+  const [ruleEditorMode, setRuleEditorMode] = useState<'guided' | 'json'>('guided');
+  const [ruleNestedDrafts, setRuleNestedDrafts] = useState<Record<string, string>>({});
+  const [ruleNestedErrors, setRuleNestedErrors] = useState<Record<string, string>>({});
   const [draftErrors, setDraftErrors] = useState<{ snapshot: string; rules: string }>({ snapshot: '', rules: '' });
   const [readiness, setReadiness] = useState<PublicationReadiness | null>(null);
   const [readinessBusy, setReadinessBusy] = useState(false);
@@ -82,7 +85,10 @@ export default function PolicyPublication() {
       if (current === readIds.current.get(field)) {
         setter(value);
         if (field === 'snapshot') { setSnapshotDraft(JSON.stringify(value, null, 2)); setDraftErrors(previous => ({ ...previous, snapshot: '' })); }
-        if (field === 'rules') { setRulesDraft(JSON.stringify(value, null, 2)); setDraftErrors(previous => ({ ...previous, rules: '' })); }
+        if (field === 'rules') {
+          setRulesDraft(JSON.stringify(value, null, 2)); setDraftErrors(previous => ({ ...previous, rules: '' }));
+          setRuleNestedDrafts({}); setRuleNestedErrors({}); setRuleEditorMode('guided');
+        }
       }
     } catch (cause) {
       if (current === readIds.current.get(field)) {
@@ -112,8 +118,59 @@ export default function PolicyPublication() {
     }
   }
 
+  function updateRule(index: number, field: string, value: unknown) {
+    if (!rules || !Array.isArray(rules.rules)) return;
+    const next = JSON.parse(JSON.stringify(rules)) as JsonObject;
+    const nextRules = next.rules as unknown[];
+    const rule = nextRules[index];
+    if (!isJsonObject(rule)) return;
+    rule[field] = value;
+    updateDraft('rules', JSON.stringify(next, null, 2));
+  }
+
+  function addRule() {
+    if (!rules || !Array.isArray(rules.rules)) return;
+    const next = JSON.parse(JSON.stringify(rules)) as JsonObject;
+    (next.rules as unknown[]).push({
+      rule_id: `rule-${(next.rules as unknown[]).length + 1}`,
+      kind: 'PERMISSION', subject: '', action: '', object: '', applies_to: {}, conditions: [],
+      exceptions: [], overridden_by: [], materiality: 'informational', source: [],
+      review: { status: 'proposed', by: [] },
+    });
+    updateDraft('rules', JSON.stringify(next, null, 2));
+    setRuleNestedDrafts({}); setRuleNestedErrors({});
+  }
+
+  function removeRule(index: number) {
+    if (!rules || !Array.isArray(rules.rules)) return;
+    const next = JSON.parse(JSON.stringify(rules)) as JsonObject;
+    (next.rules as unknown[]).splice(index, 1);
+    updateDraft('rules', JSON.stringify(next, null, 2));
+    setRuleNestedDrafts({}); setRuleNestedErrors({});
+  }
+
+  function editNestedRuleField(index: number, field: string, source: string) {
+    const key = `${index}:${field}`;
+    setRuleNestedDrafts(previous => ({ ...previous, [key]: source }));
+    readinessRequestId.current += 1;
+    setReadiness(null); setReadinessBusy(false); setReadinessError('');
+    setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
+    try {
+      const value: unknown = parseJsonStrict(source);
+      const objectField = field === 'applies_to' || field === 'effective';
+      const validShape = objectField ? isJsonObject(value) : Array.isArray(value);
+      if (!validShape) throw new Error(objectField ? 'Expected a JSON object.' : 'Expected a JSON array.');
+      updateRule(index, field, value);
+      setRuleNestedErrors(previous => ({ ...previous, [key]: '' }));
+    } catch (cause) {
+      if (cause instanceof SyntaxError || cause instanceof Error) {
+        setRuleNestedErrors(previous => ({ ...previous, [key]: cause.message }));
+      }
+    }
+  }
+
   async function checkReadiness() {
-    if (!snapshot || !rules || draftErrors.snapshot || draftErrors.rules) return;
+    if (!snapshot || !rules || draftErrors.snapshot || draftErrors.rules || hasNestedRuleErrors) return;
     const current = ++readinessRequestId.current;
     setReadiness(null); setReadinessError(''); setReadinessBusy(true);
     try {
@@ -396,6 +453,9 @@ export default function PolicyPublication() {
     });
   }
 
+  const editableRules = Array.isArray(rules?.rules) ? rules.rules : null;
+  const hasNestedRuleErrors = Object.values(ruleNestedErrors).some(Boolean);
+
   return <section className="card explorer policy-publication">
     <p className="eyebrow">POLICY STUDIO · APPROVAL</p><h2>Prepare and verify publication</h2>
     <p className="sub">Use externally managed reviewer keys. This workspace prepares the canonical message, checks reviewer signatures, and downloads a verified artifact. It does not deploy policy or store reviewer keys.</p>
@@ -415,10 +475,79 @@ export default function PolicyPublication() {
             <h3>Rules</h3>
             <label htmlFor="publication-rules">LOAD RULES JSON</label>
             <input id="publication-rules" type="file" accept=".json,application/json" onChange={event => readFile(event.target.files?.[0], 'rules', setRules, true)} />
-            <label htmlFor="publication-rules-editor">EDIT RULES JSON</label>
-            <textarea id="publication-rules-editor" value={rulesDraft} onChange={event => updateDraft('rules', event.target.value)} rows={12} spellCheck={false} aria-invalid={Boolean(draftErrors.rules)} aria-describedby={draftErrors.rules ? 'publication-rules-error' : undefined} placeholder="Load a rules JSON file or paste draft rules here." />
+            <div className="rule-editor-toolbar">
+              <button type="button" disabled={!rules} aria-pressed={ruleEditorMode === 'guided'} onClick={() => {
+                setRuleEditorMode(mode => mode === 'guided' ? 'json' : 'guided');
+                setRuleNestedDrafts({}); setRuleNestedErrors({});
+              }}>{ruleEditorMode === 'guided' ? 'Edit raw rules JSON' : 'Use guided rule fields'}</button>
+              {ruleEditorMode === 'guided' && editableRules && <button type="button" disabled={hasNestedRuleErrors} onClick={addRule}>Add rule</button>}
+            </div>
+            {ruleEditorMode === 'json' || !rules ? <>
+              <label htmlFor="publication-rules-editor">EDIT RULES JSON</label>
+              <textarea id="publication-rules-editor" value={rulesDraft} onChange={event => updateDraft('rules', event.target.value)} rows={12} spellCheck={false} aria-invalid={Boolean(draftErrors.rules)} aria-describedby={draftErrors.rules ? 'publication-rules-error' : undefined} placeholder="Load rules JSON or paste a draft rule set here." />
+            </> : editableRules ? <div className="guided-rule-list" aria-label="Guided rule fields">
+              {editableRules.map((item, index) => {
+                const rule = isJsonObject(item) ? item : {};
+                const review = isJsonObject(rule.review) ? rule.review : {};
+                const ruleId = typeof rule.rule_id === 'string' ? rule.rule_id : `Rule ${index + 1}`;
+                const textInput = (field: string, label: string, placeholder: string) => <div className="guided-rule-field" key={field}>
+                  <label htmlFor={`rule-${index}-${field}`}>{label}</label>
+                  <input id={`rule-${index}-${field}`} value={typeof rule[field] === 'string' ? rule[field] as string : ''} placeholder={placeholder} onChange={event => updateRule(index, field, event.target.value)} />
+                </div>;
+                const enumInput = (field: string, label: string, options: string[]) => <div className="guided-rule-field" key={field}>
+                  <label htmlFor={`rule-${index}-${field}`}>{label}</label>
+                  <select id={`rule-${index}-${field}`} value={typeof rule[field] === 'string' ? rule[field] as string : ''} onChange={event => updateRule(index, field, event.target.value)}>
+                    <option value="">Choose…</option>{options.map(option => <option key={option} value={option}>{option.replaceAll('_', ' ')}</option>)}
+                  </select>
+                </div>;
+                const nestedInput = (field: string, label: string, defaultValue: unknown) => {
+                  const key = `${index}:${field}`;
+                  const value = ruleNestedDrafts[key] ?? JSON.stringify(rule[field] ?? defaultValue, null, 2);
+                  return <div className="guided-rule-field guided-rule-wide" key={field}>
+                    <label htmlFor={`rule-${index}-${field}`}>{label} JSON</label>
+                    <textarea id={`rule-${index}-${field}`} value={value} rows={3} spellCheck={false} aria-invalid={Boolean(ruleNestedErrors[key])} aria-describedby={ruleNestedErrors[key] ? `rule-${index}-${field}-error` : undefined} onChange={event => editNestedRuleField(index, field, event.target.value)} />
+                    {ruleNestedErrors[key] && <span id={`rule-${index}-${field}-error`} className="error" role="alert">{ruleNestedErrors[key]}</span>}
+                  </div>;
+                };
+                return <fieldset className="guided-rule" key={`${index}-${ruleId}`}>
+                  <legend>{ruleId}</legend>
+                  <div className="guided-rule-fields">
+                    {textInput('rule_id', 'RULE ID', 'refunds/R-4.2')}
+                    {enumInput('kind', 'RULE KIND', ['PERMISSION', 'OBLIGATION', 'PROHIBITION', 'DEFINITION', 'FACT'])}
+                    {textInput('subject', 'SUBJECT', 'customer')}
+                    {textInput('action', 'ACTION', 'receive_refund')}
+                    {textInput('object', 'OBJECT', 'item')}
+                    {enumInput('materiality', 'MATERIALITY', ['money', 'time_limit', 'eligibility', 'legal_right', 'procedure', 'informational'])}
+                    <div className="guided-rule-field">
+                      <label htmlFor={`rule-${index}-review-status`}>REVIEW STATUS</label>
+                      <select id={`rule-${index}-review-status`} value={typeof review.status === 'string' ? review.status : ''} onChange={event => updateRule(index, 'review', { ...review, status: event.target.value })}>
+                        <option value="proposed">proposed</option><option value="approved">approved</option><option value="rejected">rejected</option>
+                      </select>
+                    </div>
+                    <div className="guided-rule-field guided-rule-wide">
+                      <label htmlFor={`rule-${index}-reviewers`}>REVIEWER IDS (COMMA SEPARATED)</label>
+                      <input id={`rule-${index}-reviewers`} value={Array.isArray(review.by) ? review.by.filter(value => typeof value === 'string').join(', ') : ''} onChange={event => updateRule(index, 'review', { ...review, by: event.target.value.split(',').map(value => value.trim()).filter(Boolean) })} placeholder="reviewer-a, reviewer-b" />
+                    </div>
+                  </div>
+                  <details className="guided-rule-advanced">
+                    <summary>Conditions, scope, exceptions, and source pointers</summary>
+                    <div className="guided-rule-fields">
+                      {nestedInput('conditions', 'CONDITIONS', [])}
+                      {nestedInput('applies_to', 'APPLIES TO', {})}
+                      {nestedInput('exceptions', 'EXCEPTIONS', [])}
+                      {nestedInput('overridden_by', 'OVERRIDDEN BY', [])}
+                      {nestedInput('effective', 'EFFECTIVE DATE RANGE', {})}
+                      {nestedInput('source', 'SOURCE POINTERS', [])}
+                    </div>
+                  </details>
+                  <button type="button" className="secondary" disabled={hasNestedRuleErrors} onClick={() => removeRule(index)}>Remove rule</button>
+                </fieldset>;
+              })}
+              {editableRules.length === 0 && <p className="sub">No rules yet. Add a rule or switch to raw JSON to edit the ontology and claim bindings.</p>}
+              {Array.isArray(rules?.claim_bindings) && rules.claim_bindings.length > 0 && <p className="sub">{rules.claim_bindings.length} claim phrase binding(s) are preserved. Edit ontology and bindings in raw JSON mode.</p>}
+            </div> : <p className="error" role="alert">The rules property must be an array. Switch to raw JSON to correct the draft.</p>}
             {draftErrors.rules && <p id="publication-rules-error" className="error" role="alert">Rules JSON: {draftErrors.rules}</p>}
-            <button type="button" disabled={!rules} onClick={() => downloadDraft('rules')}>Download rules draft</button>
+            <button type="button" disabled={!rules || hasNestedRuleErrors} onClick={() => downloadDraft('rules')}>Download rules draft</button>
           </div>
         </div>
         <label htmlFor="publication-as-of">POLICY EFFECTIVE DATE (OPTIONAL)</label>
@@ -426,7 +555,7 @@ export default function PolicyPublication() {
           readinessRequestId.current += 1; setReadiness(null); setReadinessBusy(false); setReadinessError('');
           setAsOf(event.target.value); setPrepared(null); setApprovals(null); setKeyring(null); setPublication(null); setProof(null); setStatus(''); setError('');
         }} />
-        <button type="button" disabled={!snapshot || !rules || Boolean(draftErrors.snapshot || draftErrors.rules) || readinessBusy || busy} onClick={checkReadiness}>
+        <button type="button" disabled={!snapshot || !rules || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedRuleErrors || readinessBusy || busy} onClick={checkReadiness}>
           {readinessBusy ? 'Checking readiness…' : 'Check publication readiness'}
         </button>
         {readinessError && <p className="error" role="alert">{readinessError}</p>}
@@ -435,7 +564,7 @@ export default function PolicyPublication() {
           {readiness.issues.length > 0 && <ul>{readiness.issues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul>}
           <p className="sub">This check validates policy content and rule readiness. Reviewer identity is not authenticated, and no signed publication has been created.</p>
         </div>}
-        <button disabled={!snapshot || !rules || Boolean(draftErrors.snapshot || draftErrors.rules) || busy}>{busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
+        <button disabled={!snapshot || !rules || Boolean(draftErrors.snapshot || draftErrors.rules) || hasNestedRuleErrors || busy}>{busy ? 'Preparing…' : 'Prepare reviewer message'}</button>
       </form>
       {prepared && <div className="evidence" aria-live="polite"><span>SHA-256 POLICY BUNDLE · {prepared.bundle_hash}</span>
         <p className="sub">Signed Merkle root · {prepared.merkle_root}</p>
