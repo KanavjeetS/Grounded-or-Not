@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
+from collections.abc import Iterator
 from typing import Any
 
 def configure_telemetry(app: Any, *, exporter: Any | None = None, metric_reader: Any | None = None) -> Any | None:
@@ -111,6 +113,25 @@ def start_request_span(
     )
     token = context.attach(trace.set_span_in_context(span))
     return span, token
+
+
+@contextmanager
+def pipeline_stage(name: str, attributes: dict[str, str | int | float | bool] | None = None) -> Iterator[Any | None]:
+    """Record a low-cardinality child span without capturing errors or request data."""
+    try:
+        from opentelemetry import trace
+    except ImportError:
+        yield None
+        return
+
+    tracer = trace.get_tracer("grounded.pipeline", "0.1.0")
+    with tracer.start_as_current_span(
+        name,
+        attributes=attributes,
+        record_exception=False,
+        set_status_on_exception=False,
+    ) as span:
+        yield span
 
 
 def end_request_span(span: Any | None, token: Any | None, status_code: int | None) -> None:

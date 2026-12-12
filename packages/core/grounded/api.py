@@ -52,6 +52,7 @@ from grounded.request_ids import RequestIDMiddleware
 from grounded.response_security import NoStoreMiddleware
 from grounded.request_auth import APIKeyAuthMiddleware
 from grounded.telemetry import configure_telemetry, end_request_span, record_http_metrics, start_request_span
+from grounded.telemetry import pipeline_stage
 from grounded import batch_jobs, batch_webhooks
 from grounded.guardrail import decide_delivery
 from grounded.active_policy import (
@@ -924,7 +925,8 @@ def _validated_request(
 ) -> GroundedVerificationRequest:
     """Apply the shared schema and reject request semantics the local pipeline lacks."""
     try:
-        request = validate_request(request.model_dump(mode="json", exclude_unset=True))
+        with pipeline_stage("grounded.request.validate", {"grounded.request.mode": request.mode or "audit"}):
+            request = validate_request(request.model_dump(mode="json", exclude_unset=True))
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     if request.as_of is not None:
@@ -940,13 +942,22 @@ def _validated_request(
 
 def _run_request_verification(request: GroundedVerificationRequest) -> dict[str, Any]:
     """Run the shared verifier with the same runtime options across API entry points."""
-    return verify(
-        request.answer, request.policy_text(), request.question,
-        customer_context=request.customer_context,
-        conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
-        use_tier_a=(request.use_tier_a_decomposer if request.use_tier_a_decomposer is not None
-                    else os.environ.get("GROUNDED_TIER_A_DECOMPOSER") == "1"),
-    )
+    use_tier_a = (request.use_tier_a_decomposer if request.use_tier_a_decomposer is not None
+                  else os.environ.get("GROUNDED_TIER_A_DECOMPOSER") == "1")
+    with pipeline_stage("grounded.verification.core", {
+        "grounded.request.mode": request.mode or "audit",
+        "grounded.verifier.tier_a_enabled": use_tier_a,
+    }) as span:
+        report = verify(
+            request.answer, request.policy_text(), request.question,
+            customer_context=request.customer_context,
+            conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
+            use_tier_a=use_tier_a,
+        )
+        if span is not None:
+            span.set_attribute("grounded.verifier.claim_count", len(report["claims"]))
+            span.set_attribute("grounded.verifier.answer_verdict", report["answer_verdict"])
+        return report
 
 
 @app.post("/v1/duration-comparison", response_model=DurationComparisonResponse, response_model_exclude_unset=True)
