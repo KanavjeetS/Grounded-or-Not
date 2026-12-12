@@ -230,6 +230,17 @@ export default function PolicyPublication() {
     link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
+  function downloadDraft(kind: 'snapshot' | 'rules') {
+    const value = kind === 'snapshot' ? snapshot : rules;
+    if (!value) return;
+    const fallback = kind === 'snapshot' ? 'draft-snapshot' : 'draft-rules';
+    const sourceId = kind === 'snapshot' ? value.snapshot_id : undefined;
+    const safeId = typeof sourceId === 'string' ? sourceId.replaceAll(/[^a-zA-Z0-9._-]/g, '_') : fallback;
+    const url = URL.createObjectURL(new Blob([`${JSON.stringify(value, null, 2)}\n`], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url; link.download = `${safeId}.json`; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
   function downloadProof() {
     if (!proof) return;
     const result = proof.proof as JsonObject;
@@ -262,6 +273,7 @@ export default function PolicyPublication() {
             <label htmlFor="publication-snapshot-editor">EDIT SNAPSHOT JSON</label>
             <textarea id="publication-snapshot-editor" value={snapshotDraft} onChange={event => updateDraft('snapshot', event.target.value)} rows={12} spellCheck={false} aria-invalid={Boolean(draftErrors.snapshot)} aria-describedby={draftErrors.snapshot ? 'publication-snapshot-error' : undefined} placeholder="Load a snapshot JSON file or paste a draft snapshot here." />
             {draftErrors.snapshot && <p id="publication-snapshot-error" className="error" role="alert">Snapshot JSON: {draftErrors.snapshot}</p>}
+            <button type="button" disabled={!snapshot} onClick={() => downloadDraft('snapshot')}>Download snapshot draft</button>
           </div>
           <div>
             <h3>Rules</h3>
@@ -270,6 +282,7 @@ export default function PolicyPublication() {
             <label htmlFor="publication-rules-editor">EDIT RULES JSON</label>
             <textarea id="publication-rules-editor" value={rulesDraft} onChange={event => updateDraft('rules', event.target.value)} rows={12} spellCheck={false} aria-invalid={Boolean(draftErrors.rules)} aria-describedby={draftErrors.rules ? 'publication-rules-error' : undefined} placeholder="Load a rules JSON file or paste draft rules here." />
             {draftErrors.rules && <p id="publication-rules-error" className="error" role="alert">Rules JSON: {draftErrors.rules}</p>}
+            <button type="button" disabled={!rules} onClick={() => downloadDraft('rules')}>Download rules draft</button>
           </div>
         </div>
         <label htmlFor="publication-as-of">POLICY EFFECTIVE DATE (OPTIONAL)</label>
