@@ -24,7 +24,9 @@ CREATE TABLE IF NOT EXISTS verification_batches (
     cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK(cancel_requested IN (0, 1)),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    completed_at TEXT
+    completed_at TEXT,
+    idempotency_key_hash TEXT,
+    request_hash TEXT
 );
 CREATE INDEX IF NOT EXISTS verification_batches_tenant_created
     ON verification_batches(tenant_id, created_at DESC);
@@ -65,6 +67,10 @@ class BatchStoreError(RuntimeError):
 
 class BatchQueueFull(RuntimeError):
     """The tenant has reached the configured pending-batch limit."""
+
+
+class BatchIdempotencyConflict(RuntimeError):
+    """An idempotency key was already used for a different batch payload."""
 
 
 _MAX_PENDING_BATCHES_PER_TENANT = 8
@@ -226,6 +232,15 @@ def _connect() -> sqlite3.Connection:
         connection.execute("PRAGMA secure_delete = ON")
         connection.execute("PRAGMA journal_mode = WAL")
         connection.executescript(_SCHEMA)
+        columns = {str(row["name"]) for row in connection.execute("PRAGMA table_info(verification_batches)")}
+        if "idempotency_key_hash" not in columns:
+            connection.execute("ALTER TABLE verification_batches ADD COLUMN idempotency_key_hash TEXT")
+        if "request_hash" not in columns:
+            connection.execute("ALTER TABLE verification_batches ADD COLUMN request_hash TEXT")
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS verification_batches_idempotency "
+            "ON verification_batches(tenant_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL",
+        )
         if os.name != "nt":
             os.chmod(database, 0o600)
         return connection
@@ -280,12 +295,26 @@ def _validate_batch_id(batch_id: str) -> None:
         raise ValueError("The batch ID is invalid.")
 
 
-def create_batch(tenant_id: str, requests: list[str]) -> str:
+def create_batch(
+    tenant_id: str,
+    requests: list[str],
+    *,
+    idempotency_key_hash: str | None = None,
+    request_hash: str | None = None,
+) -> str:
     _validate_owner(tenant_id)
     if not requests:
         raise ValueError("A verification batch must contain at least one item.")
     if len(requests) > 500:
         raise ValueError("A verification batch may contain at most 500 items.")
+    if (idempotency_key_hash is None) != (request_hash is None):
+        raise ValueError("Batch idempotency requires both key and request hashes.")
+    if idempotency_key_hash is not None and (
+        not re.fullmatch(r"[0-9a-f]{64}", idempotency_key_hash)
+        or request_hash is None
+        or not re.fullmatch(r"[0-9a-f]{64}", request_hash)
+    ):
+        raise ValueError("Batch idempotency hashes must be lowercase SHA-256 digests.")
     batch_id = uuid4().hex
     timestamp = _now()
     connection = _connect()
@@ -293,6 +322,19 @@ def create_batch(tenant_id: str, requests: list[str]) -> str:
         if _purge_expired(connection, retention_days()) > 0:
             _reclaim_deleted_storage(connection)
         connection.execute("BEGIN IMMEDIATE")
+        if idempotency_key_hash is not None:
+            existing = connection.execute(
+                "SELECT batch_id, request_hash FROM verification_batches "
+                "WHERE tenant_id = ? AND idempotency_key_hash = ?",
+                (tenant_id, idempotency_key_hash),
+            ).fetchone()
+            if existing is not None:
+                connection.commit()
+                if existing["request_hash"] != request_hash:
+                    raise BatchIdempotencyConflict(
+                        "Idempotency-Key was already used with a different verification batch."
+                    )
+                return str(existing["batch_id"])
         pending_for_tenant = connection.execute(
             "SELECT COUNT(*) FROM verification_batches WHERE tenant_id = ? AND status IN ('queued', 'running')",
             (tenant_id,),
@@ -314,9 +356,9 @@ def create_batch(tenant_id: str, requests: list[str]) -> str:
             connection.rollback()
             raise BatchQueueFull("This tenant has reached its retained batch limit; delete completed batches to continue.")
         connection.execute(
-            "INSERT INTO verification_batches(batch_id, tenant_id, status, total, created_at, updated_at) "
-            "VALUES (?, ?, 'queued', ?, ?, ?)",
-            (batch_id, tenant_id, len(requests), timestamp, timestamp),
+            "INSERT INTO verification_batches(batch_id, tenant_id, status, total, created_at, updated_at, "
+            "idempotency_key_hash, request_hash) VALUES (?, ?, 'queued', ?, ?, ?, ?, ?)",
+            (batch_id, tenant_id, len(requests), timestamp, timestamp, idempotency_key_hash, request_hash),
         )
         connection.executemany(
             "INSERT INTO verification_batch_items(batch_id, ordinal, status, request_json, updated_at) "

@@ -999,10 +999,23 @@ async def create_verification_batch(request: Request, file: UploadFile = File(..
             raise HTTPException(status_code=413, detail="A verification batch may contain at most 500 items.")
     if not requests:
         raise HTTPException(status_code=422, detail="The JSON Lines file contains no verification requests.")
+    idempotency_key = request.headers.get("idempotency-key")
+    key_hash = hashlib.sha256(idempotency_key.encode("ascii")).hexdigest() if idempotency_key else None
+    payload_hash = hashlib.sha256(
+        json.dumps(requests, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ).hexdigest() if key_hash else None
     try:
-        batch_id = await asyncio.to_thread(batch_jobs.create_batch, tenant_id, requests)
+        batch_id = await asyncio.to_thread(
+            batch_jobs.create_batch,
+            tenant_id,
+            requests,
+            idempotency_key_hash=key_hash,
+            request_hash=payload_hash,
+        )
         _schedule_batch(batch_id, tenant_id)
         result = await asyncio.to_thread(batch_jobs.get_batch, batch_id, tenant_id)
+    except batch_jobs.BatchIdempotencyConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     except batch_jobs.BatchQueueFull as error:
         raise HTTPException(status_code=429, detail=str(error), headers={"Retry-After": "5"}) from error
     except batch_jobs.BatchStoreError as error:
