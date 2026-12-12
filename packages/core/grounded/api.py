@@ -51,6 +51,7 @@ from grounded.response_security import NoStoreMiddleware
 from grounded.request_auth import APIKeyAuthMiddleware
 from grounded.telemetry import configure_telemetry, end_request_span, record_http_metrics, start_request_span
 from grounded import batch_jobs, batch_webhooks
+from grounded.guardrail import decide_delivery
 from pathlib import Path
 from time import perf_counter
 
@@ -689,6 +690,26 @@ def verify_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail=str(error)) from error
 
 
+@app.post("/v1/guardrail")
+def guardrail_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
+    """Return a buffered report and conservative provisional delivery action."""
+    if request.mode != "inline":
+        raise HTTPException(status_code=422, detail="The guardrail endpoint requires mode='inline'.")
+    request = _validated_request(request, allow_inline=True)
+    try:
+        report = verify(request.answer, request.policy_text(), request.question,
+                        customer_context=request.customer_context,
+                        conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
+                        use_tier_a=(request.use_tier_a_decomposer if request.use_tier_a_decomposer is not None
+                                    else os.environ.get("GROUNDED_TIER_A_DECOMPOSER") == "1"))
+        return {"schema_version": "0.1", "report": report,
+                "delivery": decide_delivery(report)}
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
 _MAX_BATCH_UPLOAD_BYTES = 8 * 1024 * 1024
 _MAX_BATCH_ITEMS = 500
 
@@ -824,7 +845,9 @@ def model_review(request: GroundedVerificationRequest) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
-def _validated_request(request: GroundedVerificationRequest) -> GroundedVerificationRequest:
+def _validated_request(
+    request: GroundedVerificationRequest, *, allow_inline: bool = False,
+) -> GroundedVerificationRequest:
     """Apply the shared schema and reject request semantics the local pipeline lacks."""
     try:
         request = validate_request(request.model_dump(mode="json", exclude_unset=True))
@@ -832,7 +855,9 @@ def _validated_request(request: GroundedVerificationRequest) -> GroundedVerifica
         raise HTTPException(status_code=422, detail=str(error)) from error
     if request.as_of is not None:
         raise HTTPException(status_code=501, detail="Historical policy resolution is not available in the local verifier.")
-    if request.mode in {"inline", "ci"}:
+    if request.mode == "inline" and not allow_inline:
+        raise HTTPException(status_code=501, detail="Inline delivery decisions are available at /v1/guardrail.")
+    if request.mode == "ci":
         raise HTTPException(status_code=501, detail=f"The {request.mode} verification mode is not available yet.")
     if request.bot_context:
         raise HTTPException(status_code=501, detail="Bot-context comparison is not available in the local verifier.")

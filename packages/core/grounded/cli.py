@@ -46,6 +46,7 @@ from grounded.grounding_diagnostic import LocalGroundingService
 from grounded.model_review import review_with_models
 from grounded.snapshot_review import review_snapshot
 from grounded.ci_output import check_exit_code, check_junit, check_sarif
+from grounded.guardrail import decide_delivery
 from grounded.serialization import load_json, load_yaml
 from grounded.runtime_health import runtime_health
 from grounded.client import GroundedAPIError, GroundedClient, GroundedProtocolError, GroundedTransportError
@@ -259,6 +260,7 @@ def check(
     conversation: Path = typer.Option(None, exists=True, dir_okay=False, readable=True, help="Optional conversation JSON file."),
     format: str = typer.Option("json", "--format", help="Output format: json, table, junit, or sarif."),
     fail_on: str = typer.Option(None, "--fail-on", help="CI gate: violation, partial, or review."),
+    delivery_decision: bool = typer.Option(False, "--delivery-decision", help="Emit a provisional fail-closed delivery decision with the JSON report."),
     use_tier_a: bool = typer.Option(False, "--tier-a-decomposer", help="Use the optional local spaCy dependency parser."),
 ) -> None:
     """Check an answer and return a review report."""
@@ -267,6 +269,9 @@ def check(
         raise typer.Exit(2)
     if fail_on is not None and fail_on not in {"violation", "partial", "review"}:
         typer.echo("Fail policy must be violation, partial, or review.", err=True)
+        raise typer.Exit(2)
+    if delivery_decision and format != "json":
+        typer.echo("--delivery-decision requires --format json.", err=True)
         raise typer.Exit(2)
     try:
         # Decode bytes directly so report offsets refer to the original text,
@@ -286,7 +291,11 @@ def check(
         typer.echo(f"Runtime error: {error}", err=True)
         raise typer.Exit(3) from error
     if format == "json":
-        typer.echo(json.dumps(report, indent=2, ensure_ascii=False))
+        output: dict[str, Any] = report
+        if delivery_decision:
+            output = {"schema_version": "0.1", "report": report,
+                      "delivery": decide_delivery(report)}
+        typer.echo(json.dumps(output, indent=2, ensure_ascii=False))
     elif format == "junit":
         typer.echo(check_junit(report, fail_on))
     elif format == "sarif":
@@ -351,6 +360,9 @@ def check(
                 typer.echo(f"Normalized quantities: {quantities}")
             if retrieval := claim.get("candidate_retrieval"):
                 typer.echo(f"Policy candidates: {retrieval['total_clauses']} paragraphs ({retrieval['status']}).")
+    if delivery_decision:
+        action = decide_delivery(report)["action"]
+        raise typer.Exit({"allow": 0, "block": 20, "handoff": 30}[action])
     raise typer.Exit(check_exit_code(report["answer_verdict"], fail_on))
 
 

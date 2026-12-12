@@ -15,7 +15,10 @@ uv sync --locked
 uv run --locked grounded sample
 uv run --locked grounded validate packages/core/grounded/sample_report.json
 uv run --locked grounded eval eval/suites/refunds-canonical.yaml --format table
+uv run --locked grounded check --policy POLICY.txt --answer ANSWER.txt --delivery-decision
 ```
+
+`grounded check --delivery-decision` emits a JSON envelope containing the report and the same provisional, fail-closed delivery action as the API. It requires JSON output and exits `0` for allow, `20` for block, and `30` for handoff. This is a local integration preview, not a tenant-configured production gateway.
 
 The evaluation command can exit nonzero when a labeled case fails. Read the output to inspect the gap instead of treating the suite as a passing benchmark. Use synthetic policy and customer data when testing the local dashboard.
 
@@ -30,6 +33,8 @@ The shared verification request schema is shipped with the Python package and ge
 Evaluation suites and gate files use a safe YAML loader in both the CLI and local API. Duplicate explicit keys are rejected at every mapping depth, while YAML merge keys remain supported.
 
 ## API SDK clients
+
+`POST /v1/guardrail` is a buffered, fail-closed integration boundary. Send a normal verification request with `"mode":"inline"`; its response contains the regular report and a `delivery` decision: `allow` only for `GROUNDED`, `block` for `POLICY_VIOLATION`, and `handoff` for partial, review, degraded, or unknown outcomes. Every decision is marked `provisional`. The dashboard exposes this as an opt-in mode, and Python and TypeScript clients provide `guardrail` methods. The CLI offers `grounded check --delivery-decision`. This endpoint does not stream, regenerate an answer, infer intent, resolve a signed active publication, or apply tenant-specific fallback settings. Treat it as an integration preview until those gateway controls and production evaluation gates are implemented.
 
 The Python SDK client is included in the `grounded-or-not` distribution. Install its optional HTTP dependency with `uv sync --locked --extra sdk`, then call the API with `GroundedClient`. It validates outgoing requests and returned reports against the shared Python contracts, surfaces HTTP status and request IDs, and supports both synchronous and asynchronous callers:
 

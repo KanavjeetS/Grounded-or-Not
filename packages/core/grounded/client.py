@@ -452,6 +452,18 @@ class GroundedClient:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_report(response)
 
+    def guardrail(
+        self, request: GroundedVerificationRequest | Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Request a provisional buffered delivery decision and validated report."""
+        payload = _request_payload(request)
+        payload["mode"] = "inline"
+        try:
+            response = self._http.post("v1/guardrail", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_guardrail_response(response)
+
     def submit_batch(self, path: str | Path) -> dict[str, Any]:
         """Submit a bounded JSON Lines file and return its initial durable status."""
         source = Path(path)
@@ -941,6 +953,18 @@ class AsyncGroundedClient:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_report(response)
 
+    async def guardrail(
+        self, request: GroundedVerificationRequest | Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Request a provisional buffered delivery decision and validated report."""
+        payload = _request_payload(request)
+        payload["mode"] = "inline"
+        try:
+            response = await self._http.post("v1/guardrail", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_guardrail_response(response)
+
     async def analyze_action(
         self, request: GroundedActionAnalysisRequest | Mapping[str, Any]
     ) -> dict[str, Any]:
@@ -1353,6 +1377,31 @@ def _parse_report(response: Any) -> GroundedVerificationReport:
         return validate_report(body)
     except (ValueError, TypeError) as error:
         raise GroundedProtocolError(f"Grounded API returned an invalid verification report: {error}") from error
+
+
+def _parse_guardrail_response(response: Any) -> dict[str, Any]:
+    """Validate the guardrail envelope, embedded report, and bounded action contract."""
+    _raise_for_status(response)
+    try:
+        body = response.json()
+        if not isinstance(body, dict) or body.get("schema_version") != "0.1":
+            raise ValueError("response must be a schema 0.1 object")
+        report = body.get("report")
+        delivery = body.get("delivery")
+        if not isinstance(report, dict) or not isinstance(delivery, dict):
+            raise ValueError("response must contain report and delivery objects")
+        validated_report = validate_report(report)
+        if (delivery.get("schema_version") != "0.1"
+                or delivery.get("action") not in {"allow", "block", "handoff"}
+                or not isinstance(delivery.get("reason"), str)
+                or delivery.get("provisional") is not True
+                or delivery.get("answer_verdict") != validated_report.answer_verdict
+                or delivery.get("report_id") != validated_report.report_id):
+            raise ValueError("delivery decision does not match the report contract")
+        return {"schema_version": "0.1", "report": validated_report.model_dump(mode="json"),
+                "delivery": delivery}
+    except (ValueError, TypeError) as error:
+        raise GroundedProtocolError(f"Grounded API returned an invalid guardrail response: {error}") from error
 
 
 def _parse_replay_result(response: Any, report: Mapping[str, Any]) -> GroundedReplayResult:

@@ -562,6 +562,20 @@
           "default": null
         },
         {
+          "name": "delivery_decision",
+          "kind": "option",
+          "flags": [
+            "--delivery-decision"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Emit a provisional fail-closed delivery decision with the JSON report.",
+          "default": false
+        },
+        {
           "name": "use_tier_a",
           "kind": "option",
           "flags": [

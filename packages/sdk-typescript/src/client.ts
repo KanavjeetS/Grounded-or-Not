@@ -210,6 +210,37 @@ export class GroundedClient {
     return body as GroundedVerificationReport;
   }
 
+  async guardrail(
+    request: GroundedVerificationRequest,
+    options: RequestOptions = {},
+  ): Promise<{ schema_version: '0.1'; report: GroundedVerificationReport; delivery: {
+    schema_version: '0.1'; action: 'allow' | 'block' | 'handoff'; reason: string;
+    provisional: true; answer_verdict: string | null; report_id: string | null;
+  } }> {
+    const payload = { ...request, mode: 'inline' as const };
+    if (!validateRequest(payload)) throw contractError('Guardrail request', validateRequest);
+    const body = asRecord(await this.send('/v1/guardrail', payload, options), 'Guardrail response');
+    const report = body.report;
+    const delivery = body.delivery;
+    if (body.schema_version !== '0.1' || report === null || typeof report !== 'object' || Array.isArray(report)
+      || !validateReport(report) || delivery === null || typeof delivery !== 'object' || Array.isArray(delivery)) {
+      throw new GroundedProtocolError('Guardrail response must contain a valid report and delivery decision');
+    }
+    const decision = delivery as Record<string, unknown>;
+    const typedReport = report as GroundedVerificationReport;
+    if (decision.schema_version !== '0.1' || !['allow', 'block', 'handoff'].includes(String(decision.action))
+      || typeof decision.reason !== 'string' || decision.provisional !== true
+      || decision.answer_verdict !== typedReport.answer_verdict || decision.report_id !== typedReport.report_id) {
+      throw new GroundedProtocolError('Guardrail decision does not match the report contract');
+    }
+    return body as unknown as {
+      schema_version: '0.1'; report: GroundedVerificationReport; delivery: {
+        schema_version: '0.1'; action: 'allow' | 'block' | 'handoff'; reason: string;
+        provisional: true; answer_verdict: string | null; report_id: string | null;
+      };
+    };
+  }
+
   async analyzeAction(
     request: GroundedActionAnalysisRequest,
     options: RequestOptions = {},
