@@ -86,7 +86,7 @@ def create_demo(destination: Path) -> str:
     tenant_keyring = destination / "tenant-keyrings" / "synthetic-tenant" / "keyring.json"
     tenant_keyring.parent.mkdir(parents=True)
     write_json(tenant_keyring, keyring)
-    install_publication(destination / "policy-store", publication, keyring)
+    install_publication(destination / "policy-store" / "synthetic-tenant", publication, keyring)
     (destination / "answer.txt").write_text(demo_phrase, encoding="utf-8")
     write_json(destination / "context.json", json.loads(
         (REFUNDS / "clearance-context.json").read_text(encoding="utf-8"),
@@ -98,12 +98,14 @@ def create_demo(destination: Path) -> str:
         "This sample is not release-quality evidence and its synthetic reviewer identities are not people.\n\n"
         "CLI walkthrough (run from the repository root):\n"
         f"  uv run --locked grounded check --answer {destination / 'answer.txt'} "
-        f"--context {destination / 'context.json'} --active-policy-store {destination / 'policy-store'} "
+        f"--context {destination / 'context.json'} --active-policy-store "
+        f"{destination / 'policy-store' / 'synthetic-tenant'} "
         f"--keyring {destination / 'keyring.json'} --resolved-at {resolved_at}\n\n"
         "Expected report: POLICY_VIOLATION with a CONTRADICTED 14-day clearance claim. The command returns 30 because "
         "the delivery decision remains provisional and fails closed.\n\n"
-        "For a tenant API/dashboard walkthrough, configure the API to use this policy-store directory "
-        "and the tenant-keyrings directory with a tenant-scoped identity for synthetic-tenant. Keep this "
+        "For a tenant API/dashboard walkthrough, configure GROUNDED_POLICY_STORE_DIR to the policy-store "
+        "directory and GROUNDED_POLICY_KEYRINGS_DIR to tenant-keyrings, then authenticate as synthetic-tenant. "
+        "Keep this "
         "generated directory private; remove it when finished.\n",
         encoding="utf-8",
     )

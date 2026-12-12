@@ -1,12 +1,19 @@
 import json
+from hashlib import sha256
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 
+from fastapi.testclient import TestClient
+
+from grounded.api import app
 from grounded.active_policy import verify_active_publication
 
 
-def test_synthetic_active_policy_demo_generates_only_public_signers_and_verifies(tmp_path: Path) -> None:
+def test_synthetic_active_policy_demo_generates_only_public_signers_and_verifies(
+    tmp_path: Path, monkeypatch,
+) -> None:
     demo = tmp_path / "synthetic-demo"
     subprocess.run(
         [sys.executable, str(Path(__file__).resolve().parents[1] / "scripts" /
@@ -18,7 +25,7 @@ def test_synthetic_active_policy_demo_generates_only_public_signers_and_verifies
     context = json.loads((demo / "context.json").read_text(encoding="utf-8"))
 
     result = verify_active_publication(
-        demo / "policy-store", keyring, answer, customer_context=context,
+        demo / "policy-store" / "synthetic-tenant", keyring, answer, customer_context=context,
     )
 
     assert result["policy_coverage"]["policy_coverage_verified"] is True
@@ -36,3 +43,30 @@ def test_synthetic_active_policy_demo_generates_only_public_signers_and_verifies
     )
     assert second_attempt.returncode == 2
     assert "already exists" in second_attempt.stderr
+
+    token = secrets.token_urlsafe(36)
+    token_keys = tmp_path / "tenant-api-keys.json"
+    token_keys.write_text(json.dumps({
+        "schema_version": "1",
+        "keys": [{
+            "key_id": "demo-verification", "tenant_id": "synthetic-tenant",
+            "token_sha256": sha256(token.encode("ascii")).hexdigest(),
+            "scopes": ["policy:read", "verification:run"],
+        }],
+    }), encoding="utf-8")
+    monkeypatch.setenv("GROUNDED_API_TENANT_KEYS_FILE", str(token_keys))
+    monkeypatch.setenv("GROUNDED_POLICY_KEYRINGS_DIR", str(demo / "tenant-keyrings"))
+    monkeypatch.setenv("GROUNDED_POLICY_STORE_DIR", str(demo / "policy-store"))
+    for variable in ("GROUNDED_API_KEY", "GROUNDED_API_KEY_FILE", "GROUNDED_OIDC_ISSUER",
+                     "GROUNDED_OIDC_AUDIENCE", "GROUNDED_OIDC_JWKS_URL"):
+        monkeypatch.delenv(variable, raising=False)
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/guardrail/active", headers={"Authorization": f"Bearer {token}"},
+            json={"answer": answer, "customer_context": context},
+        )
+    assert response.status_code == 200, response.text
+    assert response.json()["policy_coverage"]["policy_coverage_verified"] is True
+    assert response.json()["report"]["answer_verdict"] == "POLICY_VIOLATION"
+    assert response.json()["report"]["claims"][0]["verdict"] == "CONTRADICTED"
+    assert response.json()["delivery"]["action"] == "handoff"
