@@ -193,7 +193,7 @@ This profile is for a single local operator. The API supports an optional shared
 
 ### Signed container releases
 
-Pushing a `v*` tag runs [the signed image release workflow](.github/workflows/release-images.yml). It publishes API and dashboard images to GHCR, attaches BuildKit SBOM and provenance attestations, signs each digest with GitHub OIDC through Cosign, and verifies the signature identity. Dashboard OIDC client settings are read from optional public repository variables named `VITE_OIDC_ISSUER`, `VITE_OIDC_CLIENT_ID`, `VITE_OIDC_SCOPES`, and `VITE_OIDC_REDIRECT_URI`; they are embedded in static assets and must not contain secrets. No image was published while adding this workflow. Complete a tagged release and registry permission review before relying on the supply-chain path operationally.
+Publishing a GitHub Release whose tag starts with `v` runs [the signed image release workflow](.github/workflows/release-images.yml), creating a deliberate promotion step after CI review. It publishes API and dashboard images to GHCR, attaches BuildKit SBOM and provenance attestations, signs each digest with GitHub OIDC through Cosign, and verifies the signature identity. Dashboard OIDC client settings are read from optional public repository variables named `VITE_OIDC_ISSUER`, `VITE_OIDC_CLIENT_ID`, `VITE_OIDC_SCOPES`, and `VITE_OIDC_REDIRECT_URI`; they are embedded in static assets and must not contain secrets. No image was published while adding this workflow. Complete a tagged release and registry permission review before relying on the supply-chain path operationally.
 
 ### Single-tenant Kubernetes deployment
 
