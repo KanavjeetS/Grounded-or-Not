@@ -15,7 +15,8 @@ def decide_delivery(report: dict[str, Any]) -> dict[str, Any]:
     """
     verdict = report.get("answer_verdict")
     provenance = report.get("provenance")
-    degraded = isinstance(provenance, dict) and provenance.get("degraded") is True
+    # Missing or malformed degradation metadata cannot authorize delivery.
+    degraded = not isinstance(provenance, dict) or provenance.get("degraded") is not False
     if degraded:
         action: GuardrailAction = "handoff"
         reason = "verification_degraded"
