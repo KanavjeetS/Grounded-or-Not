@@ -887,11 +887,13 @@ def adjudicate_review_files(
     except (OSError, UnicodeError, ValueError, TypeError) as error:
         typer.echo(f"Unable to adjudicate reviews: {error}", err=True)
         raise typer.Exit(2) from error
-    typer.echo(json.dumps({"artifact_sha256": artifact["artifact_sha256"],
-                           "reviewed_claims": len(artifact["final_labels"]),
-                           "adjudicated_claims": len(artifact["adjudications"]),
-                           "reviewed_answers": len(artifact.get("final_answer_labels", [])),
-                           "adjudicated_answers": len(artifact.get("answer_adjudications", []))}))
+    summary = {"artifact_sha256": artifact["artifact_sha256"],
+               "reviewed_claims": len(artifact["final_labels"]),
+               "adjudicated_claims": len(artifact["adjudications"])}
+    if artifact["schema_version"] == "1.1":
+        summary["reviewed_answers"] = len(artifact.get("final_answer_labels", []))
+        summary["adjudicated_answers"] = len(artifact.get("answer_adjudications", []))
+    typer.echo(json.dumps(summary))
 
 
 @app.command("verify-adjudication")
