@@ -327,10 +327,12 @@ def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[s
     definitions = {"min_answer_accuracy": ("answer_accuracy", "min"),
                    "max_abstention_rate": ("abstention_rate", "max"),
                    "min_automatic_coverage": ("automatic_coverage", "min"),
+                   "min_evaluated_answers": ("evaluated_answers", "min"),
                    "min_material_violation_answers": ("material_violation_answers", "min"),
                    "max_unsafe_pass_rate": ("unsafe_pass_rate", "max"),
                    "max_unsafe_pass_upper_95": ("unsafe_pass_upper_95", "max")}
     metadata_gates = {"require_label_split", "require_answer_labels"}
+    count_gates = {"min_evaluation_domains"}
     claim_definitions = {
         "min_claim_annotation_coverage": "claim_annotation_coverage",
         "min_claim_span_precision": "claim_span_precision",
@@ -344,7 +346,7 @@ def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[s
     }
     if not isinstance(gates, dict) or not gates:
         raise ValueError("Gates must be a nonempty mapping of metric thresholds.")
-    unknown = set(gates) - definitions.keys() - claim_definitions.keys() - metadata_gates
+    unknown = set(gates) - definitions.keys() - claim_definitions.keys() - metadata_gates - count_gates
     if unknown:
         raise ValueError("Unknown gate: " + ", ".join(sorted(unknown)))
     checks: list[dict[str, Any]] = []
@@ -400,9 +402,19 @@ def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[s
                 check["reason"] = "Direct answer label count and explicit material labels must cover every evaluated case."
             checks.append(check)
             continue
-        if name == "min_material_violation_answers":
+        if name == "min_evaluation_domains":
             if type(threshold) is not int or threshold < 1:
                 raise ValueError(f"Gate {name} must be a positive integer.")
+            measured = sum(
+                1 for domain, domain_metrics in result["domains"].items()
+                if domain != "unspecified" and domain_metrics["evaluated_answers"] > 0
+            )
+            direction = "min"
+        elif name in {"min_evaluated_answers", "min_material_violation_answers"}:
+            if type(threshold) is not int or threshold < 1:
+                raise ValueError(f"Gate {name} must be a positive integer.")
+            metric, direction = definitions[name]
+            measured = result["metrics"][metric]
         elif type(threshold) not in (int, float) or not 0 <= threshold <= 1 or not math.isfinite(threshold):
             raise ValueError(f"Gate {name} must be a number between 0 and 1.")
         if name in claim_definitions:
@@ -415,7 +427,7 @@ def evaluate_gates(result: dict[str, Any], gates: dict[str, Any]) -> list[dict[s
                 else:
                     measured = claim_result[metric_path]
             direction = "min"
-        else:
+        elif name not in {"min_evaluation_domains", "min_evaluated_answers", "min_material_violation_answers"}:
             metric, direction = definitions[name]
             measured = result["metrics"][metric]
         passed = measured is not None and (measured >= threshold if direction == "min" else measured <= threshold)
