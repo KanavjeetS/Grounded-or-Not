@@ -116,3 +116,34 @@ def test_postgres_expired_worker_lease_reassigns_batch_safely(postgres_batch_sto
     assert postgres_batch_store.finish_batch(
         batch_id, owner, worker_id="worker-new",
     ) == "queued"
+
+
+def test_postgres_api_cancellation_reaches_external_worker(postgres_batch_store):
+    owner = f"tenant-{uuid4().hex}"
+    batch_id = postgres_batch_store.create_batch(owner, ["{}", "{}"])
+    assert postgres_batch_store.claim_queued_batch("worker-cancel") == (batch_id, owner)
+    assert postgres_batch_store.claim_next_item(
+        batch_id, owner, worker_id="worker-cancel",
+    ) == (1, "{}")
+
+    cancelled = postgres_batch_store.cancel_batch(batch_id, owner)
+    assert cancelled is not None
+    assert cancelled["status"] == "running"
+    assert cancelled["cancel_requested"] is True
+    assert postgres_batch_store.batch_cancel_requested(batch_id, owner) is True
+
+    # The current verification may finish; the worker must not claim another item.
+    postgres_batch_store.record_item_result(
+        batch_id, owner, 1, result_json='{"answer_verdict":"GROUNDED"}', error_code=None,
+        worker_id="worker-cancel",
+    )
+    assert postgres_batch_store.claim_next_item(
+        batch_id, owner, worker_id="worker-cancel",
+    ) is None
+    assert postgres_batch_store.finish_batch(batch_id, owner, worker_id="worker-cancel") == "cancelled"
+
+    result = postgres_batch_store.get_batch(batch_id, owner)
+    assert result is not None
+    assert result["status"] == "cancelled"
+    assert result["succeeded"] == 1
+    assert result["pending"] == 1
