@@ -25,6 +25,7 @@ from grounded.published_claim_diagnostic import diagnose_published_phrase_at
 from grounded.serialization import load_json
 from grounded.telemetry import configure_telemetry, end_request_span, record_http_metrics, start_request_span
 from grounded.verifier import verify
+from grounded_mcp.tasks import BatchRequest, BatchTasksExtension, fetch_batch_results
 
 logger = logging.getLogger("grounded_mcp")
 _TENANT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
@@ -202,6 +203,10 @@ def create_server() -> MCPServer:
     )
     if authenticator is None:
         raise RuntimeError("Configure the GROUNDED_OIDC_* settings before starting the MCP server.")
+    batch_tasks_enabled = os.environ.get("GROUNDED_MCP_BATCH_TASKS_ENABLED", "0").strip() == "1"
+    if (batch_tasks_enabled
+            and authenticator.audience != os.environ.get("GROUNDED_OIDC_AUDIENCE", "").strip()):
+        raise RuntimeError("MCP batch tasks require the MCP and API OIDC audiences to match.")
     resource_url = os.environ.get("GROUNDED_MCP_RESOURCE_URL", "").strip()
     if not resource_url:
         raise RuntimeError("GROUNDED_MCP_RESOURCE_URL must be the public URL ending in /mcp.")
@@ -236,6 +241,7 @@ def create_server() -> MCPServer:
         ),
         auth=auth,
         token_verifier=GroundedOIDCTokenVerifier(authenticator),
+        extensions=[BatchTasksExtension()] if batch_tasks_enabled else [],
     )
 
     @server.tool()
@@ -272,6 +278,25 @@ def create_server() -> MCPServer:
             "tenant_id": tenant_id,
             "report": validated_report,
         }
+
+    if batch_tasks_enabled:
+        @server.tool()
+        def verify_batch(requests: list[BatchRequest]) -> dict[str, Any]:
+            """Queue up to 100 answers for verification against the current signed policy; returns an MCP Task."""
+            _required_scope("verification:run")
+            # BatchTasksExtension intercepts this tool call and persists it through the API before returning.
+            raise RuntimeError("MCP batch task execution was not initialized for this request.")
+
+        @server.tool()
+        def get_batch_results(batch_id: str = Field(pattern=r"^[0-9a-f]{32}$"),
+                              limit: int = Field(default=10, ge=1, le=10),
+                              offset: int = Field(default=0, ge=0, le=500)) -> dict[str, Any]:
+            """Read one tenant-scoped page of reports from a completed or running MCP batch task."""
+            _required_scope("verification:run")
+            token = get_access_token()
+            if token is None:
+                raise ValueError("An authenticated OAuth request is required.")
+            return fetch_batch_results(token.token, batch_id, limit=limit, offset=offset)
 
     @server.tool()
     def lookup_policy(timestamp: str, clause_id: str | None = None) -> dict[str, Any]:

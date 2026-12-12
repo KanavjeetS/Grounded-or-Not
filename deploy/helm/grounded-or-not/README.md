@@ -83,7 +83,7 @@ Signed completion hooks are optional. Put the protected per-tenant configuration
 
 ## MCP service
 
-Enable `mcp.enabled` to deploy the stateless `grounded-mcp` entry point from the API image. MCP requires the API's signed policy store to be shared read-only, so configure the policy PVC with a storage class that supports `ReadWriteMany`. The chart fails rendering if persistence, RWX access, OIDC issuer/audience/JWKS, a public HTTPS resource URL, or tenant keyrings are missing. MCP defaults to the API OIDC audience; set `mcp.audience` only when the identity provider issues a distinct audience. The service has no policy-write tools.
+Enable `mcp.enabled` to deploy the stateless `grounded-mcp` entry point from the API image. MCP requires the API's signed policy store to be shared read-only, so configure the policy PVC with a storage class that supports `ReadWriteMany`. The chart fails rendering if persistence, RWX access, OIDC issuer/audience/JWKS, a public HTTPS resource URL, or tenant keyrings are missing. MCP defaults to the API OIDC audience; set `mcp.audience` only when the identity provider issues a distinct audience. The service has no policy-write tools. Optional Tasks support is enabled with `mcp.batchTasks.enabled: true`; it also requires `api.batchJobs.enabled` and the API audience, because the MCP service forwards the caller's bearer token to the API. Task IDs map to durable API batch IDs and results are paged through the existing tenant-scoped batch endpoint.
 
 Create one Kubernetes Secret per tenant containing the trusted public `keyring.json`. The secret must not contain signing/private keys:
 

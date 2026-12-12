@@ -3,6 +3,8 @@
 {{- if not $oidcConfigured -}}{{ fail "mcp.enabled requires api.oidc issuer, audience, and jwksUrl" }}{{- end -}}
 {{- if not .Values.api.persistence.enabled -}}{{ fail "mcp.enabled requires api.persistence.enabled so the signed policy store is shared" }}{{- end -}}
 {{- if not (has "ReadWriteMany" .Values.api.persistence.accessModes) -}}{{ fail "mcp.enabled requires api.persistence.accessModes to include ReadWriteMany for the shared policy store" }}{{- end -}}
+{{- if and .Values.mcp.batchTasks.enabled (not .Values.api.batchJobs.enabled) -}}{{ fail "mcp.batchTasks.enabled requires api.batchJobs.enabled" }}{{- end -}}
+{{- if and .Values.mcp.batchTasks.enabled .Values.mcp.audience (ne .Values.mcp.audience .Values.api.oidc.audience) -}}{{ fail "mcp.batchTasks.enabled requires mcp.audience to match api.oidc.audience" }}{{- end -}}
 {{- if not (regexMatch "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/mcp$" .Values.mcp.resourceUrl) -}}{{ fail "mcp.resourceUrl must be an absolute HTTPS URL without credentials ending in /mcp" }}{{- end -}}
 {{- if or (lt (int .Values.mcp.port) 1) (gt (int .Values.mcp.port) 65535) -}}{{ fail "mcp.port must be between 1 and 65535" }}{{- end -}}
 {{- if empty .Values.mcp.tenantKeyrings -}}{{ fail "mcp.tenantKeyrings must include tenant-scoped trusted public keyring Secrets" }}{{- end -}}
@@ -70,6 +72,14 @@ spec:
               value: 0.0.0.0
             - name: GROUNDED_MCP_PORT
               value: {{ .Values.mcp.port | quote }}
+            - name: GROUNDED_MCP_API_URL
+              value: http://{{ include "grounded-or-not.fullname" . }}-api:{{ .Values.api.port }}
+            - name: GROUNDED_MCP_BATCH_TASKS_ENABLED
+              value: {{ ternary "1" "0" .Values.mcp.batchTasks.enabled | quote }}
+            {{- if .Values.mcp.batchTasks.enabled }}
+            - name: GROUNDED_BATCH_RETENTION_DAYS
+              value: {{ .Values.api.batchJobs.retentionDays | quote }}
+            {{- end }}
             - name: GROUNDED_MCP_RESOURCE_URL
               value: {{ .Values.mcp.resourceUrl | quote }}
             - name: GROUNDED_MCP_OIDC_AUDIENCE

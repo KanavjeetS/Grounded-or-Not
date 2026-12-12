@@ -94,6 +94,8 @@ api:
 
 mcp:
   enabled: false
+  batchTasks:
+    enabled: false
   image:
     repository: grounded-or-not-api
     tag: local
