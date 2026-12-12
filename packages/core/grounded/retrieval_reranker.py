@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from hashlib import sha256
 from importlib import import_module
+from importlib.metadata import version as package_version
 import os
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ MODEL_ID = "Qwen/Qwen3-Reranker-0.6B"
 MODEL_REVISION = "e61197ed45024b0ed8a2d74b80b4d909f1255473"
 INSTRUCTION = "Given a policy question, rank policy passages that contain the governing evidence needed to answer it"
 MAX_LENGTH = 8192
+BATCH_SIZE = 4
 PINNED_FILE_HASH_PARTS = {
     "model.safetensors": ("27cd75a405b9c1b4", "6b59abfd88aaa209", "e6fed2a1972cde9b", "70e7659537c5e65b"),
     "tokenizer.json": ("aeb13307a71acd8f", "e81861d94ad54ab6", "89df773318809eed", "3cbe794b4492dae4"),
@@ -115,7 +117,11 @@ def rerank_candidates(query: str, candidates: list[dict[str, Any]], model_dir: P
     """Reorder a bounded set of already retrieved candidates; never assigns claim verdicts."""
     if not candidates:
         return [], {"model_id": MODEL_ID, "model_revision": MODEL_REVISION,
-                    "model_sha256": artifact_digest(str(model_dir.resolve(strict=True))), "candidate_count": 0}
+                    "model_sha256": artifact_digest(str(model_dir.expanduser().resolve(strict=True))),
+                    "instruction": INSTRUCTION, "score": "softmax_probability_yes", "candidate_count": 0,
+                    "candidate_limit": 100, "max_length": MAX_LENGTH, "batch_size": BATCH_SIZE,
+                    "truncation": "longest_first",
+                    "runtime": {"transformers": package_version("transformers"), "torch": package_version("torch")}}
     model_path = model_dir.expanduser().resolve(strict=True)
     fingerprint = artifact_digest(str(model_path))
     tokenizer, model, yes_id, no_id, prefix_ids, suffix_ids = _load_model(str(model_path))
@@ -124,18 +130,20 @@ def rerank_candidates(query: str, candidates: list[dict[str, Any]], model_dir: P
         f"<Instruct>: {INSTRUCTION}\n<Query>: {query}\n<Document>: {candidate['text']}"
         for candidate in candidates
     ]
+    probabilities: list[float] = []
     try:
-        inputs = tokenizer(
-            formatted, padding=False, truncation="longest_first",
-            max_length=MAX_LENGTH - len(prefix_ids) - len(suffix_ids), return_attention_mask=False,
-        )
-        for index, tokens in enumerate(inputs["input_ids"]):
-            inputs["input_ids"][index] = prefix_ids + tokens + suffix_ids
-        batch = tokenizer.pad(inputs, padding=True, return_tensors="pt", max_length=MAX_LENGTH)
-        batch = {key: value.to("cpu") for key, value in batch.items()}
-        with torch.inference_mode():
-            logits = model(**batch).logits[:, -1, :]
-            probabilities = torch.softmax(logits[:, [no_id, yes_id]], dim=-1)[:, 1].tolist()
+        for offset in range(0, len(formatted), BATCH_SIZE):
+            inputs = tokenizer(
+                formatted[offset:offset + BATCH_SIZE], padding=False, truncation="longest_first",
+                max_length=MAX_LENGTH - len(prefix_ids) - len(suffix_ids), return_attention_mask=False,
+            )
+            for index, tokens in enumerate(inputs["input_ids"]):
+                inputs["input_ids"][index] = prefix_ids + tokens + suffix_ids
+            batch = tokenizer.pad(inputs, padding=True, return_tensors="pt", max_length=MAX_LENGTH)
+            batch = {key: value.to("cpu") for key, value in batch.items()}
+            with torch.inference_mode():
+                logits = model(**batch).logits[:, -1, :]
+                probabilities.extend(torch.softmax(logits[:, [no_id, yes_id]], dim=-1)[:, 1].tolist())
     except Exception as error:
         raise RuntimeError("Unable to score retrieval candidates with the local Qwen3 reranker.") from error
     if len(probabilities) != len(candidates) or any(not 0.0 <= value <= 1.0 for value in probabilities):
@@ -148,5 +156,7 @@ def rerank_candidates(query: str, candidates: list[dict[str, Any]], model_dir: P
     return reranked, {
         "model_id": MODEL_ID, "model_revision": MODEL_REVISION, "model_sha256": fingerprint,
         "instruction": INSTRUCTION, "score": "softmax_probability_yes", "candidate_count": len(candidates),
-        "candidate_limit": 100,
+        "candidate_limit": 100, "max_length": MAX_LENGTH, "batch_size": BATCH_SIZE,
+        "truncation": "longest_first",
+        "runtime": {"transformers": package_version("transformers"), "torch": package_version("torch")},
     }

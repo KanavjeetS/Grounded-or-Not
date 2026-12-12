@@ -10,7 +10,7 @@ type RetrievalEvaluation = {
   retrieval: string;
   retrieval_provenance?: {
     model_id?: string; model_revision?: string; model_sha256?: string; fusion?: string; rrf_constant?: number;
-    reranker?: { model_id?: string; model_revision?: string; model_sha256?: string; candidate_count?: number; candidate_limit?: number };
+    reranker?: { model_id?: string; model_revision?: string; model_sha256?: string; candidate_count?: number; candidate_limit?: number; runtime?: { transformers?: string; torch?: string } };
   };
   query_count: number;
   relevant_clause_assignments: number;
@@ -85,7 +85,7 @@ export default function RetrievalEvaluationPanel() {
       <p className="label">{result.dataset_name.toUpperCase()} · {result.query_count} QUERIES · {result.retrieval}</p>
       <p className="sub">{result.relevant_clause_assignments} reviewed relevant-clause labels. Dataset digest · <code>{result.dataset_sha256}</code></p>
       {result.retrieval_provenance?.model_id && <p className="sub">Model · {result.retrieval_provenance.model_id} @ {result.retrieval_provenance.model_revision} · <code>{result.retrieval_provenance.model_sha256}</code>{result.retrieval_provenance.fusion && <> · {result.retrieval_provenance.fusion} (k={result.retrieval_provenance.rrf_constant})</>}</p>}
-      {result.retrieval_provenance?.reranker && <p className="sub">Reranker · {result.retrieval_provenance.reranker.model_id} @ {result.retrieval_provenance.reranker.model_revision} · {result.retrieval_provenance.reranker.candidate_count} candidates reranked (maximum {result.retrieval_provenance.reranker.candidate_limit}) · <code>{result.retrieval_provenance.reranker.model_sha256}</code></p>}
+      {result.retrieval_provenance?.reranker && <p className="sub">Reranker · {result.retrieval_provenance.reranker.model_id} @ {result.retrieval_provenance.reranker.model_revision} · {result.retrieval_provenance.reranker.candidate_count} candidates reranked (maximum {result.retrieval_provenance.reranker.candidate_limit}) · Transformers {result.retrieval_provenance.reranker.runtime?.transformers} · PyTorch {result.retrieval_provenance.reranker.runtime?.torch} · <code>{result.retrieval_provenance.reranker.model_sha256}</code></p>}
       <div className="case-table"><table><thead><tr><th>Top K</th><th>Recall</th><th>Hit rate</th><th>MRR</th><th>nDCG</th></tr></thead><tbody>
         {Object.entries(result.metrics_at_k).map(([k, metrics]) => <tr key={k}><td>{k}</td><td>{percent(metrics.mean_recall)}</td><td>{percent(metrics.hit_rate)}</td><td>{metrics.mean_mrr.toFixed(3)}</td><td>{metrics.mean_ndcg.toFixed(3)}</td></tr>)}
       </tbody></table></div>
