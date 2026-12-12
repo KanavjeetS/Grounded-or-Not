@@ -22,8 +22,8 @@ class APIKeyAuthMiddleware:
         self.app = app
         configured_key = api_key
         if configured_key is None and use_environment:
-            environment_key = os.environ.get("GROUNDED_API_KEY")
-            key_file = os.environ.get("GROUNDED_API_KEY_FILE")
+            environment_key = os.environ.get("GROUNDED_API_KEY") or None
+            key_file = os.environ.get("GROUNDED_API_KEY_FILE") or None
             if environment_key and key_file:
                 raise ValueError("Set only one of GROUNDED_API_KEY or GROUNDED_API_KEY_FILE.")
             if key_file:
