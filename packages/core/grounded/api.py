@@ -5,7 +5,7 @@ import asyncio
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.routing import APIRoute
 from filelock import Timeout as PolicyStoreLockTimeout
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictInt, model_validator
 from starlette.responses import JSONResponse, Response
 import json
 import logging
@@ -39,7 +39,7 @@ from grounded.policy_store import (
 )
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
 from grounded.contracts import (
-    ActiveGuardrailRequest, ActiveGuardrailResponse, GroundedVerificationRequest, GuardrailResponse,
+    ActiveGuardrailRequest, ActiveGuardrailResponse, ConversationTurn, GroundedVerificationRequest, GuardrailResponse,
     validate_action_analysis_request, validate_action_analysis_response, validate_request,
 )
 from grounded.serialization import load_json, load_yaml
@@ -53,7 +53,9 @@ from grounded.request_auth import APIKeyAuthMiddleware
 from grounded.telemetry import configure_telemetry, end_request_span, record_http_metrics, start_request_span
 from grounded import batch_jobs, batch_webhooks
 from grounded.guardrail import decide_delivery
-from grounded.active_policy import load_tenant_policy_keyring, verify_active_publication
+from grounded.active_policy import (
+    load_tenant_policy_keyring, replay_resolved_publication, verify_active_publication,
+)
 from pathlib import Path
 from time import perf_counter
 
@@ -62,6 +64,19 @@ class ReplayRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     report: dict[str, Any]
     request: dict[str, Any]
+
+
+class ActivePolicyReplayRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    report: dict[str, Any]
+    answer: str = Field(min_length=1, max_length=100_000)
+    question: str = Field(default="", max_length=100_000)
+    resolved_at: AwareDatetime
+    publication_hash: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    snapshot_id: str = Field(min_length=1, max_length=200)
+    conversation: list[ConversationTurn] | None = None
+    customer_context: dict[str, Any] | None = None
+    use_tier_a_decomposer: bool | None = Field(default=None, strict=True)
 
 
 class GroundingDiagnosticRequest(BaseModel):
@@ -725,6 +740,47 @@ def guardrail_active_policy(request: ActiveGuardrailRequest, http_request: Reque
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         logger.warning("Active tenant policy guardrail could not resolve a verified publication (%s).", type(error).__name__)
         raise HTTPException(status_code=503, detail="A verified active tenant policy is unavailable.") from error
+
+
+@app.post("/v1/replay/active")
+def replay_active_policy(request: ActivePolicyReplayRequest, http_request: Request) -> dict[str, Any]:
+    """Replay against the authenticated tenant's signed publication active at the recorded time."""
+    if not getattr(http_request.state, "tenant_scoped", False):
+        raise HTTPException(status_code=403, detail="Active-policy replay requires tenant-scoped authentication.")
+    tenant_id = getattr(http_request.state, "tenant_id", None)
+    configured = os.environ.get("GROUNDED_POLICY_KEYRINGS_DIR", "").strip()
+    if not configured:
+        raise HTTPException(status_code=503, detail="Trusted tenant policy keyrings are not configured.")
+    try:
+        if not isinstance(tenant_id, str):
+            raise ValueError("Authenticated tenant identity is missing.")
+        keyring = load_tenant_policy_keyring(Path(configured).expanduser(), tenant_id)
+        timestamp = request.resolved_at.isoformat(timespec="microseconds").replace("+00:00", "Z")
+        resolved = resolve_publication_at(_policy_store_root(http_request), timestamp, keyring)
+        publication = resolved.get("publication")
+        if not isinstance(publication, dict):
+            raise ValueError("The historical policy store returned an invalid publication.")
+        snapshot = publication.get("snapshot")
+        if not isinstance(snapshot, dict):
+            raise ValueError("The historical signed publication has no valid snapshot.")
+        if (publication.get("publication_hash") != request.publication_hash
+                or snapshot.get("snapshot_id") != request.snapshot_id):
+            raise ValueError("The requested signed publication identity does not match the historical policy store.")
+        return replay_resolved_publication(
+            request.report, resolved, request.answer, request.question,
+            customer_context=request.customer_context,
+            conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
+            use_tier_a=request.use_tier_a_decomposer,
+        )
+    except HTTPException:
+        raise
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except (OSError, KeyError, TypeError) as error:
+        logger.warning("Active tenant policy replay failed (%s).", type(error).__name__)
+        raise HTTPException(status_code=503, detail="The historical signed tenant policy is unavailable.") from error
 
 
 _MAX_BATCH_UPLOAD_BYTES = 8 * 1024 * 1024

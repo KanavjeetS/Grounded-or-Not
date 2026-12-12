@@ -52,6 +52,10 @@ function App() {
   const [activePolicyGuardrail, setActivePolicyGuardrail] = useState(false);
   const [deliveryDecision, setDeliveryDecision] = useState<DeliveryDecision | null>(null);
   const [activePolicyReference, setActivePolicyReference] = useState<ActivePolicyReference | null>(null);
+  const [activeReplayRequest, setActiveReplayRequest] = useState<{
+    answer: string; question: string; resolved_at: string; publication_hash: string; snapshot_id: string;
+    use_tier_a_decomposer?: boolean;
+  } | null>(null);
   const [tierADecomposer, setTierADecomposer] = useState(false);
   const [observations, setObservations] = useState<ModelObservation[]>([]);
   const [serviceReadiness, setServiceReadiness] = useState<ServiceReadiness | null>(null);
@@ -79,6 +83,7 @@ function App() {
     setObservations([]);
     setDeliveryDecision(null);
     setActivePolicyReference(null);
+    setActiveReplayRequest(null);
     const request = { policy, question, answer, ...(tierADecomposer ? { use_tier_a_decomposer: true } : {}) };
     try {
       const apiRequest = activePolicyGuardrail
@@ -128,6 +133,9 @@ function App() {
         setDeliveryDecision(delivery as DeliveryDecision);
         setActivePolicyReference({ tenant_id: body.tenant_id, resolved_at: body.resolved_at,
           snapshot_id: body.snapshot_id, publication_hash: body.publication_hash });
+        setActiveReplayRequest({ answer, question, resolved_at: body.resolved_at,
+          publication_hash: body.publication_hash, snapshot_id: body.snapshot_id,
+          ...(tierADecomposer ? { use_tier_a_decomposer: true } : {}) });
         setReport(parseReport(body.report));
       } else {
         setReport(parseReport(body));
@@ -145,16 +153,23 @@ function App() {
   }
 
   async function replay() {
-    if (!lastRequest) return;
+    if (!lastRequest && !activeReplayRequest) return;
     setBusy(true);
     setError('');
     setReplayStatus('');
     try {
-      const response = await apiFetch('/v1/replay', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ report, request: lastRequest }) });
+      const activeReplay = activeReplayRequest !== null;
+      const response = await apiFetch(activeReplay ? '/v1/replay/active' : '/v1/replay', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(activeReplay
+          ? { report, ...activeReplayRequest }
+          : { report, request: lastRequest }),
+      });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Replay failed.');
-      setReplayStatus(body.matched ? 'Local replay matched the report hash.' : 'Local replay did not match the report hash.');
+      setReplayStatus(body.matched
+        ? activeReplay ? 'Historical signed-policy replay matched the report hash.' : 'Local replay matched the report hash.'
+        : 'Replay did not match the report hash.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to replay the report.');
     } finally {
@@ -177,7 +192,7 @@ function App() {
       {report.claims.map(claim => <div key={claim.claim_id}><div className="claim"><span className="dot"/><div><strong>{label(claim.verdict)}</strong><p>{claim.text}</p></div></div>{claim.decided_by === 'exact_policy_echo_v1' && <p className="sub">Decision basis: exact match to one policy paragraph (text identity only).</p>}{claim.decided_by === 'exact_duration_subset_v1' && <p className="sub">Decision basis: exact wording outside one anchored duration, with the claimed duration contained by the sole policy paragraph.</p>}{claim.rule_trace?.duration_comparison && <details><summary>Duration rule trace</summary><pre>{JSON.stringify(claim.rule_trace.duration_comparison, null, 2)}</pre></details>}{claim.claim_kind && <p className="sub">Content type (provisional): {label(claim.claim_kind)} · {label(claim.classification_method ?? 'unknown rule')}</p>}{!!claim.context_references?.length && <><p className="label">CONTEXT REFERENCES · NOT RESOLVED</p><ul className="slots">{claim.context_references.map((reference, index) => <li key={`${reference.kind}-${reference.span[0]}-${index}`}><strong>{label(reference.kind)}</strong> · {codePointSlice(report.answer, reference.span)}</li>)}</ul></>}{!!claim.syntactic_slots?.length && <><p className="label">SYNTACTIC ROLE PROPOSALS · NOT SEMANTIC BINDINGS</p><ul className="slots">{claim.syntactic_slots.map((slot, index) => <li key={`${slot.role}-${slot.span[0]}-${index}`}><strong>{label(slot.role)}</strong> · {codePointSlice(report.answer, slot.span)}</li>)}</ul></>}{!!claim.condition_spans?.length && <><p className="label">DETECTED CONDITION PHRASES · SCOPE NOT INFERRED</p><ul className="slots">{claim.condition_spans.map((span, index) => <li key={`${span[0]}-${index}`}>{codePointSlice(report.answer, span)}</li>)}</ul></>}{claim.source_text && claim.source_text !== claim.text && <p className="sub">Source wording: “{claim.source_text}”</p>}{claim.verdict === 'NOT_CHECKWORTHY' && <p className="sub">This standalone conversational phrase matched the exact allowlist; it was not checked against policy.</p>}{claim.no_evidence_reason && <p className="sub">{claim.no_evidence_reason}</p>}{!!claim.slots?.markers?.length && <><p className="label">SURFACE MARKERS · SCOPE NOT INFERRED</p><ul className="slots">{claim.slots.markers.map((marker, index) => <li key={`${marker.kind}-${marker.span[0]}-${index}`}><strong>{label(marker.kind)}</strong> · “{marker.text}”</li>)}</ul></>}{!!claim.slots?.amounts?.length && <><p className="label">NORMALIZED MONEY · CURRENCY UNRESOLVED WHEN AMBIGUOUS</p><ul className="slots">{claim.slots.amounts.map((amount, index) => <li key={`${amount.span[0]}-${index}`}><strong>“{amount.text}”</strong> · {amount.currency ? `${amount.currency} ` : ''}{amount.value}{amount.currency ? '' : ' (currency unresolved)'}</li>)}</ul></>}{!!claim.slots?.quantities?.length && <><p className="label">NORMALIZED QUANTITIES · SURFACE COMPARATORS</p><ul className="slots">{claim.slots.quantities.map((quantity, index) => <li key={`${quantity.span[0]}-${index}`}><strong>“{quantity.text}”</strong> · {quantity.comparator ? `${quantity.comparator} ` : ""}{quantity.value}{quantity.unit ? ` ${label(quantity.unit)}` : ""}</li>)}</ul></>}{!!claim.slots?.dates?.length && <><p className="label">NORMALIZED ABSOLUTE DATES · RELATIVE DATES NOT RESOLVED</p><ul className="slots">{claim.slots.dates.map((date, index) => <li key={`${date.span[0]}-${index}`}><strong>“{date.text}”</strong> · {date.value}</li>)}</ul></>}{!!claim.slots?.durations?.length && <><p className="label">EXTRACTED DURATIONS</p><ul className="slots">{claim.slots.durations.map((duration, index) => <li key={`${duration.text}-${index}`}><strong>“{duration.text}”</strong> · {'range' in duration ? `${duration.range[0]}–${duration.range[1]}` : `${duration.comparator ? `${duration.comparator} ` : ''}${duration.value}`} {label(duration.unit)}{duration.anchor ? ` · anchor: ${duration.anchor}` : ''}</li>)}</ul></>}{claim.evidence.map(evidence => <div className="evidence" key={`${evidence.clause}-${evidence.role}`}><span>{evidence.clause} · {evidence.role}</span><blockquote>{evidence.text}</blockquote></div>)}</div>)}
       {observations.length > 0 && <><p className="label">EXPERIMENTAL MODEL OBSERVATIONS</p><p className="sub">Scores use the full supplied policy and provisional claims. They are uncalibrated, can miss context and do not change the verdict.</p>{observations.map(item => <div className="evidence" key={item.claim_id}><span>{item.claim_id} · {item.status}</span>{item.reason && <p className="sub">{item.reason}</p>}{item.signals && <><p>Support: {item.signals.support.score.toFixed(4)}</p>{Object.entries(item.signals.nli.scores).map(([name, value]) => <p key={name}>{name}: {value.toFixed(4)}</p>)}</>}</div>)}</>}
       {report.claims.map(claim => claim.candidate_retrieval && <details key={`candidates-${claim.claim_id}`}><summary>Policy candidates for review ({claim.candidate_retrieval.total_clauses} paragraphs)</summary><p className="sub">These are unranked policy paragraphs. Their relevance and meaning have not been verified.</p>{claim.candidate_retrieval.status === 'limit_exceeded' ? <p className="sub">The policy exceeds the 200-paragraph exhaustive limit.</p> : claim.candidate_retrieval.candidates.map(candidate => <div className="evidence" key={candidate.clause}><span>Characters {String(candidate.chars[0])}–{String(candidate.chars[1])}</span><blockquote>{candidate.text}</blockquote></div>)}</details>)}
-      <p className="foot">Snapshot · {report.provenance.snapshot}</p>{!isSample && <><button type="button" disabled={busy || !lastRequest} onClick={replay}>Replay locally</button>{replayStatus && <p className="sub" role="status">{replayStatus} This does not verify replay across replicas.</p>}</>}</aside></div>
+      <p className="foot">Snapshot · {report.provenance.snapshot}</p>{!isSample && <><button type="button" disabled={busy || (!lastRequest && !activeReplayRequest)} onClick={replay}>{activeReplayRequest ? 'Replay signed policy' : 'Replay locally'}</button>{replayStatus && <p className="sub" role="status">{replayStatus} This does not verify replay across replicas.</p>}</>}</aside></div>
     <p className="disclaimer">{isSample ? 'This example report is fixed.' : 'Only exact standalone conversational phrases are marked non-checkworthy, and an exact policy paragraph echo may be supported in a narrow context-free case; all other factual claims route to review while semantic evidence checks are under development.'}</p>
     <EvidenceExplorer answer={answer} />
     <BatchPanel />

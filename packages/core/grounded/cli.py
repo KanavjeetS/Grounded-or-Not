@@ -34,6 +34,7 @@ from grounded.claim_reasoning import diagnose_claim
 from grounded.policy_test_generation import generate_policy_test_candidates, run_reviewed_policy_tests
 from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
 from grounded.replay import replay_report
+from grounded.active_policy import replay_resolved_publication
 from grounded.policy_diff import compare_snapshots
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
 from grounded.review_dataset import build_claim_evaluation_suite, inspect_review_dataset
@@ -462,13 +463,52 @@ def review_models(
 def replay(
     report: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
     request: Path = typer.Option(..., "--request", exists=True, dir_okay=False, readable=True,
-                                 help="Original local request JSON, including answer and policy."),
+                                 help="Original inputs JSON; include signed publication identity for active-policy replay."),
+    active_policy_store: Path = typer.Option(None, "--active-policy-store", exists=True, file_okay=False, readable=True,
+                                             help="Historical signed policy store for tenant-policy replay."),
+    keyring: Path = typer.Option(None, "--keyring", exists=True, dir_okay=False, readable=True,
+                                 help="Trusted public keyring JSON for --active-policy-store."),
 ) -> None:
-    """Rerun a report with explicitly supplied inputs on the current local pipeline."""
+    """Rerun with explicit local inputs or a historically signed publication."""
     try:
         original = _read_json(report)
         inputs = _read_json(request)
-        result = replay_report(original, inputs)
+        if active_policy_store is None and keyring is None:
+            result = replay_report(original, inputs)
+        elif active_policy_store is None or keyring is None:
+            raise ValueError("--active-policy-store and --keyring must be supplied together.")
+        else:
+            if not isinstance(inputs, dict):
+                raise ValueError("Active-policy replay inputs must be a JSON object.")
+            identity = {name: inputs.pop(name, None) for name in
+                        ("resolved_at", "publication_hash", "snapshot_id")}
+            if not all(isinstance(value, str) and value for value in identity.values()):
+                raise ValueError("Active-policy replay inputs need resolved_at, publication_hash, and snapshot_id.")
+            if not isinstance(inputs.get("answer"), str):
+                raise ValueError("Active-policy replay inputs need a string answer.")
+            if not isinstance(inputs.get("question", ""), str):
+                raise ValueError("Active-policy replay question must be a string.")
+            requested_tier_a = inputs.get("use_tier_a_decomposer")
+            if requested_tier_a is not None and type(requested_tier_a) is not bool:
+                raise ValueError("Active-policy replay use_tier_a_decomposer must be a boolean.")
+            keyring_value = _read_json(keyring)
+            if not isinstance(keyring_value, dict):
+                raise ValueError("Trusted keyring must be a JSON object.")
+            resolved = resolve_publication_at(active_policy_store, identity["resolved_at"], keyring_value)
+            publication = resolved.get("publication")
+            if not isinstance(publication, dict):
+                raise ValueError("The historical policy store returned an invalid publication.")
+            snapshot = publication.get("snapshot")
+            if not isinstance(snapshot, dict):
+                raise ValueError("The historical signed publication has no valid snapshot.")
+            if (publication.get("publication_hash") != identity["publication_hash"]
+                    or snapshot.get("snapshot_id") != identity["snapshot_id"]):
+                raise ValueError("The requested signed publication identity does not match the historical policy store.")
+            result = replay_resolved_publication(
+                original, resolved, inputs["answer"], inputs.get("question", ""),
+                customer_context=inputs.get("customer_context"), conversation=inputs.get("conversation"),
+                use_tier_a=requested_tier_a,
+            )
     except (OSError, UnicodeError, ValueError, TypeError) as error:
         typer.echo(f"Unable to replay: {error}", err=True)
         raise typer.Exit(2) from error

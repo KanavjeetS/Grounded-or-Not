@@ -9,6 +9,7 @@ from grounded.contracts import validate_report
 from grounded.policy_store import resolve_publication_at
 from grounded.serialization import load_json
 from grounded.policy import text_paragraphs
+from grounded.replay import report_hash
 from grounded.verifier import verify
 
 _TENANT_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
@@ -110,4 +111,42 @@ def verify_resolved_publication(
         "publication_hash": publication_hash,
         "snapshot_id": snapshot_id,
         "report": report,
+    }
+
+
+def replay_resolved_publication(
+    report: dict[str, Any],
+    resolved: dict[str, Any],
+    answer: str,
+    question: str = "",
+    *,
+    customer_context: dict[str, Any] | None = None,
+    conversation: list[dict[str, str]] | None = None,
+    use_tier_a: bool | None = None,
+) -> dict[str, Any]:
+    """Re-run a report using the historically resolved, signature-checked publication."""
+    report = validate_report(report).model_dump(mode="json")
+    expected = report.get("provenance", {}).get("report_hash") if isinstance(report, dict) else None
+    if not isinstance(expected, str) or report_hash(report) != expected:
+        raise ValueError("Report hash is missing or does not match its content.")
+    from grounded.verifier import PIPELINE_VERSION
+
+    if report.get("provenance", {}).get("pipeline") != PIPELINE_VERSION:
+        raise RuntimeError("The report's pipeline version is unavailable in this installation.")
+    models = report.get("provenance", {}).get("models")
+    replay_tier_a = ("tier_a_decomposer" in models if isinstance(models, dict) else False)
+    if use_tier_a is not None and use_tier_a != replay_tier_a:
+        raise ValueError("Replay request parser mode does not match the report provenance.")
+    verified = verify_resolved_publication(
+        resolved, answer, question, customer_context=customer_context,
+        conversation=conversation, use_tier_a=replay_tier_a,
+    )
+    actual = verified["report"]["provenance"]["report_hash"]
+    return {
+        "schema_version": "0.1", "expected_hash": expected, "actual_hash": actual,
+        "matched": expected == actual, "pipeline": PIPELINE_VERSION,
+        "scope": "historical_signed_publication", "degraded": report["provenance"]["degraded"],
+        "replica_guarantee_verified": False,
+        "resolved_at": verified["resolved_at"], "publication_hash": verified["publication_hash"],
+        "snapshot_id": verified["snapshot_id"],
     }

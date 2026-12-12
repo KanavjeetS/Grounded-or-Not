@@ -1040,7 +1040,7 @@
     },
     {
       "name": "replay",
-      "help": "Rerun a report with explicitly supplied inputs on the current local pipeline.",
+      "help": "Rerun with explicit local inputs or a historically signed publication.",
       "parameters": [
         {
           "name": "report",
@@ -1076,7 +1076,53 @@
           ],
           "required": true,
           "multiple": false,
-          "help": "Original local request JSON, including answer and policy.",
+          "help": "Original inputs JSON; include signed publication identity for active-policy replay.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "active_policy_store",
+          "kind": "option",
+          "flags": [
+            "--active-policy-store"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Historical signed policy store for tenant-policy replay.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "keyring",
+          "kind": "option",
+          "flags": [
+            "--keyring"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Trusted public keyring JSON for --active-policy-store.",
           "constraints": {
             "path": {
               "exists": true,
