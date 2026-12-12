@@ -7,6 +7,13 @@
 {{- if or (lt (int .Values.api.quota.windowSeconds) 1) (gt (int .Values.api.quota.windowSeconds) 86400) -}}
 {{- fail "api.quota.windowSeconds must be between 1 and 86400" -}}
 {{- end -}}
+{{- $restorePath := clean .Values.api.policyStoreRestoreDir -}}
+{{- if not (hasPrefix "/" $restorePath) -}}
+{{- fail "api.policyStoreRestoreDir must be an absolute path" -}}
+{{- end -}}
+{{- if or (eq $restorePath "/") (eq $restorePath "/var/lib/grounded/policies") (hasPrefix "/var/lib/grounded/policies/" $restorePath) (hasPrefix (printf "%s/" $restorePath) "/var/lib/grounded/policies") -}}
+{{- fail "api.policyStoreRestoreDir must be separate from /var/lib/grounded/policies" -}}
+{{- end -}}
 {{- if or (lt (int .Values.api.idempotency.ttlSeconds) 60) (gt (int .Values.api.idempotency.ttlSeconds) 604800) -}}
 {{- fail "api.idempotency.ttlSeconds must be between 60 and 604800" -}}
 {{- end -}}
@@ -71,6 +78,8 @@ spec:
           env:
             - name: GROUNDED_POLICY_STORE_DIR
               value: /var/lib/grounded/policies
+            - name: GROUNDED_POLICY_STORE_RESTORE_DIR
+              value: {{ .Values.api.policyStoreRestoreDir | quote }}
             - name: GROUNDED_MAX_REQUEST_BYTES
               value: {{ .Values.api.maxRequestBytes | quote }}
             - name: GROUNDED_POLICY_STORE_LOCK_TIMEOUT_SECONDS

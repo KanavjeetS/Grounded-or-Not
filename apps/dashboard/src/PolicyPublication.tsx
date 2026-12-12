@@ -49,6 +49,7 @@ export default function PolicyPublication() {
   const [proofKind, setProofKind] = useState<'clause' | 'rule' | 'claim_binding'>('clause');
   const [proofItemId, setProofItemId] = useState('');
   const [storeState, setStoreState] = useState<StoreState | null>(null);
+  const [storeBackup, setStoreBackup] = useState<JsonObject | null>(null);
   const [resolutionAt, setResolutionAt] = useState('');
   const [resolvedPublication, setResolvedPublication] = useState<Publication | null>(null);
   const [historicalClaim, setHistoricalClaim] = useState('{"subject":"customer","action":"receive_refund","object":"item","conditions":[]}');
@@ -246,6 +247,31 @@ export default function PolicyPublication() {
     } finally { setStoreBusy(false); }
   }
 
+  async function loadStoreBackup(file: File | undefined) {
+    setStoreBackup(null); setError(''); setStatus('');
+    if (!file) return;
+    try {
+      setStoreBackup(asObject(parseJsonStrict(await file.text())));
+      setStatus(`Loaded policy-store backup ${file.name}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to read the policy-store backup.');
+    }
+  }
+
+  async function restoreStoreBackup() {
+    if (!storeBackup || !keyring) return;
+    setStoreBusy(true); setError(''); setStatus('');
+    try {
+      const result = await request('/v1/policy-store/restore', { backup: storeBackup, keyring });
+      if (result.restored !== true || typeof result.configured_store_dir !== 'string') {
+        throw new Error('The API did not confirm a staged policy-store restore.');
+      }
+      setStatus(`Backup verified and restored to ${result.configured_store_dir}. Point GROUNDED_POLICY_STORE_DIR there and restart the API to activate it.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to restore the policy-store backup.');
+    } finally { setStoreBusy(false); }
+  }
+
   async function installInStore() {
     if (!publication || !keyring) return;
     setStoreBusy(true); setError('');
@@ -423,7 +449,10 @@ export default function PolicyPublication() {
         <button type="button" disabled={!keyring || storeBusy} onClick={refreshStore}>{storeBusy ? 'Loading…' : 'Inspect local policy history'}</button>
         <button type="button" disabled={!keyring || storeBusy} onClick={downloadStoreBackup}>{storeBusy ? 'Preparing…' : 'Download verified store backup'}</button>
         {storeState && <p className="sub" aria-live="polite">{storeState.event_count} events · {storeState.publication_count} versions · active {storeState.current_publication_hash ?? 'none'}</p>}
-        <p className="sub">Restore on the API host with <code>grounded restore-policy-store</code> into a new directory, then point <code>GROUNDED_POLICY_STORE_DIR</code> there before restarting the service.</p>
+        <label htmlFor="policy-store-backup-file">RESTORE VERIFIED POLICY STORE BACKUP</label>
+        <input id="policy-store-backup-file" type="file" accept=".json,application/json" onChange={event => loadStoreBackup(event.target.files?.[0])} />
+        <button type="button" disabled={!keyring || !storeBackup || storeBusy} onClick={restoreStoreBackup}>{storeBusy ? 'Verifying and restoring…' : 'Restore backup to staging'}</button>
+        <p className="sub">Restore requires <code>GROUNDED_POLICY_STORE_RESTORE_DIR</code> to name a separate new directory path on the API host that does not already exist. After verification, point <code>GROUNDED_POLICY_STORE_DIR</code> to that directory and restart the service to activate it.</p>
       </div>
       {publication && <div className="evidence"><span>VERIFIED PUBLICATION · {publication.publication_hash}</span><p>Bundle {publication.bundle_hash}</p><p>Signed Merkle root · {publication.merkle_root}</p><button type="button" onClick={download}>Download publication JSON</button>
         <div className="policy-store-controls"><p className="label">LOCAL POLICY HISTORY</p>

@@ -42,6 +42,7 @@ _ROUTE_SCOPES: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/v1/policy-store/install"): ("policy:install",),
     ("POST", "/v1/policy-store/inspect"): ("policy:read",),
     ("POST", "/v1/policy-store/backup"): ("policy:read",),
+    ("POST", "/v1/policy-store/restore"): ("policy:restore",),
     ("POST", "/v1/policy-store/activate"): ("policy:activate",),
     ("POST", "/v1/policy-store/resolve"): ("policy:read",),
     ("POST", "/v1/policy-store/claim-diagnostic"): ("policy:read", "verification:run"),

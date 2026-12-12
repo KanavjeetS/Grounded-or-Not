@@ -27,7 +27,7 @@
             "uniqueItems": true,
             "items": {
               "type": "string",
-              "enum": ["api:admin", "api:discover", "evaluation:run", "policy:activate", "policy:install", "policy:prepare", "policy:publish", "policy:read", "review:adjudicate", "review:read", "verification:run"]
+              "enum": ["api:admin", "api:discover", "evaluation:run", "policy:activate", "policy:install", "policy:prepare", "policy:publish", "policy:read", "policy:restore", "review:adjudicate", "review:read", "verification:run"]
             }
           }
         },

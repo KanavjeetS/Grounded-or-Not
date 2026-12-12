@@ -11,6 +11,7 @@ api:
   port: 18091
   maxRequestBytes: 16777216
   policyStoreLockTimeoutSeconds: 5
+  policyStoreRestoreDir: /var/lib/grounded/policy-recovery
   quota:
     existingRedisSecret:
       name: ""

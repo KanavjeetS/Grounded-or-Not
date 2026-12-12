@@ -99,6 +99,24 @@ test('creates and verifies claim-binding inclusion proofs against the signed pub
   assert.deepEqual(paths, ['/v1/policy-publication/proof', '/v1/policy-publication/proof/verify']);
 });
 
+test('backs up and stages a policy store through the API', async () => {
+  const backup = { schema_version: '0.1', backup_hash: `sha256:${'1'.repeat(64)}`, events: [], publications: [] };
+  const restored = { schema_version: '0.1', restored: true, configured_store_dir: '/recovery', restart_required: true };
+  const paths = [];
+  const client = new GroundedClient({
+    baseUrl: 'https://example.test',
+    fetch: async (input, init) => {
+      const path = new URL(input).pathname;
+      paths.push(path);
+      if (path.endsWith('/restore')) assert.deepEqual(JSON.parse(String(init?.body)), { backup, keyring: { reviewers: {} } });
+      return Response.json(path.endsWith('/backup') ? backup : restored);
+    },
+  });
+  assert.deepEqual(await client.backupPolicyStore({ reviewers: {} }), backup);
+  assert.deepEqual(await client.restorePolicyStore(backup, { reviewers: {} }), restored);
+  assert.deepEqual(paths, ['/v1/policy-store/backup', '/v1/policy-store/restore']);
+});
+
 test('classifies network failures as transport errors', async () => {
   const client = new GroundedClient({ baseUrl: 'https://example.test', fetch: async () => { throw new TypeError('offline'); } });
   await assert.rejects(client.healthReady(), GroundedTransportError);

@@ -376,6 +376,21 @@ export class GroundedClient {
     return asRecord(await this.send('/v1/policy-store/inspect', { keyring }, options), 'Policy store inspection response');
   }
 
+  async backupPolicyStore(
+    keyring: Record<string, unknown>,
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    return asRecord(await this.send('/v1/policy-store/backup', { keyring }, options), 'Policy store backup response');
+  }
+
+  async restorePolicyStore(
+    backup: Record<string, unknown>,
+    keyring: Record<string, unknown>,
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    return asRecord(await this.send('/v1/policy-store/restore', { backup, keyring }, options), 'Policy store restore response');
+  }
+
   async activatePolicyPublication(
     publicationHash: string,
     keyring: Record<string, unknown>,

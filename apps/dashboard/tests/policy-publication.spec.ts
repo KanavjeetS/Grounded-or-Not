@@ -62,6 +62,11 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
     await route.fulfill({ json: { schema_version: '0.1', backup_hash: `sha256:${'b'.repeat(64)}`,
       events: history, publications: [{ publication_hash: publication.publication_hash, publication }] } });
   });
+  await page.route('**/v1/policy-store/restore', async route => {
+    expect(route.request().postDataJSON()).toMatchObject({ keyring,
+      backup: { backup_hash: `sha256:${'b'.repeat(64)}` } });
+    await route.fulfill({ json: { restored: true, configured_store_dir: '/var/lib/grounded/policy-recovery', restart_required: true } });
+  });
   await page.route('**/v1/policy-store/activate', async route => {
     const body = route.request().postDataJSON() as { publication_hash: string; keyring: typeof keyring };
     expect(body.keyring).toEqual(keyring);
@@ -130,6 +135,12 @@ test('prepares, verifies, and downloads a signed policy publication', async ({ p
   await page.getByRole('button', { name: 'Download verified store backup' }).click();
   expect((await storeBackupDownload).suggestedFilename()).toBe('grounded-policy-store-bbbbbbbbbbbb.json');
   await expect(page.locator('.policy-publication').getByRole('status')).toContainText('Downloaded verified store backup');
+  const backup = { schema_version: '0.1', backup_hash: `sha256:${'b'.repeat(64)}`,
+    events: history, publications: [{ publication_hash: publication.publication_hash, publication }] };
+  await page.locator('#policy-store-backup-file').setInputFiles({ name: 'store-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
+  await page.getByRole('button', { name: 'Restore backup to staging' }).click();
+  await expect(page.locator('.policy-publication').getByText(/Backup verified and restored to/))
+    .toContainText('Point GROUNDED_POLICY_STORE_DIR there and restart the API');
   await page.locator('#policy-history-at').fill('2026-12-10T12:30');
   await page.getByRole('button', { name: 'Resolve historical publication' }).click();
   await expect(page.getByText(/HISTORICAL POLICY · sha256:def/)).toBeVisible();

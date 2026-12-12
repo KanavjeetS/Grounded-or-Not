@@ -32,7 +32,7 @@ from grounded.policy_signing import prepare_approval, create_publication, verify
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
 from grounded.policy_store import (
     activate_publication, export_policy_store, install_publication, inspect_policy_store,
-    resolve_publication_at,
+    resolve_publication_at, restore_policy_store,
 )
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
 from grounded.contracts import (
@@ -183,6 +183,12 @@ class PolicyStoreInspectRequest(BaseModel):
 
 class PolicyStoreBackupRequest(PolicyStoreInspectRequest):
     pass
+
+
+class PolicyStoreRestoreRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    backup: dict[str, Any]
+    keyring: dict[str, Any]
 
 
 class PolicyStoreResolveRequest(PolicyStoreInspectRequest):
@@ -418,6 +424,30 @@ def _policy_store_root(request: Request) -> Path:
         if not root.is_relative_to(base_root):
             raise HTTPException(status_code=403, detail="Tenant policy directory is outside the configured store.")
     return root
+
+
+def _policy_store_restore_root(request: Request) -> tuple[Path, Path]:
+    configured = os.environ.get("GROUNDED_POLICY_STORE_RESTORE_DIR")
+    if not configured:
+        raise HTTPException(
+            status_code=503,
+            detail="Set GROUNDED_POLICY_STORE_RESTORE_DIR to a separate path that does not yet exist to enable staged restore.",
+        )
+    restore_base = Path(configured).expanduser()
+    if not restore_base.is_absolute():
+        raise HTTPException(status_code=503, detail="GROUNDED_POLICY_STORE_RESTORE_DIR must be an absolute path.")
+    if restore_base.is_symlink():
+        raise HTTPException(status_code=503, detail="GROUNDED_POLICY_STORE_RESTORE_DIR must not be a symbolic link.")
+    active_root = _policy_store_root(request).resolve(strict=False)
+    tenant_scoped = getattr(request.state, "tenant_scoped", False)
+    tenant_id = getattr(request.state, "tenant_id", None)
+    if tenant_scoped and (not isinstance(tenant_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", tenant_id)):
+        raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing or invalid.")
+    target = restore_base / tenant_id if tenant_scoped and isinstance(tenant_id, str) else restore_base
+    target_resolved = target.resolve(strict=False)
+    if active_root == target_resolved or active_root.is_relative_to(target_resolved) or target_resolved.is_relative_to(active_root):
+        raise HTTPException(status_code=503, detail="The restore directory must be separate from the active policy store.")
+    return restore_base, target
 
 
 def _tenant_index_path(request: Request, index_path: str) -> Path:
@@ -657,6 +687,22 @@ def backup_policy_store_history(request: PolicyStoreBackupRequest, http_request:
         return export_policy_store(root, request.keyring)
     except PolicyStoreLockTimeout as error:
         raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-store/restore")
+def restore_policy_store_history(request: PolicyStoreRestoreRequest, http_request: Request) -> dict[str, Any]:
+    """Verify a backup into the separately configured recovery directory; activation requires operator action."""
+    restore_base, target = _policy_store_restore_root(http_request)
+    try:
+        result = restore_policy_store(target, request.backup, request.keyring)
+        return {**result, "configured_store_dir": str(restore_base), "restart_required": True}
+    except FileExistsError as error:
+        raise HTTPException(status_code=409, detail="The configured recovery directory already contains a store.") from error
+    except PolicyStoreLockTimeout as error:
+        raise HTTPException(status_code=503, detail="Policy store recovery is busy; retry the request.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

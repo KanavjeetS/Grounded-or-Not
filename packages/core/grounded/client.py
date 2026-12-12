@@ -556,6 +556,24 @@ class GroundedClient:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/policy-store/inspect")
 
+    def backup_policy_store(self, keyring: Mapping[str, Any]) -> dict[str, Any]:
+        """Export a signature-verified backup of the configured policy store."""
+        try:
+            response = self._http.post("v1/policy-store/backup", json={"keyring": _policy_store_object(keyring, "Keyring")})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/backup")
+
+    def restore_policy_store(self, backup: Mapping[str, Any], keyring: Mapping[str, Any]) -> dict[str, Any]:
+        """Stage a verified backup in the API's separately configured recovery directory."""
+        payload = {"backup": _policy_store_object(backup, "Policy store backup"),
+                   "keyring": _policy_store_object(keyring, "Keyring")}
+        try:
+            response = self._http.post("v1/policy-store/restore", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/restore")
+
     def activate_policy_publication(
         self, publication_hash: str, keyring: Mapping[str, Any], *, idempotency_key: str | None = None,
     ) -> dict[str, Any]:
@@ -910,6 +928,24 @@ class AsyncGroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/policy-store/inspect")
+
+    async def backup_policy_store(self, keyring: Mapping[str, Any]) -> dict[str, Any]:
+        """Export a signature-verified backup of the configured policy store."""
+        try:
+            response = await self._http.post("v1/policy-store/backup", json={"keyring": _policy_store_object(keyring, "Keyring")})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/backup")
+
+    async def restore_policy_store(self, backup: Mapping[str, Any], keyring: Mapping[str, Any]) -> dict[str, Any]:
+        """Stage a verified backup in the API's separately configured recovery directory."""
+        payload = {"backup": _policy_store_object(backup, "Policy store backup"),
+                   "keyring": _policy_store_object(keyring, "Keyring")}
+        try:
+            response = await self._http.post("v1/policy-store/restore", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/restore")
 
     async def activate_policy_publication(
         self, publication_hash: str, keyring: Mapping[str, Any], *, idempotency_key: str | None = None,

@@ -572,8 +572,10 @@ def test_policy_store_backup_api_returns_verified_bundle(signed_policy_case, tmp
     snapshot, rule_set, keyring, approvals, _ = signed_policy_case
     publication = create_publication(snapshot, rule_set, approvals, keyring)
     store = tmp_path / "api-backup-store"
+    recovery = tmp_path / "api-recovery-store"
     install_publication(store, publication, keyring)
     monkeypatch.setenv("GROUNDED_POLICY_STORE_DIR", str(store))
+    monkeypatch.setenv("GROUNDED_POLICY_STORE_RESTORE_DIR", str(recovery))
 
     response = TestClient(app).post("/v1/policy-store/backup", json={"keyring": keyring})
 
@@ -582,6 +584,23 @@ def test_policy_store_backup_api_returns_verified_bundle(signed_policy_case, tmp
     assert backup["events"][0]["publication_hash"] == publication["publication_hash"]
     restored = restore_policy_store(tmp_path / "api-backup-restored", backup, keyring)
     assert restored["restored"] is True
+
+    response = TestClient(app).post("/v1/policy-store/restore", json={"backup": backup, "keyring": keyring})
+    assert response.status_code == 200
+    assert response.json()["configured_store_dir"] == str(recovery)
+    assert response.json()["restart_required"] is True
+    assert inspect_policy_store(recovery, keyring)["events"] == inspect_policy_store(store, keyring)["events"]
+    occupied = TestClient(app).post("/v1/policy-store/restore", json={"backup": backup, "keyring": keyring})
+    assert occupied.status_code == 409
+
+    monkeypatch.setenv("GROUNDED_POLICY_STORE_DIR", str(recovery))
+    active = TestClient(app).post("/v1/policy-store/inspect", json={"keyring": keyring})
+    assert active.status_code == 200
+    assert active.json()["current_publication_hash"] == publication["publication_hash"]
+
+    monkeypatch.setenv("GROUNDED_POLICY_STORE_RESTORE_DIR", str(recovery / "nested"))
+    overlap = TestClient(app).post("/v1/policy-store/restore", json={"backup": backup, "keyring": keyring})
+    assert overlap.status_code == 503
 
 
 def test_published_claim_diagnostic_uses_verified_historical_policy(signed_policy_case, tmp_path, monkeypatch):

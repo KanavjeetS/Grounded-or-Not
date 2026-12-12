@@ -65,6 +65,24 @@ def test_sync_sdk_creates_and_verifies_claim_binding_inclusion_proof() -> None:
     assert json.loads(received[0].content)["kind"] == "claim_binding"
 
 
+def test_sync_sdk_exports_and_stages_a_policy_store_backup() -> None:
+    keyring = {"reviewers": {}}
+    backup = {"schema_version": "0.1", "backup_hash": "sha256:" + "1" * 64, "events": [], "publications": []}
+    restored = {"schema_version": "0.1", "restored": True, "configured_store_dir": "/recovery", "restart_required": True}
+    received: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        received.append(request)
+        return httpx.Response(200, json=backup if request.url.path.endswith("/backup") else restored)
+
+    with GroundedClient("https://example.test", transport=httpx.MockTransport(handle)) as client:
+        assert client.backup_policy_store(keyring) == backup
+        assert client.restore_policy_store(backup, keyring) == restored
+
+    assert [request.url.path for request in received] == ["/v1/policy-store/backup", "/v1/policy-store/restore"]
+    assert json.loads(received[1].content) == {"backup": backup, "keyring": keyring}
+
+
 def test_sdk_rejects_invalid_requests_before_network_io() -> None:
     client = GroundedClient("https://example.test", transport=httpx.MockTransport(lambda _: pytest.fail("unexpected request")))
     try:
@@ -158,6 +176,26 @@ def test_async_sdk_creates_and_verifies_claim_binding_inclusion_proof() -> None:
         assert result["proof"] == proof
 
     asyncio.run(run())
+
+
+def test_async_sdk_exports_and_stages_a_policy_store_backup() -> None:
+    keyring = {"reviewers": {}}
+    backup = {"schema_version": "0.1", "backup_hash": "sha256:" + "1" * 64, "events": [], "publications": []}
+    restored = {"schema_version": "0.1", "restored": True, "configured_store_dir": "/recovery", "restart_required": True}
+    received: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        received.append(request)
+        return httpx.Response(200, json=backup if request.url.path.endswith("/backup") else restored)
+
+    async def run() -> None:
+        async with AsyncGroundedClient("https://example.test", transport=httpx.MockTransport(handle)) as client:
+            assert await client.backup_policy_store(keyring) == backup
+            assert await client.restore_policy_store(backup, keyring) == restored
+
+    asyncio.run(run())
+    assert [request.url.path for request in received] == ["/v1/policy-store/backup", "/v1/policy-store/restore"]
+    assert json.loads(received[1].content) == {"backup": backup, "keyring": keyring}
 
 
 def test_sync_sdk_validates_liveness_document() -> None:
