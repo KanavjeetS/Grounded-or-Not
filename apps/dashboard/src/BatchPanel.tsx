@@ -4,6 +4,10 @@ import { apiErrorMessage, apiFetch } from './api';
 type Batch = {
   batch_id: string; status: string; total: number; succeeded: number; failed: number;
   pending: number; running: number; cancel_requested: boolean; created_at: string;
+  webhook_delivery?: {
+    status: 'pending' | 'delivered'; attempts: number; delivered_at: string | null;
+    next_attempt_at: string; last_error_code: string | null;
+  } | null;
 };
 type BatchItem = { ordinal: number; status: string; report: Record<string, unknown> | null; error_code: string | null };
 
@@ -95,9 +99,9 @@ export default function BatchPanel() {
       <button disabled={busy || !file}>{busy ? 'Submitting…' : 'Submit batch'}</button>
     </form>
     {notice && <p className="gate-pass" role="status">{notice}</p>}{error && <p className="error" role="alert">{error}</p>}
-    <div className="case-table"><table><thead><tr><th>Batch</th><th>Status</th><th>Progress</th><th>Created</th><th>Actions</th></tr></thead><tbody>
-      {batches.map(batch => <tr key={batch.batch_id}><td><button type="button" className="batch-link" onClick={() => { setSelected(batch.batch_id); setItemsOffset(0); }}>{batch.batch_id.slice(0, 12)}</button></td><td>{batch.cancel_requested ? 'cancelling' : batch.status.replaceAll('_', ' ')}</td><td>{batch.succeeded + batch.failed}/{batch.total} · {batch.running} running</td><td>{new Date(batch.created_at).toLocaleString()}</td><td>{(batch.status === 'queued' || batch.status === 'running') && <button type="button" className="batch-action" onClick={() => void mutate(batch.batch_id, 'cancel')}>Cancel</button>}{!['queued', 'running'].includes(batch.status) && <button type="button" className="batch-action" onClick={() => void mutate(batch.batch_id, 'delete')}>Delete</button>}</td></tr>)}
-      {batches.length === 0 && <tr><td colSpan={5}>No batches have been submitted.</td></tr>}
+    <div className="case-table"><table><thead><tr><th>Batch</th><th>Status</th><th>Progress</th><th>Webhook</th><th>Created</th><th>Actions</th></tr></thead><tbody>
+      {batches.map(batch => <tr key={batch.batch_id}><td><button type="button" className="batch-link" onClick={() => { setSelected(batch.batch_id); setItemsOffset(0); }}>{batch.batch_id.slice(0, 12)}</button></td><td>{batch.cancel_requested ? 'cancelling' : batch.status.replaceAll('_', ' ')}</td><td>{batch.succeeded + batch.failed}/{batch.total} · {batch.running} running</td><td>{!batch.webhook_delivery ? 'Not configured' : batch.webhook_delivery.status === 'delivered' ? 'Delivered' : batch.webhook_delivery.attempts === 0 ? 'Pending' : `Retry ${batch.webhook_delivery.attempts} · ${batch.webhook_delivery.last_error_code ?? 'waiting'}`}</td><td>{new Date(batch.created_at).toLocaleString()}</td><td>{(batch.status === 'queued' || batch.status === 'running') && <button type="button" className="batch-action" onClick={() => void mutate(batch.batch_id, 'cancel')}>Cancel</button>}{!['queued', 'running'].includes(batch.status) && <button type="button" className="batch-action" onClick={() => void mutate(batch.batch_id, 'delete')}>Delete</button>}</td></tr>)}
+      {batches.length === 0 && <tr><td colSpan={6}>No batches have been submitted.</td></tr>}
     </tbody></table></div>
     {selected && <div className="batch-results"><p className="eyebrow">RESULTS · {selected}</p><p className="sub">Showing {items.length ? `${itemsOffset + 1}–${itemsOffset + items.length}` : '0'} of {batches.find(batch => batch.batch_id === selected)?.total ?? 0} requests.</p>{items.map(item => <details key={item.ordinal}><summary>Request {item.ordinal} · {item.status}{item.error_code ? ` · ${item.error_code}` : ''}</summary>{item.report && <pre>{JSON.stringify(item.report, null, 2)}</pre>}</details>)}<div className="batch-pagination"><button type="button" className="batch-action" disabled={itemsOffset === 0} onClick={() => setItemsOffset(Math.max(0, itemsOffset - 10))}>Previous 10</button><button type="button" className="batch-action" disabled={itemsOffset + 10 >= (batches.find(batch => batch.batch_id === selected)?.total ?? 0)} onClick={() => setItemsOffset(itemsOffset + 10)}>Next 10</button></div></div>}
     <p className="sub">Requests and reports remain tenant scoped and expire according to the configured batch retention period.</p>
