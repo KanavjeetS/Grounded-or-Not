@@ -49,6 +49,7 @@ test('adjudicates complete paired reviews and downloads the final artifact', asy
   expect(sent).toEqual({
     left: {}, right: {}, adjudicator_id: 'reviewer-c',
     decisions: [{ case_id: 'case-1', claim_id: 'c2', claim_sha256: 'b'.repeat(64), label: 'CONTRADICTED', rationale: 'The cited clause expressly excludes this condition.' }],
+    answer_decisions: [],
   });
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download adjudicated labels' }).click();
