@@ -138,7 +138,7 @@ Headers include `X-Grounded-Event-ID`, `X-Grounded-Event`, `X-Grounded-Timestamp
 
 ### Shared API quotas
 
-For quotas shared across API workers, configure a Redis- or Valkey-compatible service. Limits are fixed-window request counts shared by all keys for the same tenant; the window starts at that tenant's first request after the prior window expires. Unauthenticated failures and public health probes are not counted. Requests above the limit receive `429` and `Retry-After`. The API fails closed with `503` if the configured quota service is unavailable. Leave both settings empty to disable quotas for local development.
+For quotas shared across API workers, configure a Redis- or Valkey-compatible service. Budgets are fixed-window units shared by all keys for the same tenant; the window starts at that tenant's first request after the prior window expires. Each request costs one unit unless a route cost is configured. Unauthenticated failures and public health probes are not counted. Requests that exceed the available budget receive `429` and `Retry-After`. The API fails closed with `503` if the configured quota service is unavailable. Leave both settings empty to disable quotas for local development.
 
 ```text
 GROUNDED_API_QUOTA_REDIS_URL=rediss://quota-user:password@redis.example.net:6379/0

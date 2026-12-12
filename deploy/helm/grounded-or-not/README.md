@@ -35,7 +35,7 @@ dashboard:
     tag: 0.1.0
 ```
 
-To enable shared API quotas, also set `api.quota.maxRequestsPerWindow` and `api.quota.windowSeconds`, then reference an existing Kubernetes Secret containing a Redis- or Valkey-compatible URL:
+To enable shared API budgets, also set `api.quota.maxRequestsPerWindow` and `api.quota.windowSeconds`, then reference an existing Kubernetes Secret containing a Redis- or Valkey-compatible URL:
 
 ```yaml
 api:
