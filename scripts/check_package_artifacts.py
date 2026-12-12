@@ -33,6 +33,8 @@ REQUIRED_FILES = {
     "grounded/request_ids.py",
     "grounded/request_auth.py",
     "grounded/telemetry.py",
+    "grounded_mcp/__init__.py",
+    "grounded_mcp/server.py",
 }
 EXPECTED_SUMMARY = "Conservative policy checks for customer-support AI answers."
 REPOSITORY_URL = "https://github.com/KanavjeetS/Grounded-or-Not"
@@ -85,6 +87,14 @@ def main() -> int:
                 print(f"Expected one wheel metadata file, found {len(metadata_paths)}.", file=sys.stderr)
                 return 1
             metadata = wheel.read(metadata_paths[0]).decode("utf-8")
+            entry_points_paths = [name for name in names if name.endswith(".dist-info/entry_points.txt")]
+            if len(entry_points_paths) != 1:
+                print(f"Expected one wheel entry-points file, found {len(entry_points_paths)}.", file=sys.stderr)
+                return 1
+            entry_points = wheel.read(entry_points_paths[0]).decode("utf-8")
+            if "grounded-mcp = grounded_mcp.server:main" not in entry_points:
+                print("Wheel does not expose the grounded-mcp console entry point.", file=sys.stderr)
+                return 1
             sdk_dependency = any(
                 line.startswith("Requires-Dist: httpx") and 'extra == "sdk"' in line
                 for line in metadata.splitlines()
@@ -101,6 +111,7 @@ def main() -> int:
             "import sys; "
             "from typer.testing import CliRunner; from grounded.cli import app; "
             "from grounded.client import AsyncGroundedClient, GroundedClient; "
+            "from grounded_mcp.server import create_server; "
             "from grounded.request_ids import RequestIDMiddleware; from grounded.request_auth import APIKeyAuthMiddleware; "
             "from grounded.telemetry import configure_telemetry; "
             "result = CliRunner().invoke(app, ['interface']); "
@@ -274,7 +285,7 @@ def main() -> int:
     if claim_diagnostic_schema_bytes != repository_claim_diagnostic_schema or claim_diagnostic_schema_bytes != packaged_claim_diagnostic_schema:
         print("The packaged claim diagnostic schema differs from the shared or core package contract.", file=sys.stderr)
         return 1
-    print(f"{wheels[0].name} contains the CLI contract, action-analysis and policy-test contracts, HTTP request IDs, opt-in telemetry hooks, and Python SDK.")
+    print(f"{wheels[0].name} contains the CLI contract, action-analysis and policy-test contracts, OAuth-protected MCP server, HTTP request IDs, opt-in telemetry hooks, and Python SDK.")
     return 0
 
 

@@ -47,15 +47,17 @@ def _required_https_url(name: str, value: str, *, allow_query: bool) -> str:
     return value
 
 
-def configured_oidc_authenticator() -> OIDCAuthenticator | None:
+def configured_oidc_authenticator(*, audience_override: str | None = None) -> OIDCAuthenticator | None:
     issuer = os.environ.get("GROUNDED_OIDC_ISSUER", "").strip()
-    audience = os.environ.get("GROUNDED_OIDC_AUDIENCE", "").strip()
+    audience = (audience_override or os.environ.get("GROUNDED_OIDC_AUDIENCE", "")).strip()
     jwks_url = os.environ.get("GROUNDED_OIDC_JWKS_URL", "").strip()
     configured = (bool(issuer), bool(audience), bool(jwks_url))
     if not any(configured):
         return None
     if not all(configured):
         raise ValueError("Set GROUNDED_OIDC_ISSUER, GROUNDED_OIDC_AUDIENCE, and GROUNDED_OIDC_JWKS_URL together.")
+    if audience_override is not None and (not audience_override.strip() or len(audience_override) > 512):
+        raise ValueError("OIDC audience override must contain 1–512 characters.")
     issuer = _required_https_url("GROUNDED_OIDC_ISSUER", issuer, allow_query=False)
     jwks_url = _required_https_url("GROUNDED_OIDC_JWKS_URL", jwks_url, allow_query=True)
     tenant_claim = os.environ.get("GROUNDED_OIDC_TENANT_CLAIM", "tenant_id").strip()

@@ -5,6 +5,11 @@ services:
       internal: {}
       oidc-egress:
         gw_priority: 1
+  mcp:
+    networks:
+      internal: {}
+      oidc-egress:
+        gw_priority: 1
 
 networks:
   oidc-egress:

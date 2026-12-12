@@ -327,6 +327,18 @@ For alternative eligibility paths, the registry may include `alternatives`, a no
 
 `grounded run-policy-tests candidates.json --snapshot SNAPSHOT.json --rules RULES.json --registry REGISTRY.json` reruns every generated candidate against the exact supplied bundle. Each case must contain two distinct caller-supplied reviewer decisions; disagreement requires a third adjudicator, a final verdict, and a rationale. The runner regenerates candidates and rejects changed, missing, extra, or stale cases. Exit code 10 means one or more reviewed cases failed. The API exposes the same operation at `POST /v1/policy-tests/run`. Policy Studio requires a passing run before preparing or creating a publication whenever the generated suite contains cases; the publication API repeats this gate when a suite is supplied. CLI `grounded publish` accepts `--reviewed-tests CANDIDATES.json --registry REGISTRY.json` to apply the same gate. Shared request and response JSON Schemas validate the workflow in the core, dashboard, TypeScript SDK, and packaged Python wheel. Reviewer identities are not authenticated, and passing structured diagnostics does not prove natural-language coverage, registry quality, or policy coverage.
 
+## MCP server
+
+The optional `grounded-mcp` service exposes the core through the MCP 2026-07-28 Streamable HTTP protocol. It validates OIDC issuer, JWKS signature, expiration, tenant, and scopes. It uses `GROUNDED_MCP_OIDC_AUDIENCE` when set, otherwise the API audience, and advertises the exact MCP resource URL for OAuth discovery. Requests need `verification:run`; policy lookup and diagnostics also require `policy:read`. `verify_active_policy` reads the tenant's current signed publication and sends its clauses through the existing verifier. `lookup_policy` resolves a signed publication at a UTC timestamp and returns one clause's text when `clause_id` is supplied. `diagnose_claim_candidate` evaluates a caller-structured claim and registry against signed rules, but explicitly leaves language mapping, registry review, and policy coverage unverified. `explain_verdict` validates and summarizes an existing core report without changing its result. The `grounded://policy/current` resource exposes current publication metadata.
+
+Run it with the optional Compose profile and OIDC egress overlay:
+
+```powershell
+docker compose --profile mcp --env-file .env -f compose.yaml -f compose.oidc.yaml up --build -d mcp
+```
+
+Set `GROUNDED_MCP_RESOURCE_URL` to the exact public `/mcp` URL. For the loopback Compose setup, use `http://127.0.0.1:18092/mcp`; external deployment requires HTTPS. Mount a read-only keyring directory through `GROUNDED_POLICY_KEYRINGS_DIR` with one `keyring.json` under each tenant ID directory, for example `policy-keyrings/acme/keyring.json`. The keyring verifies publication signatures; the tenant ID comes only from the validated OIDC token. The MCP service has no write, activation, or publish tools. Durable batch jobs, Tasks, gateway guardrails, and Kubernetes MCP deployment remain open roadmap work.
+
 ## Evaluate the verifier
 
 Run the synthetic canonical cases with `grounded eval eval/suites/refunds-canonical.yaml --format table`. Use `--format json` for machine-readable case outcomes and the confusion matrix, or `--format junit` for CI. The command exits with 10 when a case fails or is skipped, and 2 for an invalid suite or configuration. The replay case is skipped until a two-replica replay harness exists.
