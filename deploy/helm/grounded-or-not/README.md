@@ -175,6 +175,21 @@ For off-cluster recovery, enable `api.backups.s3` with an S3 prefix such as `s3:
 
 ## Operational behavior
 
+### Optional local retrieval model
+
+The API image omits the large PyTorch retrieval extra by default. Build a compatible API image with Docker build argument `INSTALL_RETRIEVAL_EXTRA=true`, then preload the pinned Qwen3 artifact and `grounded-model.json` sidecar onto a PVC. Configure the chart with:
+
+```yaml
+api:
+  embeddingModel:
+    enabled: true
+    existingClaim: grounded-qwen3-model
+    mountPath: /models/qwen3
+    modelPath: /models/qwen3
+```
+
+The chart mounts the model PVC read-only and configures `GROUNDED_EMBEDDING_MODEL_DIR`. BM25 indexes continue to work without this image or volume. The embedding model loads on CPU, so set API memory limits for the model and workload; dense or hybrid evaluation remains a candidate-quality signal and needs reviewed retrieval labels.
+
 - API and dashboard pods use non-root UIDs, read-only root filesystems, dropped capabilities, RuntimeDefault seccomp, no service-account token, resource requests/limits, and HTTP health probes.
 - API uses a Recreate update strategy and one replica to avoid two writers sharing the same policy volume.
 - API and dashboard write scratch/configuration data only to bounded memory-backed `emptyDir` mounts. The policy-store lock wait defaults to 5 seconds (`api.policyStoreLockTimeoutSeconds`); API lock timeouts return HTTP 503 with `Retry-After: 1`.

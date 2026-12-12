@@ -5,6 +5,7 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_PYTHON=python3.12
 
 WORKDIR /app
+ARG INSTALL_RETRIEVAL_EXTRA=false
 USER 0
 RUN apt-get update \
     && apt-get -y upgrade \
@@ -15,7 +16,11 @@ RUN apt-get update \
 COPY pyproject.toml uv.lock README.md ./
 COPY packages/core ./packages/core
 COPY apps/mcp_server ./apps/mcp_server
-RUN /opt/uv/bin/uv sync --locked --no-dev --extra server --extra backup --no-editable
+RUN if [ "$INSTALL_RETRIEVAL_EXTRA" = "true" ]; then \
+      /opt/uv/bin/uv sync --locked --no-dev --extra server --extra backup --extra retrieval --no-editable; \
+    else \
+      /opt/uv/bin/uv sync --locked --no-dev --extra server --extra backup --no-editable; \
+    fi
 
 FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS api
 

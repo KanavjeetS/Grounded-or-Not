@@ -12,6 +12,11 @@ api:
   maxRequestBytes: 16777216
   policyStoreLockTimeoutSeconds: 5
   policyStoreRestoreDir: /var/lib/grounded/policy-recovery
+  embeddingModel:
+    enabled: false
+    existingClaim: ""
+    mountPath: /models/qwen3
+    modelPath: /models/qwen3
   trustedPolicyKeyrings: []
   batchJobs:
     enabled: false
