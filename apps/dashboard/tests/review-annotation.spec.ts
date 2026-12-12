@@ -92,7 +92,7 @@ test('labels a frozen dataset with keyboard controls and exports core-compatible
   expect(agreementResult.paired_claims).toBe(2);
   expect(agreementResult.coverage_complete).toBe(true);
   expect(agreementResult.disagreements).toEqual([
-    { case_id: 'case-1', claim_id: 'c2', claim_sha256: claimHash('Clearance items are final sale. 📦'), left: 'CONTRADICTED', right: 'SUPPORTED',
+    { case_id: 'case-2', claim_id: 'c2', claim_sha256: claimHash('Clearance items are final sale. 📦'), left: 'CONTRADICTED', right: 'SUPPORTED',
       left_rationale: 'The final-sale clause overrides the general return window.', left_policy_citations: ['§4.3'],
       right_rationale: 'The final-sale clause overrides the general return window.', right_policy_citations: ['§4.3'] },
   ]);
