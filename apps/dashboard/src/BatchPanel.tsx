@@ -18,6 +18,7 @@ export default function BatchPanel() {
   const [batches, setBatches] = useState<Batch[]>([]);
   const [selected, setSelected] = useState('');
   const [items, setItems] = useState<BatchItem[]>([]);
+  const [itemsOffset, setItemsOffset] = useState(0);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -50,7 +51,7 @@ export default function BatchPanel() {
     let active = true;
     const load = async () => {
       try {
-        const body = await responseJson(await apiFetch(`/v1/batches/${encodeURIComponent(selected)}/items?limit=10`));
+        const body = await responseJson(await apiFetch(`/v1/batches/${encodeURIComponent(selected)}/items?limit=10&offset=${itemsOffset}`));
         if (active && Array.isArray(body.items)) setItems(body.items as BatchItem[]);
       } catch (cause) {
         if (active) setNotice(cause instanceof Error ? cause.message : 'Batch results are unavailable.');
@@ -59,7 +60,7 @@ export default function BatchPanel() {
     void load();
     const timer = window.setInterval(() => { void load(); }, 3000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [selected]);
+  }, [selected, itemsOffset]);
 
   async function upload(event: React.FormEvent) {
     event.preventDefault();
@@ -68,7 +69,7 @@ export default function BatchPanel() {
     try {
       const form = new FormData(); form.append('file', file);
       const batch = await responseJson(await apiFetch('/v1/batches', { method: 'POST', body: form })) as unknown as Batch;
-      setSelected(batch.batch_id); setFile(null); setNotice(`Queued ${batch.total} verification requests.`);
+      setSelected(batch.batch_id); setItemsOffset(0); setFile(null); setNotice(`Queued ${batch.total} verification requests.`);
       await refresh();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to submit this batch.'); }
     finally { setBusy(false); }
@@ -95,10 +96,10 @@ export default function BatchPanel() {
     </form>
     {notice && <p className="gate-pass" role="status">{notice}</p>}{error && <p className="error" role="alert">{error}</p>}
     <div className="case-table"><table><thead><tr><th>Batch</th><th>Status</th><th>Progress</th><th>Created</th><th>Actions</th></tr></thead><tbody>
-      {batches.map(batch => <tr key={batch.batch_id}><td><button type="button" className="batch-link" onClick={() => setSelected(batch.batch_id)}>{batch.batch_id.slice(0, 12)}</button></td><td>{batch.cancel_requested ? 'cancelling' : batch.status.replaceAll('_', ' ')}</td><td>{batch.succeeded + batch.failed}/{batch.total} · {batch.running} running</td><td>{new Date(batch.created_at).toLocaleString()}</td><td>{(batch.status === 'queued' || batch.status === 'running') && <button type="button" className="batch-action" onClick={() => void mutate(batch.batch_id, 'cancel')}>Cancel</button>}{!['queued', 'running'].includes(batch.status) && <button type="button" className="batch-action" onClick={() => void mutate(batch.batch_id, 'delete')}>Delete</button>}</td></tr>)}
+      {batches.map(batch => <tr key={batch.batch_id}><td><button type="button" className="batch-link" onClick={() => { setSelected(batch.batch_id); setItemsOffset(0); }}>{batch.batch_id.slice(0, 12)}</button></td><td>{batch.cancel_requested ? 'cancelling' : batch.status.replaceAll('_', ' ')}</td><td>{batch.succeeded + batch.failed}/{batch.total} · {batch.running} running</td><td>{new Date(batch.created_at).toLocaleString()}</td><td>{(batch.status === 'queued' || batch.status === 'running') && <button type="button" className="batch-action" onClick={() => void mutate(batch.batch_id, 'cancel')}>Cancel</button>}{!['queued', 'running'].includes(batch.status) && <button type="button" className="batch-action" onClick={() => void mutate(batch.batch_id, 'delete')}>Delete</button>}</td></tr>)}
       {batches.length === 0 && <tr><td colSpan={5}>No batches have been submitted.</td></tr>}
     </tbody></table></div>
-    {selected && <div className="batch-results"><p className="eyebrow">RESULTS · {selected}</p>{items.map(item => <details key={item.ordinal}><summary>Request {item.ordinal} · {item.status}{item.error_code ? ` · ${item.error_code}` : ''}</summary>{item.report && <pre>{JSON.stringify(item.report, null, 2)}</pre>}</details>)}</div>}
+    {selected && <div className="batch-results"><p className="eyebrow">RESULTS · {selected}</p><p className="sub">Showing {items.length ? `${itemsOffset + 1}–${itemsOffset + items.length}` : '0'} of {batches.find(batch => batch.batch_id === selected)?.total ?? 0} requests.</p>{items.map(item => <details key={item.ordinal}><summary>Request {item.ordinal} · {item.status}{item.error_code ? ` · ${item.error_code}` : ''}</summary>{item.report && <pre>{JSON.stringify(item.report, null, 2)}</pre>}</details>)}<div className="batch-pagination"><button type="button" className="batch-action" disabled={itemsOffset === 0} onClick={() => setItemsOffset(Math.max(0, itemsOffset - 10))}>Previous 10</button><button type="button" className="batch-action" disabled={itemsOffset + 10 >= (batches.find(batch => batch.batch_id === selected)?.total ?? 0)} onClick={() => setItemsOffset(itemsOffset + 10)}>Next 10</button></div></div>}
     <p className="sub">Requests and reports remain tenant scoped and expire according to the configured batch retention period.</p>
   </section>;
 }

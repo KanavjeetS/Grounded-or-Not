@@ -213,6 +213,24 @@
           "multiple": false,
           "help": "Include the first ten item reports.",
           "default": false
+        },
+        {
+          "name": "offset",
+          "kind": "option",
+          "flags": [
+            "--offset"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "First item index to include when using --items.",
+          "constraints": {
+            "minimum": 0,
+            "maximum": 500
+          },
+          "default": 0
         }
       ],
       "exit_codes": {

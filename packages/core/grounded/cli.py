@@ -107,13 +107,14 @@ def show_batch(
     batch_id: str = typer.Argument(...),
     base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
     include_items: bool = typer.Option(False, "--items", help="Include the first ten item reports."),
+    offset: int = typer.Option(0, min=0, max=500, help="First item index to include when using --items."),
 ) -> None:
     """Show batch progress and optionally its first page of reports."""
     def show() -> dict[str, Any]:
         with _batch_client(base_url) as client:
             result = client.get_batch(batch_id)
             if include_items:
-                result["items"] = client.get_batch_items(batch_id).get("items", [])
+                result["items"] = client.get_batch_items(batch_id, offset=offset).get("items", [])
             return result
     _batch_output(show)
 
