@@ -139,6 +139,12 @@ export interface GroundedActivePolicyDiagnostic {
   policy_coverage_verified: false;
 }
 
+export interface GroundedActivePolicyCoverage {
+  schema_version: '0.1'; answer_claim_count: number; uniquely_bound_claim_count: number;
+  ambiguous_binding_claim_count: number; unbound_claim_count: number;
+  exact_phrase_matching_only: true; policy_coverage_verified: false;
+}
+
 export interface GroundedReplayResult {
   schema_version: '0.1';
   expected_hash: string;
@@ -272,7 +278,7 @@ export class GroundedClient {
     options: RequestOptions = {},
   ): Promise<Record<string, unknown> & {
     report: GroundedVerificationReport; policy_diagnostics: GroundedActivePolicyDiagnostic[];
-    policy_diagnostics_truncated: boolean;
+    policy_diagnostics_truncated: boolean; policy_coverage: GroundedActivePolicyCoverage;
   }> {
     if (!request.answer.trim()) throw new GroundedContractError('answer must not be empty');
     if (request.resolved_at !== undefined &&
@@ -282,6 +288,7 @@ export class GroundedClient {
     const body = asRecord(await this.send('/v1/guardrail/active', request, options), 'Active guardrail response');
     const report = body.report;
     const delivery = body.delivery;
+    const coverage = body.policy_coverage;
     if (body.schema_version !== '0.1' || typeof body.tenant_id !== 'string' ||
       !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(body.tenant_id) ||
       typeof body.resolved_at !== 'string' || Number.isNaN(Date.parse(body.resolved_at)) ||
@@ -289,6 +296,7 @@ export class GroundedClient {
       typeof body.snapshot_id !== 'string' || !body.snapshot_id.trim() ||
       !Array.isArray(body.policy_diagnostics) || !body.policy_diagnostics.every(isActivePolicyDiagnostic) ||
       typeof body.policy_diagnostics_truncated !== 'boolean' ||
+      !isActivePolicyCoverage(coverage) ||
       report === null || typeof report !== 'object' || Array.isArray(report) || !validateReport(report) ||
       delivery === null || typeof delivery !== 'object' || Array.isArray(delivery)) {
       throw new GroundedProtocolError('Active guardrail response is missing valid publication metadata or report');
@@ -304,7 +312,7 @@ export class GroundedClient {
       throw new GroundedProtocolError('Active guardrail decision does not match the report contract');
     }
     return { ...body, report: typedReport, policy_diagnostics: body.policy_diagnostics,
-      policy_diagnostics_truncated: body.policy_diagnostics_truncated };
+      policy_diagnostics_truncated: body.policy_diagnostics_truncated, policy_coverage: coverage };
   }
 
   async analyzeAction(
@@ -935,6 +943,17 @@ function isActivePolicyDiagnostic(value: unknown): value is GroundedActivePolicy
     !Array.isArray(candidate.claim_diagnostic) && candidate.phrase_binding_verified === true &&
     candidate.binding_review_record_signed === true && candidate.reviewer_identities_authenticated === false &&
     candidate.policy_coverage_verified === false;
+}
+
+function isActivePolicyCoverage(value: unknown): value is GroundedActivePolicyCoverage {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const summary = value as Record<string, unknown>;
+  const counts = [summary.answer_claim_count, summary.uniquely_bound_claim_count,
+    summary.ambiguous_binding_claim_count, summary.unbound_claim_count];
+  return summary.schema_version === '0.1' && counts.every(count => Number.isSafeInteger(count) && Number(count) >= 0) &&
+    Number(summary.uniquely_bound_claim_count) + Number(summary.ambiguous_binding_claim_count) +
+      Number(summary.unbound_claim_count) === Number(summary.answer_claim_count) &&
+    summary.exact_phrase_matching_only === true && summary.policy_coverage_verified === false;
 }
 
 function isBase64(value: string): boolean {

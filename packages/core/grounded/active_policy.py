@@ -77,7 +77,46 @@ def verify_active_publication(
             span.set_attribute("grounded.policy.diagnostics_truncated", truncated)
     verified["policy_diagnostics"] = diagnostics
     verified["policy_diagnostics_truncated"] = truncated
+    verified["policy_coverage"] = summarize_signed_binding_coverage(resolved, verified["report"])
     return verified
+
+
+def summarize_signed_binding_coverage(resolved: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
+    """Count exact approved phrase matches without claiming semantic policy coverage."""
+    publication = resolved.get("publication")
+    if not isinstance(publication, dict) or not isinstance(publication.get("rules"), dict):
+        raise ValueError("The active signed publication has no valid rules.")
+    bindings = publication["rules"].get("claim_bindings", [])
+    answer, claims = report.get("answer"), report.get("claims")
+    if not isinstance(bindings, list) or not isinstance(answer, str) or not isinstance(claims, list):
+        raise ValueError("The active signed publication or verification report is malformed.")
+    by_phrase: dict[str, int] = {}
+    for binding in bindings:
+        if not isinstance(binding, dict) or not isinstance(binding.get("phrase"), str):
+            raise ValueError("The active signed publication contains an invalid claim binding.")
+        review = binding.get("review")
+        if isinstance(review, dict) and review.get("status") == "approved":
+            phrase = normalize_bound_phrase(binding["phrase"])
+            by_phrase[phrase] = by_phrase.get(phrase, 0) + 1
+    counts = {"uniquely_bound": 0, "ambiguous": 0, "unbound": 0}
+    answer_chars = list(answer)
+    for claim in claims:
+        if not isinstance(claim, dict):
+            raise ValueError("The verification report contains an invalid claim.")
+        span = claim.get("answer_span")
+        if not isinstance(span, list) or len(span) != 2 or any(type(offset) is not int for offset in span):
+            raise ValueError("The verification report contains an invalid claim span.")
+        matches = by_phrase.get(normalize_bound_phrase("".join(answer_chars[span[0]:span[1]])), 0)
+        counts["uniquely_bound" if matches == 1 else "ambiguous" if matches > 1 else "unbound"] += 1
+    return {
+        "schema_version": "0.1",
+        "answer_claim_count": len(claims),
+        "uniquely_bound_claim_count": counts["uniquely_bound"],
+        "ambiguous_binding_claim_count": counts["ambiguous"],
+        "unbound_claim_count": counts["unbound"],
+        "exact_phrase_matching_only": True,
+        "policy_coverage_verified": False,
+    }
 
 
 def diagnose_signed_bound_claims(

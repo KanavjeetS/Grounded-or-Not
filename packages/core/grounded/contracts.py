@@ -437,6 +437,19 @@ class ActivePolicyDiagnostic(ContractModel):
     policy_coverage_verified: Literal[False]
 
 
+class ActivePolicyCoverageSummary(ContractModel):
+    """Exact phrase-binding counts; this is not natural-language policy coverage."""
+
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    answer_claim_count: int = Field(ge=0)
+    uniquely_bound_claim_count: int = Field(ge=0)
+    ambiguous_binding_claim_count: int = Field(ge=0)
+    unbound_claim_count: int = Field(ge=0)
+    exact_phrase_matching_only: Literal[True]
+    policy_coverage_verified: Literal[False]
+
+
 class ActiveGuardrailResponse(ContractModel):
     """Guardrail report bound to a verified tenant publication."""
 
@@ -450,6 +463,7 @@ class ActiveGuardrailResponse(ContractModel):
     delivery: GuardrailDelivery
     policy_diagnostics: list[ActivePolicyDiagnostic] = Field(default_factory=list, max_length=25)
     policy_diagnostics_truncated: bool = False
+    policy_coverage: ActivePolicyCoverageSummary
 
 
 class GroundedVerificationRequest(BaseModel):
