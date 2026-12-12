@@ -14,6 +14,12 @@ services:
         bind:
           create_host_path: false
 
+  batch-worker:
+    environment:
+      GROUNDED_POLICY_KEYRINGS_DIR: /var/lib/grounded/keyrings
+    volumes:
+      - ${GROUNDED_POLICY_KEYRINGS_DIR:-./policy-keyrings}:/var/lib/grounded/keyrings:ro
+
   dashboard:
     environment:
       GROUNDED_API_KEY: ""

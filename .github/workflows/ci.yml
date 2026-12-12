@@ -207,6 +207,12 @@ jobs:
         run: docker compose config --quiet
       - name: Validate MCP Compose profile
         run: docker compose --profile mcp -f compose.yaml -f compose.oidc.yaml config --quiet
+      - name: Validate external batch worker Compose profile
+        env:
+          GROUNDED_BATCH_DATABASE_URL: postgresql://app:placeholder@postgres:5432/grounded
+          GROUNDED_BATCH_WORKER_DATABASE_URL: postgresql://worker:placeholder@postgres:5432/grounded
+          GROUNDED_BATCH_NETWORK: ci-batch-egress
+        run: docker compose --profile batch-worker -f compose.yaml -f compose.batch-worker.yaml config --quiet
       - name: Build and smoke-test the local stack
         id: compose-smoke
         shell: bash

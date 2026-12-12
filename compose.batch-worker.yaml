@@ -1,0 +1,52 @@
+services:
+  api:
+    networks:
+      - batch-egress
+    environment:
+      GROUNDED_BATCH_WORKER_MODE: external
+      GROUNDED_BATCH_WORKER_LEASE_SECONDS: ${GROUNDED_BATCH_WORKER_LEASE_SECONDS:-120}
+
+  batch-worker:
+    profiles: ["batch-worker"]
+    image: grounded-or-not-api:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: api
+    command: ["grounded-batch-worker"]
+    restart: unless-stopped
+    cpus: ${GROUNDED_BATCH_WORKER_CPUS:-2.0}
+    mem_limit: ${GROUNDED_BATCH_WORKER_MEMORY:-4g}
+    pids_limit: ${GROUNDED_BATCH_WORKER_PIDS:-256}
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    environment:
+      GROUNDED_POLICY_STORE_DIR: /var/lib/grounded/policies
+      GROUNDED_BATCH_DATABASE_URL: ${GROUNDED_BATCH_DATABASE_URL:?Set GROUNDED_BATCH_DATABASE_URL to the restricted application database URL}
+      GROUNDED_BATCH_WORKER_DATABASE_URL: ${GROUNDED_BATCH_WORKER_DATABASE_URL:?Set GROUNDED_BATCH_WORKER_DATABASE_URL to the restricted worker database URL}
+      GROUNDED_BATCH_RETENTION_DAYS: ${GROUNDED_BATCH_RETENTION_DAYS:-14}
+      GROUNDED_BATCH_WORKER_LEASE_SECONDS: ${GROUNDED_BATCH_WORKER_LEASE_SECONDS:-120}
+    volumes:
+      - policy-store:/var/lib/grounded:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - internal
+      - batch-egress
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  batch-egress:
+    name: ${GROUNDED_BATCH_NETWORK:?Set GROUNDED_BATCH_NETWORK to a pre-created network with restricted database egress}
+    external: true

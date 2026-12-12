@@ -10,3 +10,14 @@ services:
         source: ${GROUNDED_MODEL_DIR_HOST:?set GROUNDED_MODEL_DIR_HOST to the pinned local model directory}
         target: /models/qwen3
         read_only: true
+  batch-worker:
+    build:
+      args:
+        INSTALL_RETRIEVAL_EXTRA: "true"
+    environment:
+      GROUNDED_EMBEDDING_MODEL_DIR: /models/qwen3
+    volumes:
+      - type: bind
+        source: ${GROUNDED_MODEL_DIR_HOST:?set GROUNDED_MODEL_DIR_HOST to the pinned local model directory}
+        target: /models/qwen3
+        read_only: true

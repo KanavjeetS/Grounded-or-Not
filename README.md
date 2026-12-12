@@ -142,6 +142,14 @@ Set `GROUNDED_BATCH_STORE_DIR` to an absolute writable directory on persistent s
 
 For PostgreSQL deployments that need independently scalable execution, set `GROUNDED_BATCH_WORKER_MODE=external` on the API process and run one or more `grounded-batch-worker` processes with the same runtime and worker database URLs. Each worker reserves one queued batch atomically; its lease defaults to 120 seconds and is renewed while verification runs. After a worker stops renewing, another worker can recover the batch, and stale workers cannot write results after losing ownership. Set `GROUNDED_BATCH_WORKER_LEASE_SECONDS` from 30 to 3600 to tune recovery time. The external worker also runs webhook delivery and retention cleanup; the API process leaves those loops to the worker. Keep the same protected webhook configuration, shared policy store, and any enabled local model artifacts available to API and worker processes.
 
+Compose can run the same architecture with a pre-created Docker network that has egress restricted to the PostgreSQL endpoint. Set `GROUNDED_BATCH_DATABASE_URL`, `GROUNDED_BATCH_WORKER_DATABASE_URL`, and `GROUNDED_BATCH_NETWORK`, then start the `batch-worker` profile:
+
+```powershell
+docker compose --profile batch-worker -f compose.yaml -f compose.batch-worker.yaml up --build
+```
+
+The override switches the API to external worker mode and requires the two distinct PostgreSQL URLs. Layer `compose.batch-webhooks.yaml`, `compose.tenant-keys.yaml`, `compose.retrieval.yaml`, or `compose.reranker.yaml` as needed so the worker gets the same protected webhook config, keyrings, and local models as the API.
+
 #### Signed completion webhooks
 
 Configure optional per-tenant HTTPS destinations in a protected JSON file matching [`schemas/batch-webhooks.schema.json`](schemas/batch-webhooks.schema.json). Set `GROUNDED_BATCH_WEBHOOK_CONFIG_FILE` to its absolute path; the API validates it at startup and requires protected file permissions. Each tenant entry has its own destination and 32–256 character signing secret. The API emits `batch.completed` once when a batch reaches a terminal state. The bounded payload contains the tenant, batch ID, status, item counts, and completion time; it contains no submitted answers or reports. The SQLite outbox retries failed deliveries with exponential backoff capped at one hour. Batch status includes `webhook_delivery` with pending/delivered state, attempt count, timestamps, and a low-cardinality error code.
