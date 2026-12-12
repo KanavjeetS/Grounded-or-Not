@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from functools import lru_cache
 import json
 from importlib.resources import files
+from pathlib import Path
 from re import fullmatch
 from typing import Any, Literal, NotRequired, TypedDict, cast
 from urllib.parse import urlsplit, urlunsplit
@@ -450,6 +451,68 @@ class GroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_report(response)
+
+    def submit_batch(self, path: str | Path) -> dict[str, Any]:
+        """Submit a bounded JSON Lines file and return its initial durable status."""
+        source = Path(path)
+        if source.suffix.lower() not in {".jsonl", ".ndjson"}:
+            raise ValueError("Batch input must use the .jsonl or .ndjson extension.")
+        try:
+            size = source.stat().st_size
+            if size > 8 * 1024 * 1024:
+                raise ValueError("Batch input must not exceed 8 MiB.")
+            with source.open("rb") as stream:
+                response = self._http.post(
+                    "v1/batches", files={"file": (source.name, stream, "application/x-ndjson")},
+                )
+        except ValueError:
+            raise
+        except (OSError, self._http_error_type()) as error:
+            if isinstance(error, self._http_error_type()):
+                raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+            raise ValueError(f"Unable to read batch input: {error}") from error
+        return _parse_object_response(response, "/v1/batches")
+
+    def list_batches(self, *, limit: int = 50, offset: int = 0) -> dict[str, Any]:
+        """List this credential's retained verification batches."""
+        if not 1 <= limit <= 100 or not 0 <= offset <= 100_000:
+            raise ValueError("Batch list limit must be 1–100 and offset must be 0–100000.")
+        try:
+            response = self._http.get("v1/batches", params={"limit": limit, "offset": offset})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/batches")
+
+    def get_batch(self, batch_id: str) -> dict[str, Any]:
+        """Read one tenant-owned batch status."""
+        return self._batch_request("GET", batch_id)
+
+    def get_batch_items(self, batch_id: str, *, limit: int = 10, offset: int = 0) -> dict[str, Any]:
+        """Read a bounded page of tenant-owned batch results."""
+        if not 1 <= limit <= 10 or not 0 <= offset <= 500:
+            raise ValueError("Batch item limit must be 1–10 and offset must be 0–500.")
+        return self._batch_request("GET", batch_id, suffix=f"/items?limit={limit}&offset={offset}")
+
+    def cancel_batch(self, batch_id: str) -> dict[str, Any]:
+        """Request cancellation between verification items."""
+        return self._batch_request("POST", batch_id, suffix="/cancel")
+
+    def delete_batch(self, batch_id: str) -> None:
+        """Delete a terminal batch from the active store."""
+        response = self._batch_http("DELETE", batch_id)
+        _raise_for_status(response)
+
+    def _batch_request(self, method: str, batch_id: str, *, suffix: str = "") -> dict[str, Any]:
+        response = self._batch_http(method, batch_id, suffix=suffix)
+        return _parse_object_response(response, "/v1/batches")
+
+    def _batch_http(self, method: str, batch_id: str, *, suffix: str = "") -> Any:
+        if not isinstance(batch_id, str) or not fullmatch(r"[0-9a-f]{32}", batch_id):
+            raise ValueError("batch_id must be a 32-character lowercase hexadecimal ID.")
+        try:
+            return self._http.request(method, f"v1/batches/{batch_id}{suffix}")
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
 
     def analyze_action(
         self, request: GroundedActionAnalysisRequest | Mapping[str, Any]

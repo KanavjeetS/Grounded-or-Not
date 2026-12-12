@@ -1,0 +1,94 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { apiErrorMessage, apiFetch } from './api';
+
+type Batch = {
+  batch_id: string; status: string; total: number; succeeded: number; failed: number;
+  pending: number; running: number; cancel_requested: boolean; created_at: string;
+};
+type BatchItem = { ordinal: number; status: string; report: Record<string, unknown> | null; error_code: string | null };
+
+async function responseJson(response: Response): Promise<Record<string, unknown>> {
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(apiErrorMessage(body, `Batch request failed (${response.status}).`));
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new Error('The batch service returned an invalid response.');
+  return body as Record<string, unknown>;
+}
+
+export default function BatchPanel() {
+  const [batches, setBatches] = useState<Batch[]>([]);
+  const [selected, setSelected] = useState('');
+  const [items, setItems] = useState<BatchItem[]>([]);
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const refresh = useCallback(async () => {
+    const body = await responseJson(await apiFetch('/v1/batches?limit=50'));
+    if (!Array.isArray(body.items)) throw new Error('The batch service returned an invalid queue.');
+    setBatches(body.items as Batch[]);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const update = async () => { try { await refresh(); } catch (cause) { if (active) setError(cause instanceof Error ? cause.message : 'Unable to load batches.'); } };
+    void update();
+    const timer = window.setInterval(() => { void update(); }, batches.some(batch => batch.status === 'queued' || batch.status === 'running') ? 2500 : 10000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [refresh, batches]);
+
+  useEffect(() => {
+    if (!selected) { setItems([]); return; }
+    let active = true;
+    const load = async () => {
+      try {
+        const body = await responseJson(await apiFetch(`/v1/batches/${encodeURIComponent(selected)}/items?limit=10`));
+        if (active && Array.isArray(body.items)) setItems(body.items as BatchItem[]);
+      } catch (cause) { if (active) setError(cause instanceof Error ? cause.message : 'Unable to load batch results.'); }
+    };
+    void load();
+    const timer = window.setInterval(() => { void load(); }, 3000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [selected, batches]);
+
+  async function upload(event: React.FormEvent) {
+    event.preventDefault();
+    if (!file) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const form = new FormData(); form.append('file', file);
+      const batch = await responseJson(await apiFetch('/v1/batches', { method: 'POST', body: form })) as unknown as Batch;
+      setSelected(batch.batch_id); setFile(null); setNotice(`Queued ${batch.total} verification requests.`);
+      await refresh();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to submit this batch.'); }
+    finally { setBusy(false); }
+  }
+
+  async function mutate(batchId: string, action: 'cancel' | 'delete') {
+    setError(''); setNotice('');
+    try {
+      const response = await apiFetch(`/v1/batches/${encodeURIComponent(batchId)}${action === 'cancel' ? '/cancel' : ''}`, { method: action === 'cancel' ? 'POST' : 'DELETE' });
+      if (action === 'cancel') await responseJson(response);
+      else if (!response.ok) await responseJson(response);
+      if (selected === batchId && action === 'delete') { setSelected(''); setItems([]); }
+      setNotice(action === 'cancel' ? 'Cancellation requested.' : 'Batch deleted from the active store.');
+      await refresh();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : `Unable to ${action} this batch.`); }
+  }
+
+  return <section className="card batch-panel" aria-labelledby="batch-title">
+    <div className="cardhead"><div><p className="eyebrow">BATCH VERIFICATION</p><h2 id="batch-title">Review JSONL files</h2></div><span className="badge">{batches.length} retained</span></div>
+    <p className="sub">Upload up to 500 standard verification requests as `.jsonl` or `.ndjson`. Each line uses the same request fields as the single answer checker.</p>
+    <form className="batch-upload" onSubmit={upload}>
+      <label htmlFor="batch-file">JSON Lines file</label><input id="batch-file" type="file" accept=".jsonl,.ndjson,application/json" onChange={event => setFile(event.target.files?.[0] ?? null)} />
+      <button disabled={busy || !file}>{busy ? 'Submitting…' : 'Submit batch'}</button>
+    </form>
+    {notice && <p className="gate-pass" role="status">{notice}</p>}{error && <p className="error" role="alert">{error}</p>}
+    <div className="case-table"><table><thead><tr><th>Batch</th><th>Status</th><th>Progress</th><th>Created</th><th>Actions</th></tr></thead><tbody>
+      {batches.map(batch => <tr key={batch.batch_id}><td><button type="button" className="batch-link" onClick={() => setSelected(batch.batch_id)}>{batch.batch_id.slice(0, 12)}</button></td><td>{batch.cancel_requested ? 'cancelling' : batch.status.replaceAll('_', ' ')}</td><td>{batch.succeeded + batch.failed}/{batch.total} · {batch.running} running</td><td>{new Date(batch.created_at).toLocaleString()}</td><td>{(batch.status === 'queued' || batch.status === 'running') && <button type="button" className="batch-action" onClick={() => void mutate(batch.batch_id, 'cancel')}>Cancel</button>}{!['queued', 'running'].includes(batch.status) && <button type="button" className="batch-action" onClick={() => void mutate(batch.batch_id, 'delete')}>Delete</button>}</td></tr>)}
+      {batches.length === 0 && <tr><td colSpan={5}>No batches have been submitted.</td></tr>}
+    </tbody></table></div>
+    {selected && <div className="batch-results"><p className="eyebrow">RESULTS · {selected}</p>{items.map(item => <details key={item.ordinal}><summary>Request {item.ordinal} · {item.status}{item.error_code ? ` · ${item.error_code}` : ''}</summary>{item.report && <pre>{JSON.stringify(item.report, null, 2)}</pre>}</details>)}</div>}
+    <p className="sub">Requests and reports remain tenant scoped and expire according to the configured batch retention period.</p>
+  </section>;
+}

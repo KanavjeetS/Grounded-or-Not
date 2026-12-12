@@ -15,6 +15,7 @@ import PolicyPublication from './PolicyPublication';
 import './style.css';
 import AnswerHighlights from './AnswerHighlights';
 import TenantAccess from './TenantAccess';
+import BatchPanel from './BatchPanel';
 import { apiErrorMessage, apiFetch } from './api';
 
 type ModelObservation = { claim_id: string; status: string; reason?: string; signals?: { support: { score: number }; nli: { scores: Record<string, number> } } };
@@ -137,6 +138,7 @@ function App() {
       <p className="foot">Snapshot · {report.provenance.snapshot}</p>{!isSample && <><button type="button" disabled={busy || !lastRequest} onClick={replay}>Replay locally</button>{replayStatus && <p className="sub" role="status">{replayStatus} This does not verify replay across replicas.</p>}</>}</aside></div>
     <p className="disclaimer">{isSample ? 'This example report is fixed.' : 'Only exact standalone conversational phrases are marked non-checkworthy, and an exact policy paragraph echo may be supported in a narrow context-free case; all other factual claims route to review while semantic evidence checks are under development.'}</p>
     <EvidenceExplorer answer={answer} />
+    <BatchPanel />
     <GroundingDiagnostic policy={policy} answer={answer} />
     <DurationComparator />
     <SnapshotDiff />

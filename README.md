@@ -88,6 +88,8 @@ Every API response, including errors and health probes, carries `Cache-Control: 
 
 The API accepts bounded JSON Lines files at `POST /v1/batches`; each nonblank line is one normal verification request using the shared request schema. The endpoint validates the complete upload before queueing it. Uploads are limited to 8 MiB and 500 requests, with at most eight queued or running batches per tenant and 128 globally. Batch creation, status, results, cancellation, listing, and deletion require `verification:run` for tenant-scoped credentials.
 
+The dashboard's **Batch verification** section uploads files, refreshes queue progress, and displays the first ten item reports. The CLI provides the same workflow with `grounded batch submit requests.jsonl`, `grounded batch list`, `grounded batch show <batch-id> --items`, `grounded batch cancel <batch-id>`, and `grounded batch delete <batch-id>`. Install the client dependency with `pip install 'grounded-or-not[sdk]'`; set `GROUNDED_API_URL` to override the loopback default and `GROUNDED_API_BEARER_TOKEN` for a tenant-scoped credential. `GROUNDED_API_KEY` is also accepted for local shared-key setups.
+
 ```jsonl
 {"answer":"We can refund this item within 14 days.","policy_set":"Refunds are available within 14 days.","question":"What is the refund window?"}
 ```

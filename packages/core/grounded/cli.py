@@ -48,13 +48,101 @@ from grounded.snapshot_review import review_snapshot
 from grounded.ci_output import check_exit_code, check_junit, check_sarif
 from grounded.serialization import load_json, load_yaml
 from grounded.runtime_health import runtime_health
+from grounded.client import GroundedAPIError, GroundedClient, GroundedProtocolError, GroundedTransportError
 
 app = typer.Typer(no_args_is_help=True)
+batch_app = typer.Typer(no_args_is_help=True)
+app.add_typer(batch_app, name="batch", help="Submit and manage durable API verification batches.")
 
 
 def _read_json(path: Path) -> Any:
     """Load strict UTF-8 JSON from a user-provided CLI file."""
     return load_json(path.read_text(encoding="utf-8"))
+
+
+def _batch_client(base_url: str) -> GroundedClient:
+    token = (os.environ.get("GROUNDED_API_BEARER_TOKEN") or os.environ.get("GROUNDED_API_KEY") or "").strip()
+    headers = {"Authorization": f"Bearer {token}"} if token else None
+    try:
+        return GroundedClient(base_url, headers=headers)
+    except RuntimeError as error:
+        raise typer.BadParameter("Install the API client extra with `pip install 'grounded-or-not[sdk]'`.") from error
+
+
+def _batch_output(operation: Any) -> None:
+    try:
+        result = operation()
+    except (GroundedAPIError, GroundedProtocolError, GroundedTransportError, OSError, ValueError) as error:
+        typer.echo(f"Batch request failed: {error}", err=True)
+        raise typer.Exit(3) from error
+    if result is not None:
+        typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@batch_app.command("submit")
+def submit_batch(
+    path: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True),
+    base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
+) -> None:
+    """Submit a .jsonl or .ndjson file to the durable API queue."""
+    def submit() -> dict[str, Any]:
+        with _batch_client(base_url) as client:
+            return client.submit_batch(path)
+    _batch_output(submit)
+
+
+@batch_app.command("list")
+def list_batches(
+    base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
+    limit: int = typer.Option(50, min=1, max=100),
+    offset: int = typer.Option(0, min=0, max=100_000),
+) -> None:
+    """List retained batches visible to the current API credential."""
+    def list_items() -> dict[str, Any]:
+        with _batch_client(base_url) as client:
+            return client.list_batches(limit=limit, offset=offset)
+    _batch_output(list_items)
+
+
+@batch_app.command("show")
+def show_batch(
+    batch_id: str = typer.Argument(...),
+    base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
+    include_items: bool = typer.Option(False, "--items", help="Include the first ten item reports."),
+) -> None:
+    """Show batch progress and optionally its first page of reports."""
+    def show() -> dict[str, Any]:
+        with _batch_client(base_url) as client:
+            result = client.get_batch(batch_id)
+            if include_items:
+                result["items"] = client.get_batch_items(batch_id).get("items", [])
+            return result
+    _batch_output(show)
+
+
+@batch_app.command("cancel")
+def cancel_batch(
+    batch_id: str = typer.Argument(...),
+    base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
+) -> None:
+    """Request that a running batch stop between verification items."""
+    def cancel() -> dict[str, Any]:
+        with _batch_client(base_url) as client:
+            return client.cancel_batch(batch_id)
+    _batch_output(cancel)
+
+
+@batch_app.command("delete")
+def delete_batch(
+    batch_id: str = typer.Argument(...),
+    base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
+) -> None:
+    """Delete a terminal batch from the active store."""
+    def delete() -> None:
+        with _batch_client(base_url) as client:
+            client.delete_batch(batch_id)
+    _batch_output(delete)
+    typer.echo("Batch deleted.")
 
 
 @app.callback()
