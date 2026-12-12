@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { apiErrorMessage, apiFetch } from './api';
 
 type Batch = {
@@ -18,6 +18,12 @@ async function responseJson(response: Response): Promise<Record<string, unknown>
   return body as Record<string, unknown>;
 }
 
+async function supportsIdempotency(): Promise<boolean> {
+  const identity = await responseJson(await apiFetch('/v1/auth/identity'));
+  if (typeof identity.idempotency_enabled !== 'boolean') throw new Error('The API returned an invalid idempotency capability.');
+  return identity.idempotency_enabled;
+}
+
 export default function BatchPanel() {
   const [batches, setBatches] = useState<Batch[]>([]);
   const [selected, setSelected] = useState('');
@@ -27,6 +33,8 @@ export default function BatchPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const uploadKey = useRef<string | null>(null);
+  const mutationKeys = useRef(new Map<string, string>());
 
   const refresh = useCallback(async () => {
     const body = await responseJson(await apiFetch('/v1/batches?limit=50'));
@@ -71,9 +79,14 @@ export default function BatchPanel() {
     if (!file) return;
     setBusy(true); setError(''); setNotice('');
     try {
+      const headers = new Headers();
+      if (await supportsIdempotency()) {
+        uploadKey.current ??= crypto.randomUUID();
+        headers.set('Idempotency-Key', uploadKey.current);
+      }
       const form = new FormData(); form.append('file', file);
-      const batch = await responseJson(await apiFetch('/v1/batches', { method: 'POST', body: form })) as unknown as Batch;
-      setSelected(batch.batch_id); setItemsOffset(0); setFile(null); setNotice(`Queued ${batch.total} verification requests.`);
+      const batch = await responseJson(await apiFetch('/v1/batches', { method: 'POST', body: form, headers })) as unknown as Batch;
+      setSelected(batch.batch_id); setItemsOffset(0); setFile(null); uploadKey.current = null; setNotice(`Queued ${batch.total} verification requests.`);
       await refresh();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to submit this batch.'); }
     finally { setBusy(false); }
@@ -82,9 +95,20 @@ export default function BatchPanel() {
   async function mutate(batchId: string, action: 'cancel' | 'delete') {
     setError(''); setNotice('');
     try {
-      const response = await apiFetch(`/v1/batches/${encodeURIComponent(batchId)}${action === 'cancel' ? '/cancel' : ''}`, { method: action === 'cancel' ? 'POST' : 'DELETE' });
+      const headers = new Headers();
+      if (await supportsIdempotency()) {
+        const key = `${action}:${batchId}`;
+        let requestKey = mutationKeys.current.get(key);
+        if (!requestKey) {
+          requestKey = crypto.randomUUID();
+          mutationKeys.current.set(key, requestKey);
+        }
+        headers.set('Idempotency-Key', requestKey);
+      }
+      const response = await apiFetch(`/v1/batches/${encodeURIComponent(batchId)}${action === 'cancel' ? '/cancel' : ''}`, { method: action === 'cancel' ? 'POST' : 'DELETE', headers });
       if (action === 'cancel') await responseJson(response);
       else if (!response.ok) await responseJson(response);
+      mutationKeys.current.delete(`${action}:${batchId}`);
       if (selected === batchId && action === 'delete') { setSelected(''); setItems([]); }
       setNotice(action === 'cancel' ? 'Cancellation requested.' : 'Batch deleted from the active store.');
       await refresh();
@@ -95,7 +119,7 @@ export default function BatchPanel() {
     <div className="cardhead"><div><p className="eyebrow">BATCH VERIFICATION</p><h2 id="batch-title">Review JSONL files</h2></div><span className="badge">{batches.length} retained</span></div>
     <p className="sub">Upload up to 500 standard verification requests as `.jsonl` or `.ndjson`. Each line uses the same request fields as the single answer checker.</p>
     <form className="batch-upload" onSubmit={upload}>
-      <label htmlFor="batch-file">JSON Lines file</label><input id="batch-file" type="file" accept=".jsonl,.ndjson,application/json" onChange={event => setFile(event.target.files?.[0] ?? null)} />
+      <label htmlFor="batch-file">JSON Lines file</label><input id="batch-file" type="file" accept=".jsonl,.ndjson,application/json" onChange={event => { uploadKey.current = null; setFile(event.target.files?.[0] ?? null); }} />
       <button disabled={busy || !file}>{busy ? 'Submitting…' : 'Submit batch'}</button>
     </form>
     {notice && <p className="gate-pass" role="status">{notice}</p>}{error && <p className="error" role="alert">{error}</p>}
