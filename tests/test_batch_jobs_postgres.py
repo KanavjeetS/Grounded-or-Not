@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
@@ -147,3 +148,17 @@ def test_postgres_api_cancellation_reaches_external_worker(postgres_batch_store)
     assert result["status"] == "cancelled"
     assert result["succeeded"] == 1
     assert result["pending"] == 1
+
+
+def test_postgres_workers_atomically_claim_distinct_batches(postgres_batch_store):
+    owner = f"tenant-{uuid4().hex}"
+    batches = {
+        postgres_batch_store.create_batch(owner, ["{}"]),
+        postgres_batch_store.create_batch(owner, ["{}"]),
+    }
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        claims = list(workers.map(postgres_batch_store.claim_queued_batch, ["worker-a", "worker-b"]))
+
+    assert all(claim is not None for claim in claims)
+    claimed_ids = {claim[0] for claim in claims if claim is not None}
+    assert claimed_ids == batches
