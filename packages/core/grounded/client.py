@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 from collections.abc import Mapping
+from datetime import datetime
 from functools import lru_cache
 import json
 from importlib.resources import files
@@ -79,6 +80,19 @@ class GroundedReplayInputs(TypedDict):
     use_tier_a_decomposer: NotRequired[bool]
 
 
+class GroundedActiveReplayInputs(TypedDict):
+    """Original request and signed publication identity for historical replay."""
+
+    answer: str
+    resolved_at: str
+    publication_hash: str
+    snapshot_id: str
+    question: NotRequired[str]
+    conversation: NotRequired[list["GroundedConversationTurn"]]
+    customer_context: NotRequired[dict[str, Any]]
+    use_tier_a_decomposer: NotRequired[bool]
+
+
 class GroundedConversationTurn(TypedDict):
     """One caller-provided turn retained for deterministic local replay."""
 
@@ -111,9 +125,12 @@ class GroundedReplayResult(TypedDict):
     actual_hash: str
     matched: bool
     pipeline: str
-    scope: Literal["local_current_pipeline"]
+    scope: Literal["local_current_pipeline", "historical_signed_publication"]
     degraded: bool
     replica_guarantee_verified: Literal[False]
+    resolved_at: NotRequired[str]
+    publication_hash: NotRequired[str]
+    snapshot_id: NotRequired[str]
 
 
 def _base_url(value: str) -> str:
@@ -293,6 +310,59 @@ def _replay_request_payload(request: GroundedReplayInputs | Mapping[str, Any]) -
 def _replay_report_payload(report: GroundedVerificationReport | Mapping[str, Any]) -> dict[str, Any]:
     candidate = report.model_dump(mode="json") if isinstance(report, GroundedVerificationReport) else report
     return validate_report(candidate).model_dump(mode="json", exclude_unset=True)
+
+
+def _active_replay_payload(
+    report: GroundedVerificationReport | Mapping[str, Any],
+    request: GroundedActiveReplayInputs | Mapping[str, Any],
+) -> tuple[dict[str, Any], dict[str, str]]:
+    report_payload = _replay_report_payload(report)
+    if not isinstance(request, Mapping):
+        raise ValueError("Active replay inputs must be an object.")
+    allowed = {
+        "answer", "question", "resolved_at", "publication_hash", "snapshot_id", "conversation",
+        "customer_context", "use_tier_a_decomposer",
+    }
+    if set(request) - allowed:
+        raise ValueError("Active replay inputs contain unsupported fields.")
+    answer = request.get("answer")
+    question = request.get("question", "")
+    resolved_at = request.get("resolved_at")
+    publication_hash = request.get("publication_hash")
+    snapshot_id = request.get("snapshot_id")
+    if not isinstance(answer, str) or not answer.strip() or len(answer) > 100_000:
+        raise ValueError("Active replay answer must be non-empty and at most 100,000 characters.")
+    if not isinstance(question, str) or len(question) > 100_000:
+        raise ValueError("Active replay question must be a string of at most 100,000 characters.")
+    if not isinstance(resolved_at, str) or not resolved_at.strip():
+        raise ValueError("Active replay needs the signed publication's resolved_at timestamp.")
+    try:
+        parsed_timestamp = datetime.fromisoformat(resolved_at.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ValueError("Active replay resolved_at must be an ISO timestamp.") from error
+    if parsed_timestamp.tzinfo is None:
+        raise ValueError("Active replay resolved_at must include a timezone.")
+    if not isinstance(publication_hash, str) or fullmatch(r"sha256:[0-9a-f]{64}", publication_hash) is None:
+        raise ValueError("Active replay publication_hash must be a SHA-256 identity.")
+    if not isinstance(snapshot_id, str) or not snapshot_id.strip() or len(snapshot_id) > 200:
+        raise ValueError("Active replay snapshot_id must be non-empty and at most 200 characters.")
+    payload: dict[str, Any] = {
+        "report": report_payload, "answer": answer, "question": question, "resolved_at": resolved_at,
+        "publication_hash": publication_hash, "snapshot_id": snapshot_id,
+    }
+    for field in ("conversation", "customer_context"):
+        if field in request:
+            payload[field] = request[field]
+    if "use_tier_a_decomposer" in request:
+        if type(request["use_tier_a_decomposer"]) is not bool:
+            raise ValueError("Active replay use_tier_a_decomposer must be a boolean.")
+        payload["use_tier_a_decomposer"] = request["use_tier_a_decomposer"]
+    ActiveGuardrailRequest.model_validate({
+        name: payload[name] for name in
+        ("answer", "question", "conversation", "customer_context", "use_tier_a_decomposer")
+        if name in payload
+    })
+    return payload, {"publication_hash": publication_hash, "snapshot_id": snapshot_id}
 
 
 def _policy_bundle_payload(
@@ -909,6 +979,21 @@ class GroundedClient:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_replay_result(response, payload["report"])
 
+    def replay_active(
+        self,
+        report: GroundedVerificationReport | Mapping[str, Any],
+        request: GroundedActiveReplayInputs | Mapping[str, Any],
+    ) -> GroundedReplayResult:
+        """Replay against the tenant's signature-checked historical active publication."""
+        payload, identity = _active_replay_payload(report, request)
+        try:
+            response = self._http.post("v1/replay/active", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_replay_result(
+            response, payload["report"], expected_scope="historical_signed_publication", identity=identity,
+        )
+
     def health_ready(self) -> dict[str, Any]:
         """Return the service readiness document; readiness does not imply production readiness."""
         try:
@@ -1360,6 +1445,21 @@ class AsyncGroundedClient:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_replay_result(response, payload["report"])
 
+    async def replay_active(
+        self,
+        report: GroundedVerificationReport | Mapping[str, Any],
+        request: GroundedActiveReplayInputs | Mapping[str, Any],
+    ) -> GroundedReplayResult:
+        """Replay against the tenant's signature-checked historical active publication."""
+        payload, identity = _active_replay_payload(report, request)
+        try:
+            response = await self._http.post("v1/replay/active", json=payload)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_replay_result(
+            response, payload["report"], expected_scope="historical_signed_publication", identity=identity,
+        )
+
     async def health_ready(self) -> dict[str, Any]:
         try:
             response = await self._http.get("health/ready")
@@ -1448,7 +1548,13 @@ def _parse_active_guardrail_response(response: Any) -> dict[str, Any]:
         raise GroundedProtocolError(f"Grounded API returned an invalid active-policy guardrail response: {error}") from error
 
 
-def _parse_replay_result(response: Any, report: Mapping[str, Any]) -> GroundedReplayResult:
+def _parse_replay_result(
+    response: Any,
+    report: Mapping[str, Any],
+    *,
+    expected_scope: Literal["local_current_pipeline", "historical_signed_publication"] = "local_current_pipeline",
+    identity: Mapping[str, str] | None = None,
+) -> GroundedReplayResult:
     _raise_for_status(response)
     try:
         body = response.json()
@@ -1465,7 +1571,7 @@ def _parse_replay_result(response: Any, report: Mapping[str, Any]) -> GroundedRe
         and type(body.get("matched")) is bool
         and isinstance(body.get("pipeline"), str)
         and bool(body["pipeline"])
-        and body.get("scope") == "local_current_pipeline"
+        and body.get("scope") == expected_scope
         and type(body.get("degraded")) is bool
         and body.get("replica_guarantee_verified") is False
         and body.get("matched") == (body.get("expected_hash") == body.get("actual_hash"))
@@ -1478,6 +1584,12 @@ def _parse_replay_result(response: Any, report: Mapping[str, Any]) -> GroundedRe
         and body.get("pipeline") == provenance.get("pipeline")
         and body.get("degraded") == provenance.get("degraded")
     )
+    if identity is not None:
+        valid = valid and (
+            body.get("publication_hash") == identity.get("publication_hash")
+            and body.get("snapshot_id") == identity.get("snapshot_id")
+            and isinstance(body.get("resolved_at"), str)
+        )
     if not valid:
         raise GroundedProtocolError("Grounded API replay response does not match the replay contract")
     return cast(GroundedReplayResult, body)

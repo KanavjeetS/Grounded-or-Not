@@ -482,6 +482,8 @@ def replay(
                 raise ValueError("Active-policy replay inputs must be a JSON object.")
             identity = {name: inputs.pop(name, None) for name in
                         ("resolved_at", "publication_hash", "snapshot_id")}
+            if set(inputs) - {"answer", "question", "conversation", "customer_context", "use_tier_a_decomposer"}:
+                raise ValueError("Active-policy replay inputs contain unsupported fields.")
             if not all(isinstance(value, str) and value for value in identity.values()):
                 raise ValueError("Active-policy replay inputs need resolved_at, publication_hash, and snapshot_id.")
             if not isinstance(inputs.get("answer"), str):

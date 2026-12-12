@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from grounded.contracts import validate_report
+from grounded.contracts import ActiveGuardrailRequest, validate_report
 from grounded.policy_store import resolve_publication_at
 from grounded.serialization import load_json
 from grounded.policy import text_paragraphs
@@ -126,6 +126,10 @@ def replay_resolved_publication(
 ) -> dict[str, Any]:
     """Re-run a report using the historically resolved, signature-checked publication."""
     report = validate_report(report).model_dump(mode="json")
+    inputs = ActiveGuardrailRequest.model_validate({
+        "answer": answer, "question": question, "customer_context": customer_context,
+        "conversation": conversation, "use_tier_a_decomposer": use_tier_a,
+    })
     expected = report.get("provenance", {}).get("report_hash") if isinstance(report, dict) else None
     if not isinstance(expected, str) or report_hash(report) != expected:
         raise ValueError("Report hash is missing or does not match its content.")
@@ -138,8 +142,10 @@ def replay_resolved_publication(
     if use_tier_a is not None and use_tier_a != replay_tier_a:
         raise ValueError("Replay request parser mode does not match the report provenance.")
     verified = verify_resolved_publication(
-        resolved, answer, question, customer_context=customer_context,
-        conversation=conversation, use_tier_a=replay_tier_a,
+        resolved, inputs.answer, inputs.question, customer_context=inputs.customer_context,
+        conversation=([turn.model_dump() for turn in inputs.conversation]
+                      if inputs.conversation else None),
+        use_tier_a=replay_tier_a,
     )
     actual = verified["report"]["provenance"]["report_hash"]
     return {

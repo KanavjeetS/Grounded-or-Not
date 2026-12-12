@@ -116,15 +116,29 @@ export interface GroundedReplayInputs {
   use_tier_a_decomposer?: boolean;
 }
 
+export interface GroundedActiveReplayInputs {
+  answer: string;
+  resolved_at: string;
+  publication_hash: string;
+  snapshot_id: string;
+  question?: string;
+  conversation?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  customer_context?: Record<string, unknown>;
+  use_tier_a_decomposer?: boolean;
+}
+
 export interface GroundedReplayResult {
   schema_version: '0.1';
   expected_hash: string;
   actual_hash: string;
   matched: boolean;
   pipeline: string;
-  scope: 'local_current_pipeline';
+  scope: 'local_current_pipeline' | 'historical_signed_publication';
   degraded: boolean;
   replica_guarantee_verified: false;
+  resolved_at?: string;
+  publication_hash?: string;
+  snapshot_id?: string;
 }
 
 export interface GroundedPreparedApproval {
@@ -654,6 +668,69 @@ export class GroundedClient {
       || result.pipeline !== report.provenance.pipeline
       || result.degraded !== report.provenance.degraded) {
       throw new GroundedProtocolError('Replay response does not match the replay contract');
+    }
+    return body as GroundedReplayResult;
+  }
+
+  async replayActive(
+    report: GroundedVerificationReport,
+    request: GroundedActiveReplayInputs,
+    options: RequestOptions = {},
+  ): Promise<GroundedReplayResult> {
+    if (!validateReport(report)) throw contractError('Active replay report', validateReport);
+    const expectedReportHash = report.provenance.report_hash;
+    if (typeof expectedReportHash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(expectedReportHash)) {
+      throw new GroundedContractError('Active replay report must include its canonical report hash');
+    }
+    if (request === null || typeof request !== 'object' || Array.isArray(request)) {
+      throw new GroundedContractError('Active replay inputs must be a JSON object');
+    }
+    const allowed = new Set(['answer', 'question', 'resolved_at', 'publication_hash', 'snapshot_id',
+      'conversation', 'customer_context', 'use_tier_a_decomposer']);
+    if (Object.keys(request).some(key => !allowed.has(key))) {
+      throw new GroundedContractError('Active replay inputs contain unsupported fields');
+    }
+    const { answer, question = '', resolved_at, publication_hash, snapshot_id,
+      conversation, customer_context, use_tier_a_decomposer } = request;
+    if (typeof answer !== 'string' || !answer.trim() || answer.length > 100_000) {
+      throw new GroundedContractError('Active replay answer must be non-empty and at most 100000 characters');
+    }
+    if (typeof question !== 'string' || question.length > 100_000) {
+      throw new GroundedContractError('Active replay question must be a string of at most 100000 characters');
+    }
+    if (typeof resolved_at !== 'string' || !/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(resolved_at)
+      || Number.isNaN(Date.parse(resolved_at))) {
+      throw new GroundedContractError('Active replay resolved_at must be a timezone-aware ISO timestamp');
+    }
+    if (typeof publication_hash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(publication_hash)) {
+      throw new GroundedContractError('Active replay publication_hash must be a SHA-256 identity');
+    }
+    if (typeof snapshot_id !== 'string' || !snapshot_id.trim() || snapshot_id.length > 200) {
+      throw new GroundedContractError('Active replay snapshot_id must be non-empty and at most 200 characters');
+    }
+    if (use_tier_a_decomposer !== undefined && typeof use_tier_a_decomposer !== 'boolean') {
+      throw new GroundedContractError('Active replay parser mode must be a boolean');
+    }
+    const body = await this.send('/v1/replay/active', request, options);
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+      throw new GroundedProtocolError('Active replay response must be a JSON object');
+    }
+    const result = body as Record<string, unknown>;
+    if (result.schema_version !== '0.1'
+      || typeof result.expected_hash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(result.expected_hash)
+      || typeof result.actual_hash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(result.actual_hash)
+      || typeof result.matched !== 'boolean'
+      || typeof result.pipeline !== 'string' || !result.pipeline
+      || result.scope !== 'historical_signed_publication'
+      || typeof result.degraded !== 'boolean'
+      || result.replica_guarantee_verified !== false
+      || result.matched !== (result.expected_hash === result.actual_hash)
+      || result.expected_hash !== expectedReportHash
+      || result.pipeline !== report.provenance.pipeline
+      || result.degraded !== report.provenance.degraded
+      || result.publication_hash !== publication_hash || result.snapshot_id !== snapshot_id
+      || typeof result.resolved_at !== 'string' || Number.isNaN(Date.parse(result.resolved_at))) {
+      throw new GroundedProtocolError('Active replay response does not match the replay contract');
     }
     return body as GroundedReplayResult;
   }
