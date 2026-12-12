@@ -67,6 +67,11 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "validate-review-dataset": {"success": 0, "invalid_input": 2},
     "eval": {"success": 0, "invalid_input": 2, "failed_or_skipped_cases": 10},
     "validate": {"valid": 0, "invalid": 2},
+    "batch-submit": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
+    "batch-list": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
+    "batch-show": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
+    "batch-cancel": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
+    "batch-delete": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
 }
 
 OPTION_CHOICES: dict[str, dict[str, list[str]]] = {

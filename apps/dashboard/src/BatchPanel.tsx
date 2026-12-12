@@ -33,9 +33,9 @@ export default function BatchPanel() {
     let active = true;
     const update = async () => { try { await refresh(); } catch (cause) { if (active) setError(cause instanceof Error ? cause.message : 'Unable to load batches.'); } };
     void update();
-    const timer = window.setInterval(() => { void update(); }, batches.some(batch => batch.status === 'queued' || batch.status === 'running') ? 2500 : 10000);
+    const timer = window.setInterval(() => { void update(); }, 2500);
     return () => { active = false; window.clearInterval(timer); };
-  }, [refresh, batches]);
+  }, [refresh]);
 
   useEffect(() => {
     if (!selected) { setItems([]); return; }
@@ -49,7 +49,7 @@ export default function BatchPanel() {
     void load();
     const timer = window.setInterval(() => { void load(); }, 3000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [selected, batches]);
+  }, [selected]);
 
   async function upload(event: React.FormEvent) {
     event.preventDefault();

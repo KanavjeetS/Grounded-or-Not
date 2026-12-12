@@ -60,6 +60,246 @@
   },
   "commands": [
     {
+      "name": "batch-submit",
+      "help": "Submit a .jsonl or .ndjson file to the durable API queue.",
+      "parameters": [
+        {
+          "name": "path",
+          "kind": "argument",
+          "flags": [
+            "path"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "batch-list",
+      "help": "List retained batches visible to the current API credential.",
+      "parameters": [
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        },
+        {
+          "name": "limit",
+          "kind": "option",
+          "flags": [
+            "--limit"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "minimum": 1,
+            "maximum": 100
+          },
+          "default": 50
+        },
+        {
+          "name": "offset",
+          "kind": "option",
+          "flags": [
+            "--offset"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "default": 0
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "batch-show",
+      "help": "Show batch progress and optionally its first page of reports.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "kind": "argument",
+          "flags": [
+            "batch_id"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        },
+        {
+          "name": "include_items",
+          "kind": "option",
+          "flags": [
+            "--items"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Include the first ten item reports.",
+          "default": false
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "batch-cancel",
+      "help": "Request that a running batch stop between verification items.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "kind": "argument",
+          "flags": [
+            "batch_id"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "batch-delete",
+      "help": "Delete a terminal batch from the active store.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "kind": "argument",
+          "flags": [
+            "batch_id"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": null,
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
       "name": "sample",
       "help": "Print the example clearance-item report as JSON.",
       "parameters": [],

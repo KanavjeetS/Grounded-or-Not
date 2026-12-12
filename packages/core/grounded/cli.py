@@ -51,8 +51,6 @@ from grounded.runtime_health import runtime_health
 from grounded.client import GroundedAPIError, GroundedClient, GroundedProtocolError, GroundedTransportError
 
 app = typer.Typer(no_args_is_help=True)
-batch_app = typer.Typer(no_args_is_help=True)
-app.add_typer(batch_app, name="batch", help="Submit and manage durable API verification batches.")
 
 
 def _read_json(path: Path) -> Any:
@@ -79,7 +77,7 @@ def _batch_output(operation: Any) -> None:
         typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 
-@batch_app.command("submit")
+@app.command("batch-submit")
 def submit_batch(
     path: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True),
     base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
@@ -91,7 +89,7 @@ def submit_batch(
     _batch_output(submit)
 
 
-@batch_app.command("list")
+@app.command("batch-list")
 def list_batches(
     base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
     limit: int = typer.Option(50, min=1, max=100),
@@ -104,7 +102,7 @@ def list_batches(
     _batch_output(list_items)
 
 
-@batch_app.command("show")
+@app.command("batch-show")
 def show_batch(
     batch_id: str = typer.Argument(...),
     base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
@@ -120,7 +118,7 @@ def show_batch(
     _batch_output(show)
 
 
-@batch_app.command("cancel")
+@app.command("batch-cancel")
 def cancel_batch(
     batch_id: str = typer.Argument(...),
     base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
@@ -132,7 +130,7 @@ def cancel_batch(
     _batch_output(cancel)
 
 
-@batch_app.command("delete")
+@app.command("batch-delete")
 def delete_batch(
     batch_id: str = typer.Argument(...),
     base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
