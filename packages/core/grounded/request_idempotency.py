@@ -45,6 +45,13 @@ if record.owner ~= ARGV[1] then return 0 end
 redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
 return 1
 """
+_RELEASE_IF_OWNER = """
+local current = redis.call('GET', KEYS[1])
+if not current then return 0 end
+local record = cjson.decode(current)
+if record.owner ~= ARGV[1] then return 0 end
+return redis.call('DEL', KEYS[1])
+"""
 def configured_idempotency() -> tuple[str, int, str] | None:
     """Return optional shared backend settings for idempotent writes."""
     redis_url = os.environ.get("GROUNDED_API_IDEMPOTENCY_REDIS_URL", "").strip()
@@ -232,6 +239,13 @@ class RequestIdempotencyMiddleware:
 
         cache_saved = False
         try:
+            if 400 <= response_status < 500:
+                released = bool(await self.redis.eval(_RELEASE_IF_OWNER, 1, redis_key, owner))
+                if not released:
+                    raise RedisError("The idempotency reservation could not be released.")
+                for buffered in buffered_messages:
+                    await send(buffered)
+                return
             if not response_too_large:
                 record = json.dumps({
                     "state": "complete", "owner": owner, "request_hash": request_hash,
