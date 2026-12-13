@@ -56,7 +56,21 @@ spec:
                   remote_uri="$(python -c 'import sys; print(sys.argv[1].rstrip("/") + "/policy-store-" + sys.argv[2] + ".json")' "$GROUNDED_BACKUP_S3_URI_PREFIX" "$backup_hash")"
                   grounded verify-policy-store-backup "$remote_uri" --keyring /run/grounded/keyring.json
                   {{ end }}
+                  anchor_date="$(date -u -d yesterday +%F)"
+                  anchor_file="/var/backups/grounded-policy-anchor-${anchor_date}.json"
+                  grounded anchor-policy-store \
+                    --date "$anchor_date" \
+                    --keyring /run/grounded/keyring.json \
+                    --store /var/lib/grounded/policies \
+                    --out "$anchor_file"{{ if .Values.api.backups.s3.enabled }} --s3-uri "${GROUNDED_BACKUP_S3_URI_PREFIX%/}/policy-anchors/"{{ end }}
+                  grounded verify-policy-store-anchor "$anchor_file" --keyring /run/grounded/keyring.json --store /var/lib/grounded/policies
+                  {{ if .Values.api.backups.s3.enabled }}
+                  anchor_hash="$(python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["anchor_hash"][7:])' "$anchor_file")"
+                  anchor_uri="$(python -c 'import sys; print(sys.argv[1].rstrip("/") + "/policy-anchors/policy-anchor-" + sys.argv[2] + "-" + sys.argv[3] + ".json")' "$GROUNDED_BACKUP_S3_URI_PREFIX" "$anchor_date" "$anchor_hash")"
+                  grounded verify-policy-store-anchor "$anchor_uri" --keyring /run/grounded/keyring.json --store /var/lib/grounded/policies
+                  {{ end }}
                   python -c 'import glob,os,sys; files=sorted(glob.glob("/var/backups/grounded-policy-store-*.json"), key=os.path.getmtime, reverse=True); [os.remove(path) for path in files[int(sys.argv[1]):]]' {{ .Values.api.backups.retentionCount }}
+                  python -c 'import glob,os,sys; files=sorted(glob.glob("/var/backups/grounded-policy-anchor-*.json"), key=os.path.getmtime, reverse=True); [os.remove(path) for path in files[int(sys.argv[1]):]]' {{ .Values.api.backups.retentionCount }}
               env:
                 - name: GROUNDED_POLICY_STORE_DIR
                   value: /var/lib/grounded/policies

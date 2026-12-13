@@ -1062,7 +1062,11 @@ def anchor_stored_policy_ledger(
             raise ValueError("--date must use canonical YYYY-MM-DD format.")
         anchor = create_policy_store_anchor(store, parsed_date, _read_json(keyring))
         payload = (json.dumps(anchor, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-        create_new_file_atomic(out, payload)
+        if os.path.lexists(out):
+            if out.is_symlink() or not out.is_file() or out.read_bytes() != payload:
+                raise ValueError("Existing anchor output must be a regular file with identical verified contents.")
+        else:
+            create_new_file_atomic(out, payload)
         remote_uri = upload_policy_anchor(s3_uri, anchor, payload) if s3_uri else None
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to create policy store anchor: {error}", err=True)
