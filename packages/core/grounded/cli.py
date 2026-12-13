@@ -1,6 +1,7 @@
 """Command line access to the sample report."""
 
 import json
+from datetime import date
 from ipaddress import ip_address
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version as package_version
@@ -23,7 +24,8 @@ from grounded.policy_signing import create_publication, prepare_approval, verify
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
 from grounded.policy_store import (
     activate_publication, export_policy_store, install_publication, inspect_policy_store,
-    resolve_publication_at, restore_policy_store, verify_policy_store_backup,
+    create_policy_store_anchor, resolve_publication_at, restore_policy_store, verify_policy_store_anchor,
+    verify_policy_store_backup,
 )
 from grounded.remote_backup import download_policy_backup, download_policy_sources, upload_policy_backup
 from grounded.zendesk_source import download_zendesk_articles
@@ -1041,6 +1043,44 @@ def backup_stored_policies(
         "backup_hash": backup["backup_hash"], "event_count": len(backup["events"]),
         "publication_count": len(backup["publications"]), "out": str(out), "remote_uri": remote_uri,
     }, indent=2))
+
+
+@app.command("anchor-policy-store")
+def anchor_stored_policy_ledger(
+    keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
+    store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    anchor_date: str = typer.Option(..., "--date", help="UTC day to checkpoint in YYYY-MM-DD format."),
+    out: Path = typer.Option(..., "--out", help="New path for the daily anchor artifact."),
+) -> None:
+    """Write a verified daily ledger checkpoint for external write-once storage."""
+    try:
+        parsed_date = date.fromisoformat(anchor_date)
+        if parsed_date.isoformat() != anchor_date:
+            raise ValueError("--date must use canonical YYYY-MM-DD format.")
+        anchor = create_policy_store_anchor(store, parsed_date, _read_json(keyring))
+        payload = (json.dumps(anchor, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        create_new_file_atomic(out, payload)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
+        typer.echo(f"Unable to create policy store anchor: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps({"anchor_hash": anchor["anchor_hash"], "event_count": anchor["event_count"],
+                           "event_hash": anchor["event_hash"], "anchor_date": anchor["anchor_date"],
+                           "out": str(out)}, indent=2))
+
+
+@app.command("verify-policy-store-anchor")
+def verify_stored_policy_anchor(
+    anchor: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True),
+    keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
+    store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
+) -> None:
+    """Verify an externally retained daily ledger checkpoint against local history."""
+    try:
+        result = verify_policy_store_anchor(store, _read_json(anchor), _read_json(keyring))
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
+        typer.echo(f"Unable to verify policy store anchor: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 
 @app.command("restore-policy-store")

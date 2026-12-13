@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://grounded-or-not.dev/schemas/policy-store-anchor-0.1.json",
+  "title": "Grounded daily policy-store ledger anchor",
+  "type": "object",
+  "required": ["schema_version", "anchor_date", "event_count", "event_hash", "publication_count", "anchor_hash"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "0.1"},
+    "anchor_date": {"type": "string", "format": "date"},
+    "event_count": {"type": "integer", "minimum": 1},
+    "event_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "publication_count": {"type": "integer", "minimum": 1},
+    "anchor_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+  }
+}

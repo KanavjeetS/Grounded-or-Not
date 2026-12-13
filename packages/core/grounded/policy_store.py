@@ -1,6 +1,6 @@
 """Local content-addressed policy history with a verifiable activation ledger."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from functools import lru_cache
 from hashlib import sha256
 from importlib.resources import files
@@ -33,6 +33,12 @@ _MAX_STORE_LOCK_TIMEOUT_SECONDS = 300.0
 @lru_cache(maxsize=1)
 def _policy_store_backup_schema() -> dict[str, Any]:
     value = json.loads(files("grounded").joinpath("policy-store-backup.schema.json").read_text(encoding="utf-8"))
+    return cast(dict[str, Any], value)
+
+
+@lru_cache(maxsize=1)
+def _policy_store_anchor_schema() -> dict[str, Any]:
+    value = json.loads(files("grounded").joinpath("policy-store-anchor.schema.json").read_text(encoding="utf-8"))
     return cast(dict[str, Any], value)
 
 
@@ -293,6 +299,76 @@ def verify_policy_store_backup(backup: object, keyring: object) -> dict[str, Any
         "schema_version": "0.1", "valid": True, "backup_hash": result["backup_hash"],
         "event_count": result["event_count"], "publication_count": result["publication_count"],
     }
+
+
+def _anchor_for_date(root: Path, anchor_date: date, keyring: object) -> dict[str, Any]:
+    if anchor_date >= datetime.now(UTC).date():
+        raise ValueError("Policy store anchor date must be a completed UTC day.")
+    events = _read_events(root)
+    verified = _verify_referenced_publications(root, events, keyring)
+    end_of_date = datetime.combine(anchor_date + timedelta(days=1), time.min, tzinfo=UTC)
+    dated_events = [event for event in events if _utc_timestamp(event["recorded_at"], "Policy event timestamp") < end_of_date]
+    if not dated_events:
+        raise ValueError(f"Policy store has no verified ledger event on or before {anchor_date.isoformat()}.")
+    event = dated_events[-1]
+    body: dict[str, Any] = {
+        "schema_version": "0.1", "anchor_date": anchor_date.isoformat(),
+        "event_count": event["sequence"], "event_hash": event["event_hash"],
+        "publication_count": len({item["publication_hash"] for item in dated_events}),
+    }
+    body["anchor_hash"] = "sha256:" + sha256(rfc8785.dumps(body)).hexdigest()
+    # Keep signature verification as part of anchor creation, even though the
+    # artifact itself contains only the ledger root and no policy content.
+    if not verified:
+        raise ValueError("Policy store anchor has no verified signed publications.")
+    return body
+
+
+def create_policy_store_anchor(root: Path, anchor_date: date, keyring: object) -> dict[str, Any]:
+    """Create a deterministic daily checkpoint suitable for external WORM storage."""
+    with _store_lock(root):
+        return _anchor_for_date(root, anchor_date, keyring)
+
+
+def verify_policy_store_anchor(root: Path, anchor: object, keyring: object) -> dict[str, Any]:
+    """Verify an externally retained daily anchor against the local event chain."""
+    fields = {"schema_version", "anchor_date", "event_count", "event_hash", "publication_count", "anchor_hash"}
+    if not isinstance(anchor, dict) or set(anchor) != fields or anchor.get("schema_version") != "0.1":
+        raise ValueError("Policy store anchor has an invalid structure or schema version.")
+    errors = list(Draft202012Validator(
+        _policy_store_anchor_schema(), format_checker=FormatChecker(),
+    ).iter_errors(anchor))
+    if errors:
+        error = sorted(errors, key=lambda item: list(map(str, item.absolute_path)))[0]
+        location = ".".join(map(str, error.absolute_path)) or "root"
+        raise ValueError(f"Invalid policy store anchor at {location}: {error.message}")
+    if (type(anchor.get("event_count")) is not int or anchor["event_count"] < 1
+            or type(anchor.get("publication_count")) is not int or anchor["publication_count"] < 1):
+        raise ValueError("Policy store anchor counts must be positive integers.")
+    for field in ("event_hash", "anchor_hash"):
+        value = anchor.get(field)
+        if not isinstance(value, str) or not _HASH_PATTERN.fullmatch(value):
+            raise ValueError(f"Policy store anchor has an invalid {field}.")
+    body = {key: value for key, value in anchor.items() if key != "anchor_hash"}
+    digest = "sha256:" + sha256(rfc8785.dumps(body)).hexdigest()
+    if digest != anchor["anchor_hash"]:
+        raise ValueError("Policy store anchor content hash does not match its contents.")
+    raw_date = anchor.get("anchor_date")
+    if not isinstance(raw_date, str):
+        raise ValueError("Policy store anchor date must use YYYY-MM-DD.")
+    try:
+        anchor_date = date.fromisoformat(raw_date)
+    except ValueError as error:
+        raise ValueError("Policy store anchor date must use YYYY-MM-DD.") from error
+    if anchor_date.isoformat() != raw_date:
+        raise ValueError("Policy store anchor date must use canonical YYYY-MM-DD format.")
+    with _store_lock(root):
+        expected = _anchor_for_date(root, anchor_date, keyring)
+    if expected != anchor:
+        raise ValueError("Policy store does not match the externally retained daily anchor.")
+    return {"schema_version": "0.1", "valid": True, "anchor_date": raw_date,
+            "event_count": anchor["event_count"], "event_hash": anchor["event_hash"],
+            "anchor_hash": anchor["anchor_hash"]}
 
 
 def install_publication(root: Path, artifact: dict[str, Any], keyring: object) -> dict[str, Any]:

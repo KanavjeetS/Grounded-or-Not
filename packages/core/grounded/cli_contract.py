@@ -47,6 +47,8 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "activate-publication": {"success": 0, "invalid_input": 2},
     "inspect-policy-store": {"success": 0, "invalid_input": 2},
     "backup-policy-store": {"success": 0, "invalid_input": 2},
+    "anchor-policy-store": {"success": 0, "invalid_input": 2},
+    "verify-policy-store-anchor": {"success": 0, "invalid_input": 2},
     "restore-policy-store": {"success": 0, "invalid_input": 2},
     "verify-policy-store-backup": {"success": 0, "invalid_input": 2},
     "resolve-publication": {"success": 0, "invalid_input": 2},

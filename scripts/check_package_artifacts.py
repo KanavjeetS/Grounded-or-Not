@@ -25,6 +25,7 @@ REQUIRED_FILES = {
     "grounded/policy-publication-v1.0.schema.json",
     "grounded/policy-publication-v1.1.schema.json",
     "grounded/policy-store-backup.schema.json",
+    "grounded/policy-store-anchor.schema.json",
     "grounded/review-adjudication.schema.json",
     "grounded/review-dataset.schema.json",
     "grounded/policy-test-run.schema.json",
@@ -80,6 +81,7 @@ def main() -> int:
             legacy_policy_publication_schema_bytes = wheel.read("grounded/policy-publication-v1.0.schema.json")
             legacy_v11_policy_publication_schema_bytes = wheel.read("grounded/policy-publication-v1.1.schema.json")
             policy_store_backup_schema_bytes = wheel.read("grounded/policy-store-backup.schema.json")
+            policy_store_anchor_schema_bytes = wheel.read("grounded/policy-store-anchor.schema.json")
             review_adjudication_schema_bytes = wheel.read("grounded/review-adjudication.schema.json")
             review_dataset_schema_bytes = wheel.read("grounded/review-dataset.schema.json")
             policy_test_run_schema_bytes = wheel.read("grounded/policy-test-run.schema.json")
@@ -205,6 +207,7 @@ def main() -> int:
     legacy_policy_publication_schema = json.loads(legacy_policy_publication_schema_bytes)
     legacy_v11_policy_publication_schema = json.loads(legacy_v11_policy_publication_schema_bytes)
     policy_store_backup_schema = json.loads(policy_store_backup_schema_bytes)
+    policy_store_anchor_schema = json.loads(policy_store_anchor_schema_bytes)
     review_adjudication_schema = json.loads(review_adjudication_schema_bytes)
     review_dataset_schema = json.loads(review_dataset_schema_bytes)
     policy_test_run_schema = json.loads(policy_test_run_schema_bytes)
@@ -219,6 +222,7 @@ def main() -> int:
     Draft202012Validator.check_schema(legacy_policy_publication_schema)
     Draft202012Validator.check_schema(legacy_v11_policy_publication_schema)
     Draft202012Validator.check_schema(policy_store_backup_schema)
+    Draft202012Validator.check_schema(policy_store_anchor_schema)
     Draft202012Validator.check_schema(review_adjudication_schema)
     Draft202012Validator.check_schema(review_dataset_schema)
     Draft202012Validator.check_schema(policy_test_run_schema)
@@ -235,6 +239,7 @@ def main() -> int:
     repository_legacy_policy_publication_schema = (ROOT / "schemas" / "policy-publication-v1.0.schema.json").read_bytes()
     repository_legacy_v11_policy_publication_schema = (ROOT / "schemas" / "policy-publication-v1.1.schema.json").read_bytes()
     repository_policy_store_backup_schema = (ROOT / "schemas" / "policy-store-backup.schema.json").read_bytes()
+    repository_policy_store_anchor_schema = (ROOT / "schemas" / "policy-store-anchor.schema.json").read_bytes()
     repository_review_adjudication_schema = (ROOT / "schemas" / "review-adjudication.schema.json").read_bytes()
     repository_review_dataset_schema = (ROOT / "schemas" / "review-dataset.schema.json").read_bytes()
     repository_policy_test_run_schema = (ROOT / "schemas" / "policy-test-run.schema.json").read_bytes()
@@ -287,6 +292,11 @@ def main() -> int:
     if (policy_store_backup_schema_bytes != repository_policy_store_backup_schema
             or policy_store_backup_schema_bytes != packaged_policy_store_backup_schema):
         print("The packaged policy store backup schema differs from the shared or core package contract.", file=sys.stderr)
+        return 1
+    packaged_policy_store_anchor_schema = (ROOT / "packages" / "core" / "grounded" / "policy-store-anchor.schema.json").read_bytes()
+    if (policy_store_anchor_schema_bytes != repository_policy_store_anchor_schema
+            or policy_store_anchor_schema_bytes != packaged_policy_store_anchor_schema):
+        print("The packaged policy store anchor schema differs from the shared or core package contract.", file=sys.stderr)
         return 1
     packaged_review_adjudication_schema = (ROOT / "packages" / "core" / "grounded" / "review-adjudication.schema.json").read_bytes()
     if (review_adjudication_schema_bytes != repository_review_adjudication_schema
