@@ -69,7 +69,7 @@ export type Claim = {
       counterexample: {
         [k: string]: unknown;
       } | null;
-      status: "CONTAINED";
+      status: "CONTAINED" | "COUNTEREXAMPLE";
       [k: string]: unknown;
     };
     [k: string]: unknown;

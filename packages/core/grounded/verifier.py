@@ -27,7 +27,7 @@ from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import extract_context_references, guard_segmentation
 from grounded.slot_validation import compare_durations
 
-PIPELINE_VERSION = "0.32.0-context-aware-exact-evidence"
+PIPELINE_VERSION = "0.33.0-exact-duration-conflicts"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -51,7 +51,7 @@ def _exact_policy_echo(claim: str, paragraphs: list[dict[str, Any]]) -> dict[str
 def _duration_subset_policy_match(
     claim: str, paragraphs: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], dict[str, Any]] | None:
-    """Bind an affirmative duration claim to the sole policy paragraph by exact remainder."""
+    """Compare duration claims against a sole paragraph with an exact text remainder."""
     if len(paragraphs) != 1:
         return None
     paragraph = paragraphs[0]["text"]
@@ -93,7 +93,7 @@ def _duration_subset_policy_match(
         return value
 
     comparison = compare_durations(predicate(claim_slot), predicate(policy_slot))
-    if comparison["status"] != "CONTAINED":
+    if comparison["status"] not in {"CONTAINED", "COUNTEREXAMPLE"}:
         return None
     return paragraphs[0], comparison
 
@@ -225,12 +225,18 @@ def verify(answer: str, policy: str, question: str = "", *,
                 and claim_kind == "factual_candidate"):
             duration_match = _duration_subset_policy_match(text, paragraphs)
             if duration_match is not None:
-                duration_policy, _ = duration_match
-                claim["verdict"] = "SUPPORTED"
-                claim["decided_by"] = "exact_duration_subset_v1"
+                duration_policy, comparison = duration_match
+                if comparison["status"] == "CONTAINED":
+                    claim["verdict"] = "SUPPORTED"
+                    claim["decided_by"] = "exact_duration_subset_v1"
+                    duration_rule = "duration_predicate_containment"
+                else:
+                    claim["verdict"] = "CONTRADICTED"
+                    claim["decided_by"] = "exact_duration_conflict_v1"
+                    duration_rule = "duration_predicate_counterexample"
                 claim["rule_trace"] = {
-                    "rules": ["exact_remainder_match", "duration_predicate_containment"],
-                    "duration_comparison": duration_match[1],
+                    "rules": ["exact_remainder_match", duration_rule],
+                    "duration_comparison": comparison,
                 }
                 claim["evidence"] = [{
                     "clause": policy_reference(paragraphs.index(duration_policy) + 1, duration_policy),

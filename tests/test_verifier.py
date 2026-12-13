@@ -61,6 +61,38 @@ def test_duration_subset_can_be_supported_with_question_context_and_conversation
     assert claim["rule_trace"]["duration_comparison"]["status"] == "CONTAINED"
 
 
+def test_exact_duration_conflict_is_contradicted_with_policy_counterexample():
+    report = verify(
+        "Returns are allowed within 30 days of delivery.",
+        "Returns are allowed within 14 days of delivery.",
+    )
+
+    claim, = report["claims"]
+    assert claim["verdict"] == "CONTRADICTED"
+    assert claim["decided_by"] == "exact_duration_conflict_v1"
+    assert claim["rule_trace"]["rules"] == [
+        "exact_remainder_match", "duration_predicate_counterexample",
+    ]
+    assert claim["rule_trace"]["duration_comparison"]["status"] == "COUNTEREXAMPLE"
+    assert claim["rule_trace"]["duration_comparison"]["counterexample"] == {
+        "value": 15, "unit": "calendar_day", "anchor": "delivery",
+    }
+    assert claim["evidence"][0]["text"] == "Returns are allowed within 14 days of delivery."
+    assert report["answer_verdict"] == "POLICY_VIOLATION"
+
+
+def test_cli_explains_exact_duration_conflict(tmp_path):
+    policy, answer = tmp_path / "policy.txt", tmp_path / "answer.txt"
+    policy.write_text("Returns are allowed within 14 days of delivery.", encoding="utf-8")
+    answer.write_text("Returns are allowed within 30 days of delivery.", encoding="utf-8")
+
+    result = CliRunner().invoke(app, ["check", "--policy", str(policy), "--answer", str(answer), "--format", "table"])
+
+    assert result.exit_code == 20
+    assert "Duration rule trace (counterexample)" in result.stdout
+    assert '"value": 15' in result.stdout
+
+
 def test_tier_a_decomposes_shared_subject_predicates_without_losing_source_spans():
     answer = "The company offers free shipping and accepts returns."
     report = verify(
