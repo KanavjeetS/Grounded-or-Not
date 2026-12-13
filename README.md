@@ -277,6 +277,8 @@ In a second terminal, run `cd apps/dashboard` and `npm run dev`. Vite proxies re
 
 Docker Compose builds a locked API image and the static dashboard, then serves both from one local origin:
 
+The dashboard's NGINX server sets a Content Security Policy that blocks plugins and third-party scripts, limits styles and fonts to the app and the Google Fonts hosts used by the stylesheet, and allows same-origin or HTTPS connections for API and OIDC endpoints. It also disables camera, microphone, and geolocation access. Review these headers when adding a browser integration or changing the identity provider.
+
 ```powershell
 Copy-Item .env.example .env
 docker compose up --build -d
