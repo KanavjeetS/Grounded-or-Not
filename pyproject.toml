@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "grounded-or-not"
 version = "0.1.0"
 description = "Conservative policy checks for customer-support AI answers."
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 keywords = ["policy-verification", "customer-support", "ai-safety", "cli"]
 classifiers = [

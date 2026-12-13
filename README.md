@@ -1,6 +1,6 @@
 # Grounded or Not
 
-Grounded or Not is a policy verification project for customer support AI. This repository contains an early CLI, local API, dashboard, draft-policy tools, and experimental model diagnostics. The live verifier routes factual claims to review; only exact standalone greetings, empathy, and procedural phrases from a small allowlist are currently marked non-checkworthy. The production roadmap and release gates are in [BUILD_PLAN.md](BUILD_PLAN.md).
+Grounded or Not is a policy verification project for customer support AI. This repository contains an early CLI, local API, dashboard, draft-policy tools, and experimental model diagnostics. The live verifier routes factual claims to review; only exact standalone greetings, empathy, and procedural phrases from a small allowlist are currently marked non-checkworthy. Repository and CLI code is licensed under Apache-2.0; optional model artifacts retain their documented upstream licenses. The production roadmap and release gates are in [BUILD_PLAN.md](BUILD_PLAN.md).
 
 ## Review the project in five minutes
 
@@ -46,7 +46,7 @@ Evaluation suites and gate files use a safe YAML loader in both the CLI and loca
 
 ## Releasing the CLI
 
-Installable CLI release assets are built and attached to GitHub Releases by a version-matched workflow. A project license decision and root license text are required before that workflow will publish assets; see [the release guide](docs/releasing.md).
+Installable CLI release assets are built and attached to GitHub Releases by a version-matched workflow. The package license is declared as Apache-2.0; see [the release guide](docs/releasing.md) for release steps and model-license notes.
 
 ## API SDK clients
 

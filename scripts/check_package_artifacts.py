@@ -1,4 +1,4 @@
-"""Build the wheel and verify the public CLI contract and Python SDK ship inside it."""
+"""Build package artifacts and verify their CLI contract, license, and SDK contents."""
 
 import json
 import os
@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
@@ -50,7 +51,7 @@ def main() -> int:
         return 1
     with TemporaryDirectory(prefix="grounded-wheel-") as destination:
         result = subprocess.run(
-            [uv, "build", "--wheel", "--out-dir", destination],
+            [uv, "build", "--sdist", "--wheel", "--out-dir", destination],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -63,6 +64,22 @@ def main() -> int:
         wheels = list(Path(destination).glob("*.whl"))
         if len(wheels) != 1:
             print(f"Expected one wheel, found {len(wheels)}.", file=sys.stderr)
+            return 1
+        sdists = list(Path(destination).glob("*.tar.gz"))
+        if len(sdists) != 1:
+            print(f"Expected one source distribution, found {len(sdists)}.", file=sys.stderr)
+            return 1
+        try:
+            with tarfile.open(sdists[0], "r:gz") as archive:
+                license_members = [member for member in archive.getmembers()
+                                   if member.isfile() and Path(member.name).name == "LICENSE"]
+                if len(license_members) != 1:
+                    raise ValueError("Source distribution must include exactly one LICENSE file.")
+                license_stream = archive.extractfile(license_members[0])
+                if license_stream is None or license_stream.read() != (ROOT / "LICENSE").read_bytes():
+                    raise ValueError("Source distribution LICENSE differs from the repository license text.")
+        except (OSError, tarfile.TarError, ValueError) as error:
+            print(f"Source distribution license validation failed: {error}", file=sys.stderr)
             return 1
         with ZipFile(wheels[0]) as wheel:
             names = set(wheel.namelist())
@@ -91,6 +108,12 @@ def main() -> int:
                 print(f"Expected one wheel metadata file, found {len(metadata_paths)}.", file=sys.stderr)
                 return 1
             metadata = wheel.read(metadata_paths[0]).decode("utf-8")
+            license_paths = [name for name in names
+                             if name.endswith(".dist-info/licenses/LICENSE")]
+            if (len(license_paths) != 1 or
+                    wheel.read(license_paths[0]) != (ROOT / "LICENSE").read_bytes()):
+                print("Wheel must package the repository's Apache-2.0 license text.", file=sys.stderr)
+                return 1
             entry_points_paths = [name for name in names if name.endswith(".dist-info/entry_points.txt")]
             if len(entry_points_paths) != 1:
                 print(f"Expected one wheel entry-points file, found {len(entry_points_paths)}.", file=sys.stderr)
@@ -186,6 +209,8 @@ def main() -> int:
             return 1
 
     required_metadata = (
+        "License-Expression: Apache-2.0",
+        "License-File: LICENSE",
         f"Summary: {EXPECTED_SUMMARY}",
         "Description-Content-Type: text/markdown",
         f"Project-URL: Repository, {REPOSITORY_URL}",
