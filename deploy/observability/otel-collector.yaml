@@ -16,8 +16,9 @@ processors:
 exporters:
   prometheus:
     endpoint: 0.0.0.0:9464
-    resource_to_telemetry_conversion:
-      enabled: true
+    resource_constant_labels:
+      included: [service.name]
+    translation_strategy: UnderscoreEscapingWithSuffixes
 
 service:
   pipelines:
