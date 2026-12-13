@@ -189,6 +189,22 @@ def test_compile_cli_accepts_explicit_pdf_ocr_language(tmp_path):
     assert validate_draft_snapshot(json.loads(output.read_text(encoding="utf-8")))
 
 
+def test_compile_cli_rejects_invalid_pdf_ocr_language(tmp_path):
+    policies = tmp_path / "policies"
+    policies.mkdir()
+    (policies / "policy.txt").write_text("Refunds within 14 days.", encoding="utf-8")
+    output = tmp_path / "snapshot.json"
+
+    result = CliRunner().invoke(app, [
+        "compile", str(policies), "--no-rules", "--pdf-ocr-language", "english",
+        "--out", str(output),
+    ])
+
+    assert result.exit_code == 2
+    assert "BCP-47 tag prefixed with iso:" in result.output
+    assert not output.exists()
+
+
 def test_pdf_compiles_with_page_mapped_evidence_and_stable_identity(tmp_path):
     source = tmp_path / "policy.pdf"
     make_pdf(source, ["Refunds within 14 days.", "Clearance is final sale."])
