@@ -11,6 +11,6 @@ The project license is intentionally undecided. Before creating a release, choos
 1. Update `project.version` in `pyproject.toml`, regenerate `uv.lock` with `uv lock`, and merge the release commit to `main`. The workflow rejects tags outside `main` and waits for successful CI, CodeQL, and secret-scan runs for the tagged commit.
 2. Create an annotated Git tag whose name is exactly `v<project.version>` and push it.
 3. Create and publish a GitHub Release for that existing tag. Publishing triggers `.github/workflows/release-cli.yml`; a tag/version mismatch or missing license stops publication.
-4. Confirm the release contains one `.whl`, one `.tar.gz` source distribution, and `SHA256SUMS`. In the download directory, run `sha256sum --check SHA256SUMS`; verify an artifact with `gh attestation verify <downloaded-artifact> --repo KanavjeetS/Grounded-or-Not`.
+4. Confirm the release contains one `.whl`, one `.tar.gz` source distribution, and `SHA256SUMS`. In the download directory, run `sha256sum --check SHA256SUMS`; the workflow verifies provenance against this repository's release workflow and the exact tag ref before upload.
 
 The upload does not overwrite existing release assets. If an upload is interrupted, inspect and remove only the incomplete assets in the GitHub release before rerunning the workflow. This workflow does not publish to PyPI. Container image publishing remains in [the signed image release workflow](../.github/workflows/release-images.yml).

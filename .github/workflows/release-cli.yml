@@ -138,7 +138,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           while read -r _digest artifact; do
-            gh attestation verify "dist/$artifact" --repo "$GITHUB_REPOSITORY"
+            gh attestation verify "dist/$artifact" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-cli.yml" \
+              --source-ref "refs/tags/$RELEASE_TAG"
           done < dist/SHA256SUMS
 
       - name: Upload CLI release assets
