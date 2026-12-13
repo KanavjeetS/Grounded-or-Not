@@ -148,6 +148,7 @@ export default function PolicyPublication() {
   const [compileFiles, setCompileFiles] = useState<File[]>([]);
   const [compileMetadata, setCompileMetadata] = useState('');
   const [pdfParser, setPdfParser] = useState<'pypdf' | 'docling'>('pypdf');
+  const [pdfOcrLanguage, setPdfOcrLanguage] = useState('iso:en');
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const readIds = useRef(new Map<string, number>());
@@ -204,6 +205,7 @@ export default function PolicyPublication() {
     const body = new FormData();
     compileFiles.forEach(file => body.append('files', file));
     body.append('pdf_parser', pdfParser);
+    body.append('pdf_ocr_language', pdfOcrLanguage);
     if (compileMetadata.trim()) body.append('metadata_json', compileMetadata);
     try {
       const response = await apiFetch('/v1/policy/compile', { method: 'POST', body });
@@ -953,6 +955,12 @@ export default function PolicyPublication() {
                   <option value="pypdf">Embedded text (pypdf)</option><option value="docling">Local OCR and layout (Docling)</option>
                 </select>
               </div>
+              {pdfParser === 'docling' && <div className="guided-rule-field">
+                <label htmlFor="policy-pdf-ocr-language">OCR LANGUAGE</label>
+                <input id="policy-pdf-ocr-language" value={pdfOcrLanguage} maxLength={64} autoCapitalize="off" spellCheck={false}
+                  onChange={event => setPdfOcrLanguage(event.target.value)} placeholder="iso:en" />
+                <p className="sub">One BCP-47 language tag, such as <code>iso:en</code> or <code>iso:fr</code>. The engine and language are recorded in the draft snapshot.</p>
+              </div>}
               <div className="guided-rule-field"><span>UPLOAD</span><button type="button" disabled={!compileFiles.length || compileBusy || busy}
                 onClick={() => void compileUploadedFiles()}>{compileBusy ? 'Compiling…' : `Compile ${compileFiles.length || ''} source files`}</button></div>
             </div>

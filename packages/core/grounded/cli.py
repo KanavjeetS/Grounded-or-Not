@@ -563,6 +563,7 @@ def compile_policy(
                                   help="JSON manifest with ownership, effective dates, and precedence for every source."),
     no_rules: bool = typer.Option(False, "--no-rules", help="Create an unapproved draft without extracted rules."),
     pdf_parser: str = typer.Option("pypdf", "--pdf-parser", help="PDF parser: pypdf or docling (local OCR and layout extraction)."),
+    pdf_ocr_language: str = typer.Option("iso:en", "--pdf-ocr-language", help="Single OCR language as a BCP-47 tag prefixed with iso:, for example iso:en or iso:fr."),
     pdf_fallback: str = typer.Option("none", "--pdf-fallback", help="Optional Docling fallback: none or granite_docling; runs for textless pages or tables with 8+ rows, 4+ columns, or merged cells."),
     docling_artifacts: Path = typer.Option(None, "--docling-artifacts", exists=True, file_okay=False, readable=True,
                                            help="Pre-fetched local Docling model artifacts directory."),
@@ -577,7 +578,7 @@ def compile_policy(
             raise ValueError("Policy metadata manifest root must be a JSON object.")
         snapshot = compile_text_policies(directory, include_pdf=True, metadata=metadata_manifest,
                                          pdf_parser=pdf_parser, docling_artifacts=docling_artifacts,
-                                         pdf_fallback=pdf_fallback)
+                                         pdf_fallback=pdf_fallback, pdf_ocr_language=pdf_ocr_language)
         output = (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         create_new_file_atomic(out, output)
     except (OSError, UnicodeError, ValueError, RuntimeError) as error:
@@ -594,6 +595,7 @@ def compile_s3_policy(
                                   help="Local JSON manifest keyed by paths relative to the S3 prefix."),
     no_rules: bool = typer.Option(False, "--no-rules", help="Create an unapproved draft without extracted rules."),
     pdf_parser: str = typer.Option("pypdf", "--pdf-parser", help="PDF parser: pypdf or docling (local OCR and layout extraction)."),
+    pdf_ocr_language: str = typer.Option("iso:en", "--pdf-ocr-language", help="Single OCR language as a BCP-47 tag prefixed with iso:, for example iso:en or iso:fr."),
     pdf_fallback: str = typer.Option("none", "--pdf-fallback", help="Optional Docling fallback: none or granite_docling."),
     docling_artifacts: Path = typer.Option(None, "--docling-artifacts", exists=True, file_okay=False, readable=True,
                                            help="Pre-fetched local Docling model artifacts directory."),
@@ -611,7 +613,8 @@ def compile_s3_policy(
             source_connector = download_policy_sources(source, source_directory)
             snapshot = compile_text_policies(source_directory, include_pdf=True, metadata=metadata_manifest,
                                              pdf_parser=pdf_parser, docling_artifacts=docling_artifacts,
-                                             pdf_fallback=pdf_fallback, source_connector=source_connector)
+                                             pdf_fallback=pdf_fallback, source_connector=source_connector,
+                                             pdf_ocr_language=pdf_ocr_language)
             output = (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
             create_new_file_atomic(out, output)
     except (OSError, UnicodeError, ValueError, RuntimeError) as error:
@@ -629,6 +632,7 @@ def compile_zendesk_policy(
                                   help="Local JSON manifest keyed by articles/<article-id>.html."),
     no_rules: bool = typer.Option(False, "--no-rules", help="Create an unapproved draft without extracted rules."),
     pdf_parser: str = typer.Option("pypdf", "--pdf-parser", help="PDF parser: pypdf or docling (local OCR and layout extraction)."),
+    pdf_ocr_language: str = typer.Option("iso:en", "--pdf-ocr-language", help="Single OCR language as a BCP-47 tag prefixed with iso:, for example iso:en or iso:fr."),
     pdf_fallback: str = typer.Option("none", "--pdf-fallback", help="Optional Docling fallback: none or granite_docling."),
     docling_artifacts: Path = typer.Option(None, "--docling-artifacts", exists=True, file_okay=False, readable=True,
                                            help="Pre-fetched local Docling model artifacts directory."),
@@ -652,7 +656,8 @@ def compile_zendesk_policy(
             )
             snapshot = compile_text_policies(source_directory, include_pdf=True, metadata=metadata_manifest,
                                              pdf_parser=pdf_parser, docling_artifacts=docling_artifacts,
-                                             pdf_fallback=pdf_fallback, source_connector=source_connector)
+                                             pdf_fallback=pdf_fallback, source_connector=source_connector,
+                                             pdf_ocr_language=pdf_ocr_language)
             output = (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
             create_new_file_atomic(out, output)
     except (OSError, UnicodeError, ValueError, RuntimeError) as error:
@@ -669,6 +674,7 @@ def compile_freshdesk_policy(
                                   help="Local JSON manifest keyed by articles/<article-id>.html."),
     no_rules: bool = typer.Option(False, "--no-rules", help="Create an unapproved draft without extracted rules."),
     pdf_parser: str = typer.Option("pypdf", "--pdf-parser", help="PDF parser: pypdf or docling (local OCR and layout extraction)."),
+    pdf_ocr_language: str = typer.Option("iso:en", "--pdf-ocr-language", help="Single OCR language as a BCP-47 tag prefixed with iso:, for example iso:en or iso:fr."),
     pdf_fallback: str = typer.Option("none", "--pdf-fallback", help="Optional Docling fallback: none or granite_docling."),
     docling_artifacts: Path = typer.Option(None, "--docling-artifacts", exists=True, file_okay=False, readable=True,
                                            help="Pre-fetched local Docling model artifacts directory."),
@@ -687,7 +693,8 @@ def compile_freshdesk_policy(
             source_connector = download_freshdesk_articles(subdomain, api_key, source_directory)
             snapshot = compile_text_policies(source_directory, include_pdf=True, metadata=metadata_manifest,
                                              pdf_parser=pdf_parser, docling_artifacts=docling_artifacts,
-                                             pdf_fallback=pdf_fallback, source_connector=source_connector)
+                                             pdf_fallback=pdf_fallback, source_connector=source_connector,
+                                             pdf_ocr_language=pdf_ocr_language)
             output = (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
             create_new_file_atomic(out, output)
     except (OSError, UnicodeError, ValueError, RuntimeError) as error:

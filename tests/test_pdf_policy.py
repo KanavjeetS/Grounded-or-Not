@@ -39,6 +39,10 @@ def test_docling_converter_pins_layout_revision():
         def PdfPipelineOptions():
             return options
 
+        @staticmethod
+        def RapidOcrOptions(**kwargs):
+            return SimpleNamespace(**kwargs, model_size="small")
+
     class Converter:
         def __init__(self, **kwargs):
             self.kwargs = kwargs
@@ -56,6 +60,8 @@ def test_docling_converter_pins_layout_revision():
     assert converter.kwargs["format_options"]["pdf"]["pipeline_options"] is options
     assert options.do_ocr and options.do_table_structure
     assert options.enable_remote_services is False
+    assert options.ocr_options.backend == "torch"
+    assert options.ocr_options.lang == ["iso:en"]
 
 
 def test_docling_converter_rejects_unexpected_layout_model():
@@ -68,6 +74,10 @@ def test_docling_converter_rejects_unexpected_layout_model():
         def PdfPipelineOptions():
             return options
 
+        @staticmethod
+        def RapidOcrOptions(**kwargs):
+            return SimpleNamespace(**kwargs, model_size="small")
+
     with pytest.raises(RuntimeError, match="unexpected model"):
         _new_converter(
             SimpleNamespace(PDF="pdf"), SimpleNamespace(), PipelineOptions,
@@ -75,26 +85,81 @@ def test_docling_converter_rejects_unexpected_layout_model():
         )
 
 
+def test_docling_ocr_provenance_hashes_resolved_model_files(tmp_path, monkeypatch):
+    import grounded.docling_ingest as docling_ingest
+
+    model_file = tmp_path / "english-recognition.pth"
+    model_file.write_bytes(b"synthetic OCR weights")
+    options = SimpleNamespace(backend="torch", lang=["iso:en-Latn"], model_size="small")
+    reader = SimpleNamespace(cfg=SimpleNamespace(Global=SimpleNamespace(model_root_dir=str(tmp_path))))
+
+    class RapidOcrModel:
+        def __init__(self):
+            self.options = options
+            self.reader = reader
+
+        @staticmethod
+        def resolve_ocr_languages():
+            return ["en"]
+
+    ocr_model = RapidOcrModel()
+    converter = SimpleNamespace(initialized_pipelines={"pdf": SimpleNamespace(ocr_model=ocr_model)})
+    model_version = SimpleNamespace(value="PP-OCRv6")
+    rapidocr_module = SimpleNamespace(
+        _backend_to_engine_type=lambda backend: backend,
+        _ppocr_version_for_code=lambda language, backend: model_version,
+        _rapidocr_artifacts=lambda *args, **kwargs: {
+            "rec": SimpleNamespace(files={model_file: "https://example.invalid/weights"}),
+        },
+    )
+    monkeypatch.setattr(docling_ingest, "import_module", lambda name: rapidocr_module)
+    monkeypatch.setattr(docling_ingest, "version", lambda package: "3.10.1")
+
+    result = docling_ingest._ocr_provenance(converter, None)
+
+    assert result["engine"] == "rapidocr"
+    assert result["backend"] == "torch"
+    assert result["language_code"] == "en"
+    assert result["artifact_status"] == "complete"
+    assert result["expected_model_artifact_count"] == 1
+    assert result["model_artifacts"] == [{
+        "filename": model_file.name,
+        "sha256": sha256(b"synthetic OCR weights").hexdigest(),
+        "size_bytes": len(b"synthetic OCR weights"),
+    }]
+
+
 def test_docling_snapshot_records_and_validates_model_pins(tmp_path, monkeypatch):
     import grounded.docling_ingest as docling_ingest
 
     source = tmp_path / "policy.pdf"
     make_pdf(source, ["Refunds within 14 days."])
-    monkeypatch.setattr(docling_ingest, "extract_pdf_pages", lambda *args, **kwargs: (["Refunds within 14 days."], [], False))
+    ocr_provenance = {
+        "engine": "rapidocr", "backend": "torch", "language": "iso:en-Latn",
+        "language_code": "en", "package_version": "3.10.1", "ppocr_version": "PP-OCRv6",
+        "model_size": "small", "artifact_status": "not_loaded",
+        "expected_model_artifact_count": 3, "model_artifacts": [],
+    }
+    monkeypatch.setattr(docling_ingest, "extract_pdf_pages", lambda *args, **kwargs: (["Refunds within 14 days."], [], False, ocr_provenance))
     monkeypatch.setattr(docling_ingest, "docling_version", lambda: "2.157.0")
 
-    snapshot = compile_text_policies(tmp_path, include_pdf=True, pdf_parser="docling")
+    snapshot = compile_text_policies(tmp_path, include_pdf=True, pdf_parser="docling", pdf_ocr_language="iso:en")
     config = snapshot["pdf_parser"]
-    assert snapshot["compiler"] == "docling-pdf-clauses-0.3"
+    assert snapshot["compiler"] == "docling-pdf-clauses-0.4"
     assert config["layout_model_revision"] == "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8"
     assert config["table_model_revision"] == "v2.3.0"
-    assert config["ocr_engine_selector"] == "auto"
+    assert config["ocr_engine"] == "rapidocr"
+    assert config["ocr_backend"] == "torch"
+    assert config["ocr_language"] == "iso:en-Latn"
+    assert config["ocr_artifact_status"] == "not_loaded"
     assert validate_draft_snapshot(snapshot) == snapshot
 
     legacy = json.loads(json.dumps(snapshot))
-    legacy["compiler"] = "docling-pdf-clauses-0.2"
-    for key in ("layout_model", "layout_model_revision", "table_model", "table_model_revision", "ocr_engine_selector"):
+    legacy["compiler"] = "docling-pdf-clauses-0.3"
+    for key in ("ocr_engine", "ocr_backend", "ocr_language", "ocr_language_code", "rapidocr_version", "ocr_model_version", "ocr_model_size",
+                "ocr_artifact_status", "ocr_expected_model_artifact_count", "ocr_model_artifacts"):
         legacy["pdf_parser"].pop(key)
+    legacy["pdf_parser"]["ocr_engine_selector"] = "auto"
     legacy_content = {key: value for key, value in legacy.items() if key != "snapshot_id"}
     import rfc8785
     legacy["snapshot_id"] = "sha256:" + sha256(rfc8785.dumps(legacy_content)).hexdigest()
@@ -107,6 +172,21 @@ def test_docling_snapshot_records_and_validates_model_pins(tmp_path, monkeypatch
     tampered["snapshot_id"] = "sha256:" + sha256(rfc8785.dumps(content)).hexdigest()
     with pytest.raises(ValueError, match="PDF parser configuration"):
         validate_draft_snapshot(tampered)
+
+
+def test_compile_cli_accepts_explicit_pdf_ocr_language(tmp_path):
+    policies = tmp_path / "policies"
+    policies.mkdir()
+    (policies / "policy.txt").write_text("Refunds within 14 days.", encoding="utf-8")
+    output = tmp_path / "snapshot.json"
+
+    result = CliRunner().invoke(app, [
+        "compile", str(policies), "--no-rules", "--pdf-ocr-language", "iso:fr",
+        "--out", str(output),
+    ])
+
+    assert result.exit_code == 0, result.output
+    assert validate_draft_snapshot(json.loads(output.read_text(encoding="utf-8")))
 
 
 def test_pdf_compiles_with_page_mapped_evidence_and_stable_identity(tmp_path):

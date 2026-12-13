@@ -987,6 +987,7 @@ async def _close_policy_uploads(files: list[UploadFile]) -> None:
 async def compile_uploaded_policy(
     files: list[UploadFile] = File(...),
     pdf_parser: str = Form(default="pypdf"),
+    pdf_ocr_language: str = Form(default="iso:en", max_length=64),
     pdf_fallback: str = Form(default="none"),
     metadata_json: str | None = Form(default=None, max_length=_MAX_POLICY_UPLOAD_METADATA_BYTES),
 ) -> dict[str, Any]:
@@ -1000,6 +1001,9 @@ async def compile_uploaded_policy(
     if pdf_fallback != "none" and pdf_parser != "docling":
         await _close_policy_uploads(files)
         raise HTTPException(status_code=422, detail="Granite-Docling fallback requires the Docling PDF parser.")
+    if not re.fullmatch(r"iso:[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*", pdf_ocr_language):
+        await _close_policy_uploads(files)
+        raise HTTPException(status_code=422, detail="PDF OCR language must be a BCP-47 tag prefixed with iso:, such as iso:en.")
     request_limit = configured_max_request_bytes()
     upload_limit = min(_MAX_POLICY_UPLOAD_TOTAL_BYTES, request_limit - 1_048_576)
     if upload_limit <= 0:
@@ -1068,6 +1072,7 @@ async def compile_uploaded_policy(
             snapshot = await asyncio.to_thread(
                 compile_text_policies, directory, include_pdf=True, metadata=metadata,
                 pdf_parser=pdf_parser, pdf_fallback=pdf_fallback, source_connector=source_connector,
+                pdf_ocr_language=pdf_ocr_language,
             )
     except (ImportError, OSError, UnicodeError, ValueError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

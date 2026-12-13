@@ -104,6 +104,32 @@ def test_api_uses_same_core_and_validates_input():
     assert client.post("/v1/verify", json={**payload, "bot_context": ["Retrieved text"]}).status_code == 501
 
 
+def test_policy_compile_api_passes_ocr_language_and_rejects_bad_tags(monkeypatch):
+    captured = {}
+
+    def capture_compile(directory, **kwargs):
+        captured.update(kwargs)
+        return {"status": "draft"}
+
+    monkeypatch.setattr(grounded_api, "compile_text_policies", capture_compile)
+    client = TestClient(app)
+    response = client.post(
+        "/v1/policy/compile",
+        data={"pdf_parser": "docling", "pdf_ocr_language": "iso:fr"},
+        files=[("files", ("policy.txt", b"Policy text.", "text/plain"))],
+    )
+
+    assert response.status_code == 200
+    assert captured["pdf_ocr_language"] == "iso:fr"
+    assert captured["pdf_parser"] == "docling"
+    invalid = client.post(
+        "/v1/policy/compile",
+        data={"pdf_ocr_language": "english"},
+        files=[("files", ("policy.txt", b"Policy text.", "text/plain"))],
+    )
+    assert invalid.status_code == 422
+
+
 @pytest.mark.parametrize("body", [
     '{"policy_set":"Policy text","answer":"safe","answer":"unsafe"}',
     '{"policy_set":"Policy text","answer":"safe","customer_context":{"plan":"basic","plan":"premium"}}',

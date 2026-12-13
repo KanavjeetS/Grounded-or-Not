@@ -6,6 +6,7 @@ small deterministic core can still be installed without its model stack.
 
 from __future__ import annotations
 
+from hashlib import sha256
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -17,6 +18,9 @@ LAYOUT_MODEL = "docling-project/docling-layout-heron"
 LAYOUT_MODEL_REVISION = "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8"
 TABLE_MODEL = "docling-project/docling-models"
 TABLE_MODEL_REVISION = "v2.3.0"
+OCR_ENGINE = "rapidocr"
+OCR_BACKEND = "torch"
+DEFAULT_OCR_LANGUAGE = "iso:en"
 
 
 def docling_version() -> str:
@@ -33,6 +37,7 @@ def _new_converter(
     *,
     artifacts_path: Path | None,
     granite: bool,
+    ocr_language: str = DEFAULT_OCR_LANGUAGE,
 ) -> Any:
     if granite:
         vlm_module = import_module("docling.pipeline.vlm_pipeline")
@@ -58,6 +63,10 @@ def _new_converter(
     options.do_ocr = True
     options.do_table_structure = True
     options.enable_remote_services = False
+    options.ocr_options = pipeline_options.RapidOcrOptions(
+        backend=OCR_BACKEND,
+        lang=[ocr_language],
+    )
     layout_spec = options.layout_options.model_spec
     if layout_spec.repo_id != LAYOUT_MODEL:
         raise RuntimeError("The Docling layout preset resolved to an unexpected model.")
@@ -68,6 +77,88 @@ def _new_converter(
         allowed_formats=[input_format.PDF],
         format_options={input_format.PDF: converter_module.PdfFormatOption(pipeline_options=options)},
     )
+
+
+def _ocr_provenance(converter: Any, artifacts_path: Path | None) -> dict[str, Any]:
+    """Describe the selected OCR engine and hash its resolved model files.
+
+    Docling 2.157 exposes its initialized pipeline cache through
+    ``_get_initialized_pipelines``. The application pins that Docling version;
+    fail closed if the expected pipeline or RapidOCR model shape changes.
+    """
+    get_pipelines = getattr(converter, "_get_initialized_pipelines", None)
+    if callable(get_pipelines):
+        pipelines = get_pipelines().values()
+    else:
+        pipelines = getattr(converter, "initialized_pipelines", {}).values()
+    ocr_models = [getattr(pipeline, "ocr_model", None) for pipeline in pipelines]
+    ocr_model = next((model for model in ocr_models if model is not None), None)
+    if ocr_model is None or type(ocr_model).__name__ != "RapidOcrModel":
+        raise RuntimeError("Docling did not initialize the pinned RapidOCR model.")
+
+    options = getattr(ocr_model, "options", None)
+    if (options is None or getattr(options, "backend", None) != OCR_BACKEND or
+            not isinstance(getattr(options, "lang", None), list) or
+            len(options.lang) != 1):
+        raise RuntimeError("Docling initialized OCR with an unexpected configuration.")
+
+    reader = getattr(ocr_model, "reader", None)
+    reader_config = getattr(reader, "cfg", None)
+    model_root_value = getattr(getattr(reader_config, "Global", None), "model_root_dir", None)
+    if artifacts_path is not None:
+        model_root = artifacts_path / "RapidOcr"
+    elif isinstance(model_root_value, (str, Path)):
+        model_root = Path(model_root_value)
+    else:
+        raise RuntimeError("RapidOCR did not expose its model cache location.")
+
+    try:
+        rapidocr = import_module("docling.models.stages.ocr.rapid_ocr_model")
+        engine = rapidocr._backend_to_engine_type(OCR_BACKEND)
+        language_code = ocr_model.resolve_ocr_languages()[0]
+        model_version = rapidocr._ppocr_version_for_code(language_code, OCR_BACKEND)
+        resolved = rapidocr._rapidocr_artifacts(
+            model_root,
+            engine,
+            model_version,
+            language_code,
+            model_size=options.model_size,
+        )
+    except (AttributeError, ImportError, KeyError, TypeError, ValueError) as error:
+        raise RuntimeError("Unable to resolve the pinned RapidOCR model files.") from error
+
+    files = sorted(
+        {path for artifact in resolved.values() for path in artifact.files},
+        key=lambda path: path.name,
+    )
+    present: list[dict[str, Any]] = []
+    for path in files:
+        if not path.is_file():
+            continue
+        digest = sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        present.append({"filename": path.name, "sha256": digest.hexdigest(), "size_bytes": path.stat().st_size})
+
+    if len(present) == len(files):
+        artifact_status = "complete"
+    elif not present:
+        artifact_status = "not_loaded"
+    else:
+        artifact_status = "partial"
+    return {
+        "engine": OCR_ENGINE,
+        "backend": OCR_BACKEND,
+        "language": options.lang[0],
+        "language_code": language_code,
+        "package_version": version("rapidocr"),
+        "ppocr_version": model_version.value,
+        "model_size": options.model_size,
+        "artifact_status": artifact_status,
+        "expected_model_artifact_count": len(files),
+        "model_artifacts": present,
+    }
 
 
 def _source_scan_candidates(source: Path) -> list[int]:
@@ -141,7 +232,8 @@ def _export_pages(document: Any) -> tuple[list[str], list[dict[str, Any]]]:
 
 def extract_pdf_pages(
     source: Path, *, artifacts_path: Path | None = None, granite_fallback: bool = False,
-) -> tuple[list[str], list[dict[str, Any]], bool]:
+    ocr_language: str = DEFAULT_OCR_LANGUAGE,
+) -> tuple[list[str], list[dict[str, Any]], bool, dict[str, Any]]:
     """Convert a PDF locally and export page text with item source regions.
 
     Table structure and local OCR are enabled explicitly. Remote services stay
@@ -160,8 +252,10 @@ def extract_pdf_pages(
 
     input_format = base_models.InputFormat
     converter = _new_converter(input_format, converter_module, pipeline_options,
-                               artifacts_path=artifacts_path, granite=False)
+                               artifacts_path=artifacts_path, granite=False,
+                               ocr_language=ocr_language)
     document: Any = converter.convert(source).document
+    ocr_provenance = _ocr_provenance(converter, artifacts_path)
     scan_candidates = _source_scan_candidates(source) if granite_fallback else []
     complex_tables = _complex_table_pages(document) if granite_fallback else []
     used_granite = bool(scan_candidates or complex_tables)
@@ -173,4 +267,4 @@ def extract_pdf_pages(
             raise RuntimeError("Granite-Docling fallback is unavailable in this Docling installation.") from error
         document = converter.convert(source).document
     pages, regions = _export_pages(document)
-    return pages, regions, used_granite
+    return pages, regions, used_granite, ocr_provenance
