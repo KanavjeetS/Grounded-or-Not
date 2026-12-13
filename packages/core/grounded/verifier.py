@@ -142,8 +142,9 @@ def verify(answer: str, policy: str, question: str = "", *,
     if policy_clause_ids is not None and (
         len(policy_clause_ids) != len(paragraphs)
         or any(not isinstance(clause_id, str) or not clause_id.strip() for clause_id in policy_clause_ids)
+        or len(policy_clause_ids) != len(set(policy_clause_ids))
     ):
-        raise ValueError("Policy clause IDs must provide one nonempty citation for each policy paragraph.")
+        raise ValueError("Policy clause IDs must provide one unique nonempty citation for each policy paragraph.")
 
     def policy_reference(index: int, paragraph: dict[str, Any]) -> str:
         clause_id = policy_clause_ids[index - 1] if policy_clause_ids is not None else f"inline-policy/{index}"

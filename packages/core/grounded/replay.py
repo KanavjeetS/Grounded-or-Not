@@ -33,8 +33,9 @@ def validate_replay_inputs(
     if policy_clause_ids is not None and (
         not isinstance(policy_clause_ids, list)
         or any(not isinstance(clause_id, str) or not clause_id.strip() for clause_id in policy_clause_ids)
+        or len(policy_clause_ids) != len(set(policy_clause_ids))
     ):
-        raise ValueError("Replay policy_clause_ids must be an array of nonempty strings.")
+        raise ValueError("Replay policy_clause_ids must be an array of unique nonempty strings.")
     contract_request = {
         key: value for key, value in request.items() if key not in {"policy", "policy_clause_ids"}
     }
