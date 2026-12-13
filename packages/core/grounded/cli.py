@@ -1084,7 +1084,7 @@ def verify_stored_policy_anchor(
 ) -> None:
     """Verify an externally retained daily ledger checkpoint against local history."""
     try:
-        anchor_data = json.loads(download_policy_backup(
+        anchor_data = load_json(download_policy_backup(
             anchor, max_bytes=65_536, label="Policy store anchor",
         )) if anchor.startswith("s3://") else _read_json(Path(anchor))
         result = verify_policy_store_anchor(store, anchor_data, _read_json(keyring))
@@ -1103,7 +1103,7 @@ def restore_stored_policies(
     """Restore a verified backup atomically into a new local policy store."""
     try:
         if backup.startswith("s3://"):
-            backup_data = json.loads(download_policy_backup(backup))
+            backup_data = load_json(download_policy_backup(backup))
         else:
             backup_data = _read_json(Path(backup))
         result = restore_policy_store(store, backup_data, _read_json(keyring))
@@ -1121,7 +1121,7 @@ def verify_stored_policy_backup(
     """Verify a backup by exercising the full restore path in a temporary store."""
     try:
         if backup.startswith("s3://"):
-            backup_data = json.loads(download_policy_backup(backup))
+            backup_data = load_json(download_policy_backup(backup))
         else:
             backup_data = _read_json(Path(backup))
         result = verify_policy_store_backup(backup_data, _read_json(keyring))
