@@ -17,6 +17,8 @@ from grounded.policy import compile_text_policies, validate_draft_snapshot
          {"external_id": "42", "updated_at": "2026-01-01T00:00:00Z"}),
         ("freshdesk", {"subdomain": "acme"},
          {"external_id": "42", "updated_at": "2026-01-01T00:00:00Z", "category_id": 7, "folder_id": 9}),
+        ("intercom", {"api_version": "2.18"},
+         {"external_id": "42", "updated_at": "2026-01-01T00:00:00Z", "parent_ids": [7, 9]}),
         ("dashboard_upload", {}, {"original_name": "policy.txt"}),
     ],
 )

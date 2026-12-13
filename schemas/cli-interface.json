@@ -1,5 +1,5 @@
 {
-  "spec_version": "1.11.0",
+  "spec_version": "1.12.0",
   "program": "grounded",
   "global_parameters": [
     {
@@ -1932,6 +1932,141 @@
           "help": "Freshdesk subdomain, for example acme in acme.freshdesk.com.",
           "default": null
         },
+        {
+          "name": "out",
+          "kind": "option",
+          "flags": [
+            "--out"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "New snapshot JSON file.",
+          "constraints": {
+            "path": {
+              "exists": false,
+              "file_okay": true,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "kind": "option",
+          "flags": [
+            "--metadata"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Local JSON manifest keyed by articles/<article-id>.html.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "no_rules",
+          "kind": "option",
+          "flags": [
+            "--no-rules"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Create an unapproved draft without extracted rules.",
+          "default": false
+        },
+        {
+          "name": "pdf_parser",
+          "kind": "option",
+          "flags": [
+            "--pdf-parser"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "PDF parser: pypdf or docling (local OCR and layout extraction).",
+          "default": "pypdf"
+        },
+        {
+          "name": "pdf_ocr_language",
+          "kind": "option",
+          "flags": [
+            "--pdf-ocr-language"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Single OCR language as a BCP-47 tag prefixed with iso:, for example iso:en or iso:fr.",
+          "default": "iso:en"
+        },
+        {
+          "name": "pdf_fallback",
+          "kind": "option",
+          "flags": [
+            "--pdf-fallback"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Optional Docling fallback: none or granite_docling.",
+          "default": "none"
+        },
+        {
+          "name": "docling_artifacts",
+          "kind": "option",
+          "flags": [
+            "--docling-artifacts"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Pre-fetched local Docling model artifacts directory.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": false,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2
+      }
+    },
+    {
+      "name": "compile-intercom",
+      "help": "Read published Intercom Help Center articles and compile an unapproved draft.",
+      "parameters": [
         {
           "name": "out",
           "kind": "option",
