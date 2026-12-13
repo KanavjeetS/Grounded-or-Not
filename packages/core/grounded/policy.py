@@ -175,6 +175,10 @@ def compile_text_policies(
     enables local OCR and layout-aware PDF parsing when the optional extra is
     installed.
     """
+    if not isinstance(pdf_ocr_language, str) or not re.fullmatch(
+        r"iso:[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*", pdf_ocr_language
+    ):
+        raise ValueError("PDF OCR language must be a BCP-47 tag prefixed with iso:, such as iso:en.")
     if pdf_parser not in {"pypdf", "docling"}:
         raise ValueError("PDF parser must be 'pypdf' or 'docling'.")
     if pdf_fallback not in {"none", "granite_docling"}:
