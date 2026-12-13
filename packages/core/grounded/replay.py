@@ -9,6 +9,43 @@ from typing import Any
 import rfc8785
 from jsonschema import Draft202012Validator
 
+from grounded.contracts import validate_request
+
+
+def validate_replay_inputs(
+    request: object, *, policy_text: str | None = None, allow_policy: bool = True,
+    allow_clause_ids: bool = True,
+) -> dict[str, Any]:
+    """Validate replay context through the shared request contract."""
+    if not isinstance(request, dict):
+        raise ValueError("Replay inputs must be a JSON object.")
+    allowed = {"answer", "question", "customer_context", "conversation", "use_tier_a_decomposer"}
+    if allow_policy:
+        allowed.add("policy")
+    if allow_clause_ids:
+        allowed.add("policy_clause_ids")
+    if set(request) - allowed:
+        raise ValueError("Replay request has unsupported fields.")
+    policy = request.get("policy", policy_text)
+    if not isinstance(policy, str) or not policy:
+        raise ValueError("Replay request needs a nonempty policy.")
+    policy_clause_ids = request.get("policy_clause_ids")
+    if policy_clause_ids is not None and (
+        not isinstance(policy_clause_ids, list)
+        or any(not isinstance(clause_id, str) or not clause_id.strip() for clause_id in policy_clause_ids)
+    ):
+        raise ValueError("Replay policy_clause_ids must be an array of nonempty strings.")
+    contract_request = {
+        key: value for key, value in request.items() if key not in {"policy", "policy_clause_ids"}
+    }
+    contract_request["policy_set"] = policy
+    validated = validate_request(contract_request)
+    result = validated.model_dump(exclude_none=True)
+    result["policy"] = result.pop("policy_set")
+    if policy_clause_ids is not None:
+        result["policy_clause_ids"] = policy_clause_ids
+    return result
+
 
 def canonical_report_bytes(report: dict[str, Any]) -> bytes:
     """Canonicalize decision content, excluding only named transient fields."""
@@ -42,24 +79,9 @@ def replay_report(report: dict[str, Any], request: dict[str, Any]) -> dict[str, 
         raise ValueError("Report hash is missing or does not match its content.")
     if report["provenance"].get("pipeline") != PIPELINE_VERSION:
         raise RuntimeError("The report's pipeline version is unavailable in this installation.")
-    if not isinstance(request, dict) or set(request) - {
-        "answer", "policy", "question", "customer_context", "conversation", "use_tier_a_decomposer",
-        "policy_clause_ids",
-    }:
-        raise ValueError("Replay request has unsupported fields.")
-    if not isinstance(request.get("answer"), str) or not isinstance(request.get("policy"), str):
-        raise ValueError("Replay request needs string answer and policy fields.")
-    if not isinstance(request.get("question", ""), str):
-        raise ValueError("Replay question must be a string.")
+    request = validate_replay_inputs(request)
     requested_tier_a = request.get("use_tier_a_decomposer")
-    if requested_tier_a is not None and type(requested_tier_a) is not bool:
-        raise ValueError("Replay use_tier_a_decomposer must be a boolean.")
     policy_clause_ids = request.get("policy_clause_ids")
-    if policy_clause_ids is not None and (
-        not isinstance(policy_clause_ids, list)
-        or any(not isinstance(clause_id, str) or not clause_id.strip() for clause_id in policy_clause_ids)
-    ):
-        raise ValueError("Replay policy_clause_ids must be an array of nonempty strings.")
     models = report.get("provenance", {}).get("models")
     report_used_tier_a = isinstance(models, dict) and "tier_a_decomposer" in models
     if requested_tier_a is not None and requested_tier_a != report_used_tier_a:

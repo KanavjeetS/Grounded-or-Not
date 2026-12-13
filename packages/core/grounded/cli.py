@@ -42,7 +42,7 @@ from grounded.action_reasoning import analyze_action
 from grounded.claim_reasoning import diagnose_claim
 from grounded.policy_test_generation import generate_policy_test_candidates, run_reviewed_policy_tests
 from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
-from grounded.replay import replay_report
+from grounded.replay import replay_report, validate_replay_inputs
 from grounded.active_policy import replay_resolved_publication
 from grounded.policy_diff import compare_snapshots
 from grounded.source_citation_review import review_source_citations
@@ -519,17 +519,12 @@ def replay(
                 raise ValueError("Active-policy replay inputs must be a JSON object.")
             identity = {name: inputs.pop(name, None) for name in
                         ("resolved_at", "publication_hash", "snapshot_id")}
-            if set(inputs) - {"answer", "question", "conversation", "customer_context", "use_tier_a_decomposer"}:
-                raise ValueError("Active-policy replay inputs contain unsupported fields.")
             if not all(isinstance(value, str) and value for value in identity.values()):
                 raise ValueError("Active-policy replay inputs need resolved_at, publication_hash, and snapshot_id.")
-            if not isinstance(inputs.get("answer"), str):
-                raise ValueError("Active-policy replay inputs need a string answer.")
-            if not isinstance(inputs.get("question", ""), str):
-                raise ValueError("Active-policy replay question must be a string.")
-            requested_tier_a = inputs.get("use_tier_a_decomposer")
-            if requested_tier_a is not None and type(requested_tier_a) is not bool:
-                raise ValueError("Active-policy replay use_tier_a_decomposer must be a boolean.")
+            replay_inputs = validate_replay_inputs(
+                inputs, policy_text="resolved signed publication", allow_policy=False, allow_clause_ids=False,
+            )
+            requested_tier_a = replay_inputs.get("use_tier_a_decomposer")
             keyring_value = _read_json(keyring)
             if not isinstance(keyring_value, dict):
                 raise ValueError("Trusted keyring must be a JSON object.")
@@ -544,8 +539,9 @@ def replay(
                     or snapshot.get("snapshot_id") != identity["snapshot_id"]):
                 raise ValueError("The requested signed publication identity does not match the historical policy store.")
             result = replay_resolved_publication(
-                original, resolved, inputs["answer"], inputs.get("question", ""),
-                customer_context=inputs.get("customer_context"), conversation=inputs.get("conversation"),
+                original, resolved, replay_inputs["answer"], replay_inputs.get("question", ""),
+                customer_context=replay_inputs.get("customer_context"),
+                conversation=replay_inputs.get("conversation"),
                 use_tier_a=requested_tier_a,
             )
     except (OSError, UnicodeError, ValueError, TypeError) as error:
