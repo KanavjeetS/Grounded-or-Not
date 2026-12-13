@@ -81,8 +81,30 @@ def decompose_clear_coordination(answer: str, nlp: Any) -> dict[str, Any] | None
     subject_dependencies = {"nsubj", "nsubjpass", "csubj", "csubjpass"}
     if not any(child.dep_ in subject_dependencies for child in host.children):
         return None
-    if not any(child.dep_ in subject_dependencies for child in conjunct.children):
+    first_subjects = [child for child in host.children if child.dep_ in subject_dependencies]
+    second_subjects = [child for child in conjunct.children if child.dep_ in subject_dependencies]
+    if len(first_subjects) != 1 or len(second_subjects) > 1:
         return None
+
+    shared_subject_text: str | None = None
+    if not second_subjects:
+        # A coordinated verb may inherit its subject from the host. Only
+        # expand the common simple finite form; inherited auxiliaries and
+        # negation can change the second predicate's meaning or inflection.
+        if (conjunct.pos_ != "VERB"
+                or first_subjects[0].dep_ not in {"nsubj", "nsubjpass"}
+                or first_subjects[0].pos_ not in {"NOUN", "PROPN"}
+                or any(child.dep_ in {"aux", "auxpass", "neg"} for child in host.children)
+                or any(child.dep_ in {"aux", "auxpass"} for child in conjunct.children)):
+            return None
+        subject_span = _token_span(list(first_subjects[0].subtree))
+        if subject_span is None or subject_span[0] >= host.idx or subject_span[1] > host.idx:
+            return None
+        shared_subject_text = answer[subject_span[0]:subject_span[1]]
+        if (not shared_subject_text.strip()
+                or extract_context_references(shared_subject_text)
+                or any(token.dep_ == "conj" for token in first_subjects[0].subtree)):
+            return None
 
     connectors = [
         token for token in document
@@ -102,32 +124,38 @@ def decompose_clear_coordination(answer: str, nlp: Any) -> dict[str, Any] | None
     if first_end <= 0 or not answer[connector.idx:].strip():
         return None
     spans = [[0, first_end], [connector.idx, len(answer)]]
-    first_subjects = [child for child in host.children if child.dep_ in subject_dependencies]
-    second_subjects = [child for child in conjunct.children if child.dep_ in subject_dependencies]
-    if len(first_subjects) != 1 or len(second_subjects) != 1:
-        return None
     role_slots = [
         _syntactic_roles(answer, host, first_subjects[0], 0, first_end),
-        _syntactic_roles(answer, conjunct, second_subjects[0], connector.idx, len(answer)),
+        _syntactic_roles(answer, conjunct, second_subjects[0] if second_subjects else None,
+                         connector.idx, len(answer)),
     ]
-    return {
+    reason = (
+        "A pinned local dependency parser carried a shared noun subject into the second normalized candidate; semantics remain unverified."
+        if shared_subject_text is not None else
+        "A pinned local dependency parser found two coordinated predicates; semantics remain unverified."
+    )
+    result = {
         "method": "dependency_parser_candidates",
-        "reason": "A pinned local dependency parser found two explicit-subject clauses joined by and/but; semantics remain unverified.",
+        "reason": reason,
         "spans": spans,
         "syntactic_slots": role_slots,
     }
+    if shared_subject_text is not None:
+        result["shared_subject_text"] = shared_subject_text
+    return result
 
 
-def _syntactic_roles(answer: str, predicate: Any, subject: Any, start: int, end: int) -> list[dict[str, Any]]:
+def _syntactic_roles(answer: str, predicate: Any, subject: Any | None, start: int, end: int) -> list[dict[str, Any]]:
     """Return exact spans for simple grammatical subject, predicate and direct object roles."""
     roles: list[dict[str, Any]] = []
-    subject_tokens = list(subject.subtree)
-    if any(token.dep_ == "conj" for token in subject_tokens):
-        return roles
-    subject_span = _token_span(subject_tokens)
-    if subject_span is None or subject_span[0] < start or subject_span[1] > end:
-        return roles
-    roles.append(_role(answer, "subject", subject_span))
+    if subject is not None:
+        subject_tokens = list(subject.subtree)
+        if any(token.dep_ == "conj" for token in subject_tokens):
+            return roles
+        subject_span = _token_span(subject_tokens)
+        if subject_span is None or subject_span[0] < start or subject_span[1] > end:
+            return roles
+        roles.append(_role(answer, "subject", subject_span))
 
     predicate_tokens = [predicate]
     predicate_tokens.extend(
