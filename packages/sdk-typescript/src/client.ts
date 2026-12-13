@@ -136,10 +136,29 @@ export interface GroundedActivePolicyDiagnostic {
   answer_verdict: 'GROUNDED' | 'PARTIALLY_GROUNDED' | 'POLICY_VIOLATION' | 'NEEDS_REVIEW';
   binding: { binding_id: string; phrase: string; reviewer_ids: string[] };
   claim_diagnostic: Record<string, unknown>;
+  dependencies?: GroundedSignedPhraseDiagnosticDependencies;
   phrase_binding_verified: true;
   binding_review_record_signed: true;
   reviewer_identities_authenticated: false;
   policy_coverage_verified: boolean;
+}
+
+export interface GroundedSignedPhraseDiagnosticDependencies {
+  method: 'signed_phrase_diagnostic_dependencies'; coverage_verified: false;
+  binding_ids: [string]; binding_phrases: [string]; rules: string[]; clauses: string[];
+}
+
+export interface GroundedActivePolicyImpactClaim {
+  claim_id: string; action: string | null; clauses: string[]; rules: string[];
+  binding_ids: [string]; binding_phrases: [string];
+}
+
+export interface GroundedActivePolicyImpactReview {
+  snapshot_id: string; diagnostics_truncated: boolean;
+  dependencies: {
+    method: 'signed_phrase_diagnostic_dependencies'; coverage_verified: false;
+    claims: GroundedActivePolicyImpactClaim[];
+  };
 }
 
 export interface GroundedActivePolicyCoverage {
@@ -291,6 +310,7 @@ export class GroundedClient {
   ): Promise<Record<string, unknown> & {
     report: GroundedVerificationReport; policy_diagnostics: GroundedActivePolicyDiagnostic[];
     policy_diagnostics_truncated: boolean; policy_coverage: GroundedActivePolicyCoverage;
+    impact_review?: GroundedActivePolicyImpactReview;
   }> {
     if (!request.answer.trim()) throw new GroundedContractError('answer must not be empty');
     if (request.resolved_at !== undefined &&
@@ -309,6 +329,7 @@ export class GroundedClient {
       !Array.isArray(body.policy_diagnostics) || !body.policy_diagnostics.every(isActivePolicyDiagnostic) ||
       typeof body.policy_diagnostics_truncated !== 'boolean' ||
       !isActivePolicyCoverage(coverage) ||
+      (body.impact_review !== undefined && !isActivePolicyImpactReview(body.impact_review)) ||
       report === null || typeof report !== 'object' || Array.isArray(report) || !validateReport(report) ||
       delivery === null || typeof delivery !== 'object' || Array.isArray(delivery)) {
       throw new GroundedProtocolError('Active guardrail response is missing valid publication metadata or report');
@@ -975,10 +996,46 @@ function isActivePolicyDiagnostic(value: unknown): value is GroundedActivePolicy
     ((binding as Record<string, unknown>).reviewer_ids as unknown[]).every(id => typeof id === 'string') &&
     candidate.claim_diagnostic !== null && typeof candidate.claim_diagnostic === 'object' &&
     !Array.isArray(candidate.claim_diagnostic) && candidate.phrase_binding_verified === true &&
+    (candidate.dependencies === undefined || isSignedPhraseDiagnosticDependencies(candidate.dependencies)) &&
     candidate.binding_review_record_signed === true && candidate.reviewer_identities_authenticated === false &&
     typeof candidate.policy_coverage_verified === 'boolean' &&
     (candidate.diagnostic_status === 'VERIFIED_SIGNED_EXACT_PHRASE_POLICY') === candidate.policy_coverage_verified &&
     (candidate.policy_coverage_verified || candidate.answer_verdict === 'NEEDS_REVIEW');
+}
+
+function isSignedPhraseDiagnosticDependencies(value: unknown): value is GroundedSignedPhraseDiagnosticDependencies {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  return candidate.method === 'signed_phrase_diagnostic_dependencies' && candidate.coverage_verified === false &&
+    Array.isArray(candidate.binding_ids) && candidate.binding_ids.length === 1 &&
+    candidate.binding_ids.every(item => typeof item === 'string' && item.length > 0) &&
+    Array.isArray(candidate.binding_phrases) && candidate.binding_phrases.length === 1 &&
+    candidate.binding_phrases.every(item => typeof item === 'string' && item.length > 0) &&
+    Array.isArray(candidate.rules) && candidate.rules.every(item => typeof item === 'string') &&
+    Array.isArray(candidate.clauses) && candidate.clauses.every(item => typeof item === 'string');
+}
+
+function isActivePolicyImpactReview(value: unknown): value is GroundedActivePolicyImpactReview {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const review = value as Record<string, unknown>;
+  const dependencies = review.dependencies;
+  if (typeof review.snapshot_id !== 'string' || !review.snapshot_id.trim() ||
+    typeof review.diagnostics_truncated !== 'boolean' || dependencies === null ||
+    typeof dependencies !== 'object' || Array.isArray(dependencies)) return false;
+  const record = dependencies as Record<string, unknown>;
+  return record.method === 'signed_phrase_diagnostic_dependencies' && record.coverage_verified === false &&
+    Array.isArray(record.claims) && record.claims.length <= 25 && record.claims.every((claim: unknown) => {
+      if (claim === null || typeof claim !== 'object' || Array.isArray(claim)) return false;
+      const candidate = claim as Record<string, unknown>;
+      return typeof candidate.claim_id === 'string' &&
+        (candidate.action === null || typeof candidate.action === 'string') &&
+        Array.isArray(candidate.clauses) && candidate.clauses.every((item: unknown) => typeof item === 'string') &&
+        Array.isArray(candidate.rules) && candidate.rules.every((item: unknown) => typeof item === 'string') &&
+        Array.isArray(candidate.binding_ids) && candidate.binding_ids.length === 1 &&
+        candidate.binding_ids.every((item: unknown) => typeof item === 'string' && item.length > 0) &&
+        Array.isArray(candidate.binding_phrases) && candidate.binding_phrases.length === 1 &&
+        candidate.binding_phrases.every((item: unknown) => typeof item === 'string' && item.length > 0);
+    });
 }
 
 function isActivePolicyCoverage(value: unknown): value is GroundedActivePolicyCoverage {

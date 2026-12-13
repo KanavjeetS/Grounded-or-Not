@@ -422,6 +422,44 @@ class ActivePhraseBindingReference(ContractModel):
     reviewer_ids: list[str] = Field(min_length=2, max_length=20)
 
 
+class SignedPhraseDiagnosticDependencies(ContractModel):
+    """Candidate source references for policy diff; never a coverage assertion."""
+
+    model_config = ConfigDict(extra="forbid")
+    method: Literal["signed_phrase_diagnostic_dependencies"]
+    coverage_verified: Literal[False]
+    binding_ids: list[str] = Field(min_length=1, max_length=1)
+    binding_phrases: list[str] = Field(min_length=1, max_length=1)
+    rules: list[str] = Field(max_length=1000)
+    clauses: list[str] = Field(max_length=1000)
+
+
+class ActivePolicyImpactClaim(ContractModel):
+    """One exact signed phrase match with incomplete candidate dependencies."""
+
+    model_config = ConfigDict(extra="forbid")
+    claim_id: str = Field(min_length=1)
+    action: str | None
+    clauses: list[str] = Field(max_length=1000)
+    rules: list[str] = Field(max_length=1000)
+    binding_ids: list[str] = Field(min_length=1, max_length=1)
+    binding_phrases: list[str] = Field(min_length=1, max_length=1)
+
+
+class ActivePolicyImpactDependencies(ContractModel):
+    model_config = ConfigDict(extra="forbid")
+    method: Literal["signed_phrase_diagnostic_dependencies"]
+    coverage_verified: Literal[False]
+    claims: list[ActivePolicyImpactClaim] = Field(max_length=25)
+
+
+class ActivePolicyImpactReview(ContractModel):
+    model_config = ConfigDict(extra="forbid")
+    snapshot_id: str = Field(min_length=1, max_length=200)
+    diagnostics_truncated: bool
+    dependencies: ActivePolicyImpactDependencies
+
+
 class ActivePolicyDiagnostic(ContractModel):
     """Candidate or applied structured result attached to a signed phrase match."""
 
@@ -433,6 +471,7 @@ class ActivePolicyDiagnostic(ContractModel):
     answer_verdict: AnswerVerdict
     binding: ActivePhraseBindingReference
     claim_diagnostic: dict[str, Any]
+    dependencies: SignedPhraseDiagnosticDependencies | None = None
     phrase_binding_verified: Literal[True]
     binding_review_record_signed: Literal[True]
     reviewer_identities_authenticated: Literal[False]
@@ -516,6 +555,7 @@ class ActiveGuardrailResponse(ContractModel):
     policy_diagnostics: list[ActivePolicyDiagnostic] = Field(default_factory=list, max_length=25)
     policy_diagnostics_truncated: bool = False
     policy_coverage: ActivePolicyCoverageSummary
+    impact_review: ActivePolicyImpactReview | None = None
 
     @model_validator(mode="after")
     def applied_policy_diagnostics_match_report(self) -> "ActiveGuardrailResponse":
