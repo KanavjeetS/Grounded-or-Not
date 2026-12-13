@@ -50,6 +50,21 @@ services:
     networks:
       - internal
 
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.30.0
+    command:
+      - --config.file=/etc/blackbox_exporter/config.yml
+    restart: unless-stopped
+    volumes:
+      - ./deploy/observability/blackbox.yaml:/etc/blackbox_exporter/config.yml:ro
+    expose:
+      - "9115"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - internal
+
   grafana:
     image: grafana/grafana:13.2.6
     restart: unless-stopped

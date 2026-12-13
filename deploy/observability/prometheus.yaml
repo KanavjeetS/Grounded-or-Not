@@ -11,3 +11,17 @@ scrape_configs:
   - job_name: grounded-otel-collector
     static_configs:
       - targets: [otel-collector:9464]
+
+  - job_name: grounded-api-readiness
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: [http://api:18091/health/ready]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
