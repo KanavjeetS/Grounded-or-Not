@@ -10,7 +10,7 @@ from grounded import api as grounded_api
 from grounded.api import app
 from grounded.verifier import verify
 from grounded.evidence import close_evidence
-from grounded.policy import compile_text_policies
+from grounded.policy import compile_text_policies, validate_draft_snapshot
 from grounded.evaluation import evaluate_suite
 from grounded.retrieval import build_index, search_index
 from grounded.runtime_health import runtime_health
@@ -128,6 +128,18 @@ def test_policy_compile_api_passes_ocr_language_and_rejects_bad_tags(monkeypatch
         files=[("files", ("policy.txt", b"Policy text.", "text/plain"))],
     )
     assert invalid.status_code == 422
+
+
+def test_policy_upload_snapshot_has_valid_source_provenance():
+    response = TestClient(app).post(
+        "/v1/policy/compile",
+        files=[("files", ("return-policy.txt", b"Refunds are available within 14 days.", "text/plain"))],
+    )
+
+    assert response.status_code == 200, response.text
+    snapshot = response.json()["snapshot"]
+    assert snapshot["source_connector"]["type"] == "dashboard_upload"
+    assert validate_draft_snapshot(snapshot) == snapshot
 
 
 @pytest.mark.parametrize("body", [

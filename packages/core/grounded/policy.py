@@ -749,13 +749,34 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                     re.fullmatch(r"[a-z]{2,3}(?:-[a-z0-9]{2,8})*", connector["locale"]) is None
                 ))
             )
-            if (connector_type not in {"s3", "zendesk"} or s3_source_invalid or zendesk_source_invalid or
+            freshdesk_source_invalid = connector_type == "freshdesk" and (
+                not isinstance(connector.get("subdomain"), str) or
+                re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", connector["subdomain"]) is None
+            )
+            connector_fields = {
+                "s3": {"type", "bucket", "prefix", "objects"},
+                "zendesk": {"type", "subdomain", "locale", "objects"},
+                "freshdesk": {"type", "subdomain", "objects"},
+                "dashboard_upload": {"type", "objects"},
+            }
+            if (connector_type not in connector_fields or s3_source_invalid or zendesk_source_invalid or
+                freshdesk_source_invalid or set(connector) != connector_fields.get(connector_type) or
                 not isinstance(connector.get("objects"), list)):
                 raise ValueError("Invalid source connector provenance.")
             source_objects: dict[str, dict[str, Any]] = {}
             for source_object in connector["objects"]:
+                object_fields = {
+                    "s3": {"document_id", "source_sha256", "size_bytes", "etag"},
+                    "zendesk": {"document_id", "external_id", "source_sha256", "size_bytes", "updated_at"},
+                    "freshdesk": {"document_id", "external_id", "source_sha256", "size_bytes",
+                                  "updated_at", "category_id", "folder_id"},
+                    "dashboard_upload": {"document_id", "original_name", "source_sha256", "size_bytes"},
+                }
                 if (not isinstance(source_object, dict) or
+                    set(source_object) - object_fields[connector_type] or
+                    not {"document_id", "source_sha256", "size_bytes"}.issubset(source_object) or
                     not isinstance(source_object.get("document_id"), str) or
+                    not source_object["document_id"] or
                     source_object["document_id"] in source_objects or
                     not isinstance(source_object.get("source_sha256"), str) or
                     not re.fullmatch(r"[0-9a-f]{64}", source_object["source_sha256"]) or
@@ -765,6 +786,18 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                         not isinstance(source_object.get("external_id"), str) or
                         not source_object["external_id"].isdecimal() or
                         not isinstance(source_object.get("updated_at"), str) or not source_object["updated_at"]
+                    )) or
+                    (connector_type == "freshdesk" and (
+                        not isinstance(source_object.get("external_id"), str) or
+                        not source_object["external_id"].isdecimal() or
+                        not isinstance(source_object.get("updated_at"), str) or not source_object["updated_at"] or
+                        type(source_object.get("category_id")) is not int or source_object["category_id"] <= 0 or
+                        type(source_object.get("folder_id")) is not int or source_object["folder_id"] <= 0
+                    )) or
+                    (connector_type == "dashboard_upload" and (
+                        not isinstance(source_object.get("original_name"), str) or
+                        not source_object["original_name"] or len(source_object["original_name"]) > 256 or
+                        "/" in source_object["original_name"] or "\\" in source_object["original_name"]
                     ))):
                     raise ValueError("Invalid source connector object provenance.")
                 source_objects[source_object["document_id"]] = source_object
