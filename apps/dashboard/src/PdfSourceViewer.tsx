@@ -11,12 +11,17 @@ export type PdfSourceRegion = {
   chars: [number, number];
   element: string;
 };
-export type PdfTarget = { document: string; page: number; sourceRegions?: PdfSourceRegion[] };
+export type PdfTarget = { document: string; page: number; sourceRegions?: PdfSourceRegion[]; evidenceText?: string };
+
+function normalizePdfText(text: string): string {
+  return text.normalize('NFKC').replace(/-\s*[\r\n]+\s*/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+}
 
 export default function PdfSourceViewer({ snapshot, target }: { snapshot: object | null; target: PdfTarget | null }) {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [textCheck, setTextCheck] = useState<{ matched: boolean | null; extracted: string }>({ matched: null, extracted: '' });
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const readId = useRef(0);
   const currentTask = useRef<ReturnType<typeof getDocument> | null>(null);
@@ -27,7 +32,7 @@ export default function PdfSourceViewer({ snapshot, target }: { snapshot: object
 
   useEffect(() => {
     readId.current += 1;
-    setPdf(null); setError(''); setStatus('');
+    setPdf(null); setError(''); setStatus(''); setTextCheck({ matched: null, extracted: '' });
     return () => {
       readId.current += 1;
       const previous = currentTask.current;
@@ -46,6 +51,20 @@ export default function PdfSourceViewer({ snapshot, target }: { snapshot: object
         if (!Number.isInteger(target!.page) || target!.page < 1 || target!.page > pdf!.numPages) throw new Error('The cited page is not present in this PDF.');
         const page = await pdf!.getPage(target!.page);
         if (cancelled) return;
+        let extracted = '';
+        try {
+          const textContent = await page.getTextContent();
+          extracted = textContent.items
+            .filter((item): item is typeof item & { str: string } => 'str' in item && typeof item.str === 'string')
+            .map(item => item.str)
+            .join(' ');
+        } catch {
+          // Keep the visual source available if a PDF has unreadable text or is image-only.
+        }
+        if (cancelled) return;
+        const expectedText = normalizePdfText(target!.evidenceText ?? '');
+        const extractedText = normalizePdfText(extracted);
+        if (!cancelled) setTextCheck({ matched: expectedText.length >= 12 ? extractedText.includes(expectedText) : null, extracted });
         const viewport = page.getViewport({ scale: 1.25 });
         canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
         const context = canvas.getContext('2d');
@@ -72,11 +91,11 @@ export default function PdfSourceViewer({ snapshot, target }: { snapshot: object
     setError('');
     void draw();
     return () => { cancelled = true; render?.cancel(); };
-  }, [pdf, target?.page, target?.sourceRegions]);
+  }, [pdf, target?.page, target?.sourceRegions, target?.evidenceText]);
 
   async function openFile(file: File | undefined) {
     const id = ++readId.current;
-    setPdf(null); setError(''); setStatus('');
+    setPdf(null); setError(''); setStatus(''); setTextCheck({ matched: null, extracted: '' });
     const previous = currentTask.current;
     currentTask.current = null;
     if (previous) await previous.destroy();
@@ -104,7 +123,13 @@ export default function PdfSourceViewer({ snapshot, target }: { snapshot: object
     <h3>Source PDF · page {target.page}</h3><p className="sub">{target.document}</p>
     <p className="sub">Select the original PDF. It stays in this browser; the hash checks that it matches this draft snapshot. Highlighted boxes show Docling source regions mapped to this evidence.</p>
     {expected ? <><label htmlFor="source-pdf">ORIGINAL SOURCE PDF</label><input id="source-pdf" type="file" accept=".pdf,application/pdf" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void openFile(file); }} />
-      <p className="sub" aria-live="polite">{status}</p>{pdf && <canvas key={target.page} ref={canvasRef} className="pdf-page" aria-label={`Page ${target.page} of ${target.document}`} />}</>
+      <p className="sub" aria-live="polite">{status}</p>{pdf && <>
+        {textCheck.matched === true && <p className="sub" role="status">PDF.js page text contains the cited excerpt after Unicode and punctuation normalization. This is a review aid, not a verifier decision.</p>}
+        {textCheck.matched === false && <p className="error" role="status">PDF.js page text does not exactly contain the cited excerpt. Check the page and extracted text manually; OCR and layout differences can cause a mismatch.</p>}
+        {textCheck.matched === null && <p className="sub" role="status">The cited excerpt is too short for automatic text comparison; verify the page visually.</p>}
+        <canvas key={target.page} ref={canvasRef} className="pdf-page" aria-label={`Page ${target.page} of ${target.document}`} />
+        {textCheck.extracted && <details className="pdf-extracted-text"><summary>Review PDF.js extracted page text</summary><pre>{textCheck.extracted.length > 12000 ? `${textCheck.extracted.slice(0, 12000)}\n… extracted text truncated …` : textCheck.extracted}</pre></details>}
+      </>}</>
       : <p className="error">The snapshot does not contain an unambiguous PDF source hash for this document.</p>}
     {error && <p className="error" role="alert">{error}</p>}
   </section>;
