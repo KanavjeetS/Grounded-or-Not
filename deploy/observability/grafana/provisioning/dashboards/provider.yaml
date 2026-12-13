@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: Grounded or Not
+    orgId: 1
+    folder: Grounded or Not
+    type: file
+    disableDeletion: true
+    editable: false
+    options:
+      path: /var/lib/grafana/dashboards

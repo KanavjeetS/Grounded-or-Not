@@ -1,0 +1,78 @@
+groups:
+  - name: grounded-or-not-availability
+    rules:
+      - alert: GroundedTelemetryScrapeMissing
+        expr: up{job="grounded-otel-collector"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Grounded telemetry collector is not being scraped
+          description: Prometheus cannot scrape the OpenTelemetry Collector metrics endpoint.
+
+      - alert: GroundedApiHighServerErrorRatio
+        expr: |
+          (sum(rate(grounded_http_server_requests_total{http_response_status_code=~"5.."}[5m]))
+          / clamp_min(sum(rate(grounded_http_server_requests_total[5m])), 0.001)) > 0.05
+          and sum(increase(grounded_http_server_requests_total[5m])) > 100
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: Grounded API server error ratio is above 5%
+          description: More than 5% of API requests returned 5xx for five minutes with at least 100 requests.
+
+      - alert: GroundedApiHighP95Latency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(grounded_http_server_request_duration_seconds_bucket[10m]))) > 2
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Grounded API p95 latency is above two seconds
+          description: API request p95 latency has exceeded the starter two-second threshold for ten minutes.
+
+  - name: grounded-or-not-batch
+    rules:
+      - alert: GroundedBatchItemFailureRatioHigh
+        expr: |
+          sum(rate(grounded_batch_items_processed_total{grounded_batch_item_outcome="failed"}[10m]))
+          / clamp_min(sum(rate(grounded_batch_items_processed_total[10m])), 0.001) > 0.05
+          and sum(increase(grounded_batch_items_processed_total[10m])) > 20
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Grounded batch item failure ratio is above 5%
+          description: More than 5% of batch items failed for five minutes with at least 20 items in the window.
+
+      - alert: GroundedBatchJobsCompletingWithErrors
+        expr: increase(grounded_batch_jobs_completed_total{grounded_batch_job_status="completed_with_errors"}[10m]) > 0
+        for: 0m
+        labels:
+          severity: ticket
+        annotations:
+          summary: A Grounded batch job completed with errors
+          description: At least one batch job reached completed_with_errors in the last ten minutes.
+
+      - alert: GroundedBatchWorkerLeaseLost
+        expr: increase(grounded_batch_worker_lease_events_total{grounded_batch_lease_outcome="lost"}[5m]) > 0
+        for: 0m
+        labels:
+          severity: page
+        annotations:
+          summary: A Grounded batch worker lost a lease
+          description: A lost worker lease was recorded in the last five minutes; inspect worker ownership and database connectivity.
+
+      - alert: GroundedBatchWorkerClaimErrors
+        expr: |
+          sum(rate(grounded_batch_worker_claims_total{grounded_batch_claim_outcome="error"}[10m]))
+          / clamp_min(sum(rate(grounded_batch_worker_claims_total[10m])), 0.001) > 0.05
+          and sum(increase(grounded_batch_worker_claims_total[10m])) > 20
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Grounded batch queue claim errors exceed 5%
+          description: More than 5% of worker claim polls failed for five minutes with at least 20 polls in the window.

@@ -84,6 +84,10 @@ Set exactly one of `GROUNDED_API_KEY` or `GROUNDED_API_KEY_FILE` for a single sh
 
 Install the pinned local English dependency parser with `uv sync --locked --extra decomposer`. Pass `--tier-a-decomposer` to `grounded check` or `grounded serve`, or select **Use Tier A clause parser** in the dashboard. The dashboard option requires the parser extra on the API host; alternatively, set the server default with `uv run --locked --extra server --extra decomposer grounded serve --tier-a-decomposer`. The model runs locally and is fingerprinted in report provenance. It only proposes separate candidates for clear, explicit-subject clauses joined by “and” or “but”; it may also surface exact-span grammatical subject, predicate, and object proposals. These are not semantic bindings, and parser output does not assign verdicts. The second candidate omits its leading “and” or “but” in display text while retaining the full source wording and span. Shared-subject clauses, conditions, detected context references, parse errors, and unsupported structures keep the deterministic sentence or list candidate. See the [pinned model manifest](models/tier-a.json) and [parser limits](models/README.md).
 
+## Optional local observability
+
+Start the API, dashboard, Prometheus, and Grafana with `docker compose -f compose.yaml -f compose.observability.yaml up --build -d`; set `GROUNDED_GRAFANA_PASSWORD` first. The dashboard and starter alert rules are described in [deploy/observability/README.md](deploy/observability/README.md). Alert thresholds require workload calibration, and production alert delivery and on-call procedures must be configured separately.
+
 ## Run the sample
 
 Install Python 3.12, [uv](https://docs.astral.sh/uv/getting-started/installation/), and Node.js 22.19 or later. From the repository root, install the API environment and start the local API in one terminal:
