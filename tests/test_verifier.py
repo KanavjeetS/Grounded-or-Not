@@ -29,6 +29,37 @@ def test_report_identity_is_stable_and_depends_on_all_inputs():
     assert report["report_id"] != verify("Answer", "Another policy", "Question")["report_id"]
 
 
+def test_tier_a_decomposes_shared_subject_predicates_without_losing_source_spans():
+    answer = "The company offers free shipping and accepts returns."
+    report = verify(
+        answer,
+        "The company offers free shipping. The company accepts returns.",
+        use_tier_a=True,
+    )
+
+    first, second = report["claims"]
+    assert report["segmentation"]["method"] == "dependency_parser_candidates"
+    assert [first["text"], second["text"]] == [
+        "The company offers free shipping", "The company accepts returns.",
+    ]
+    assert first["answer_span"] == [0, answer.index(" and")]
+    assert second["answer_span"] == [answer.index("and"), len(answer)]
+    assert second["source_text"] == "and accepts returns."
+    assert [slot["role"] for slot in first["syntactic_slots"]] == ["subject", "predicate", "object"]
+    assert [slot["role"] for slot in second["syntactic_slots"]] == ["predicate", "object"]
+    assert all(claim["verdict"] == "ABSTAIN" for claim in report["claims"])
+    assert report["answer_verdict"] == "NEEDS_REVIEW"
+
+
+def test_tier_a_leaves_shared_subject_coordination_with_inherited_modals_unsplit():
+    from grounded.tier_a_decomposer import decompose_clear_coordination, load_tier_a_parser
+
+    parser, _ = load_tier_a_parser()
+    answer = "The company can offer free shipping and accept returns."
+
+    assert decompose_clear_coordination(answer, parser) is None
+
+
 def test_check_cli_returns_review_exit_and_rejects_empty_input(tmp_path):
     policy = tmp_path / "policy.txt"
     answer = tmp_path / "answer.txt"

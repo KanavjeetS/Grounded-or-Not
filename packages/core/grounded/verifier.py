@@ -27,7 +27,7 @@ from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import extract_context_references, guard_segmentation
 from grounded.slot_validation import compare_durations
 
-PIPELINE_VERSION = "0.30.0-signed-policy-verdicts"
+PIPELINE_VERSION = "0.31.0-shared-subject-candidates"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -177,6 +177,9 @@ def verify(answer: str, policy: str, question: str = "", *,
             text = re.sub(r"^\s*(?:and|but)\b\s*", "", source_text, count=1, flags=re.IGNORECASE)
             if not text.strip():
                 text = source_text
+            shared_subject = segmentation.get("shared_subject_text")
+            if isinstance(shared_subject, str):
+                text = f"{shared_subject} {text.lstrip()}"
         checkworthy = not is_standalone_nonclaim_phrase(text)
         claim_kind, classification_method = classify_sentence(text)
         durations = extract_durations(source_text)
