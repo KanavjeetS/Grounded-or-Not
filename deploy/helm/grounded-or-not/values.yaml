@@ -79,6 +79,7 @@ api:
     s3:
       enabled: false
       uriPrefix: ""
+      requireObjectLock: true
       endpointUrl: ""
       region: ""
       existingCredentialsSecret:

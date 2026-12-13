@@ -56,6 +56,9 @@
 {{- if and .Values.api.backups.s3.enabled (empty .Values.api.backups.s3.uriPrefix) -}}
 {{- fail "api.backups.s3.uriPrefix is required when remote S3 backups are enabled" -}}
 {{- end -}}
+{{- if and .Values.api.backups.s3.enabled (not (kindIs "bool" .Values.api.backups.s3.requireObjectLock)) -}}
+{{- fail "api.backups.s3.requireObjectLock must be a boolean" -}}
+{{- end -}}
 {{- if or (lt (int .Values.api.backups.retentionCount) 1) (gt (int .Values.api.backups.retentionCount) 365) -}}
 {{- fail "api.backups.retentionCount must be between 1 and 365" -}}
 {{- end -}}

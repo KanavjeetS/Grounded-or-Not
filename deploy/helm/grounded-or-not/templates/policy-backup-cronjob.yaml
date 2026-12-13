@@ -83,6 +83,8 @@ spec:
                 {{ if .Values.api.backups.s3.enabled }}
                 - name: GROUNDED_BACKUP_S3_URI_PREFIX
                   value: {{ .Values.api.backups.s3.uriPrefix | quote }}
+                - name: GROUNDED_BACKUP_S3_REQUIRE_OBJECT_LOCK
+                  value: {{ .Values.api.backups.s3.requireObjectLock | quote }}
                 {{ end }}
                 {{ with .Values.api.backups.s3.endpointUrl }}
                 - name: GROUNDED_BACKUP_S3_ENDPOINT_URL

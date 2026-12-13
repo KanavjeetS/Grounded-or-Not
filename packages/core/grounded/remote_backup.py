@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 import os
 import re
 from hashlib import sha256
@@ -17,6 +18,7 @@ _MAX_POLICY_SOURCE_OBJECTS = 500
 _MAX_POLICY_SOURCE_LISTED_KEYS = 1_000
 _MAX_POLICY_SOURCE_OBJECT_BYTES = 67_108_864
 _MAX_POLICY_SOURCE_TOTAL_BYTES = 536_870_912
+_REQUIRE_OBJECT_LOCK_ENV = "GROUNDED_BACKUP_S3_REQUIRE_OBJECT_LOCK"
 _WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{number}" for number in range(1, 10)), *(f"LPT{number}" for number in range(1, 10))}
 
 
@@ -47,6 +49,32 @@ def _client() -> Any:
     return boto3.client("s3", **options)
 
 
+def _verify_bucket_object_lock(client: Any, bucket: str) -> None:
+    try:
+        result = client.get_object_lock_configuration(Bucket=bucket).get("ObjectLockConfiguration", {})
+    except Exception as error:
+        raise RuntimeError(f"S3 bucket s3://{bucket} does not expose an Object Lock configuration.") from error
+    rule = result.get("Rule", {}) if isinstance(result, dict) else {}
+    retention = rule.get("DefaultRetention", {}) if isinstance(rule, dict) else {}
+    duration = retention.get("Days", retention.get("Years")) if isinstance(retention, dict) else None
+    if (not isinstance(result, dict) or result.get("ObjectLockEnabled") != "Enabled"
+            or not isinstance(retention, dict) or retention.get("Mode") not in {"GOVERNANCE", "COMPLIANCE"}
+            or type(duration) is not int or duration < 1):
+        raise RuntimeError(f"S3 bucket s3://{bucket} needs Object Lock and a positive default retention period.")
+
+
+def _verify_object_retention(client: Any, bucket: str, key: str) -> None:
+    try:
+        retention = client.get_object_retention(Bucket=bucket, Key=key).get("Retention", {})
+    except Exception as error:
+        raise RuntimeError(f"S3 object s3://{bucket}/{key} has no verifiable Object Lock retention.") from error
+    mode = retention.get("Mode") if isinstance(retention, dict) else None
+    retain_until = retention.get("RetainUntilDate") if isinstance(retention, dict) else None
+    if (mode not in {"GOVERNANCE", "COMPLIANCE"} or not isinstance(retain_until, datetime)
+            or retain_until.tzinfo is None or retain_until.astimezone(UTC) <= datetime.now(UTC)):
+        raise RuntimeError(f"S3 object s3://{bucket}/{key} has no active Object Lock retention.")
+
+
 def _upload_content_addressed_json(
     prefix_uri: str, object_name: str, digest: str, metadata_key: str, payload: bytes, label: str,
 ) -> str:
@@ -55,6 +83,11 @@ def _upload_content_addressed_json(
         raise ValueError(f"{label} has an invalid content hash.")
     key = f"{prefix.rstrip('/') + '/' if prefix.rstrip('/') else ''}{object_name}-{digest[7:]}.json"
     client = _client()
+    require_object_lock = os.environ.get(_REQUIRE_OBJECT_LOCK_ENV, "false").strip().lower()
+    if require_object_lock not in {"true", "false"}:
+        raise ValueError(f"{_REQUIRE_OBJECT_LOCK_ENV} must be true or false.")
+    if require_object_lock == "true":
+        _verify_bucket_object_lock(client, bucket)
     try:
         client.put_object(
             Bucket=bucket,
@@ -74,6 +107,8 @@ def _upload_content_addressed_json(
         existing = client.get_object(Bucket=bucket, Key=key)["Body"].read(len(payload) + 1)
         if existing != payload:
             raise RuntimeError(f"Remote content-addressed {label.lower()} already exists with different contents.") from error
+    if require_object_lock == "true":
+        _verify_object_retention(client, bucket, key)
     return f"s3://{bucket}/{key}"
 
 
