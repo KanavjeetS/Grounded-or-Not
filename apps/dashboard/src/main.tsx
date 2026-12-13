@@ -58,7 +58,7 @@ function parseServiceReadiness(value: unknown): ServiceReadiness | null {
   if ((body.service !== undefined && typeof body.service !== 'string') ||
       (body.pipeline_version !== undefined && typeof body.pipeline_version !== 'string')) return null;
   if (body.verification !== undefined) {
-    if (typeof body.verification !== 'object' || body.verification === null) return null;
+    if (typeof body.verification !== 'object' || body.verification === null || Array.isArray(body.verification)) return null;
     const verification = body.verification as Record<string, unknown>;
     if ((verification.mode !== undefined && typeof verification.mode !== 'string') ||
         (verification.automatic_verdicts !== undefined && typeof verification.automatic_verdicts !== 'boolean') ||
@@ -203,7 +203,7 @@ function App() {
       if (cause instanceof DOMException && cause.name === 'AbortError') return;
       setServiceReadiness({ status: 'unavailable', production_ready: false });
     } finally {
-      setReadinessRefreshing(false);
+      if (!signal?.aborted) setReadinessRefreshing(false);
     }
   }
 
@@ -342,8 +342,8 @@ function App() {
 
   return <main><header><div className="brand"><span className="mark">G</span> Grounded <span className="muted">or Not</span></div><div className="header-status"><span className={`service-status ${serviceReadiness?.status === 'ready' ? 'service-ready' : 'service-down'}`} aria-live="polite" aria-label="Local API readiness">{serviceReadiness?.status === 'ready' ? 'LOCAL API READY' : serviceReadiness ? 'LOCAL API UNAVAILABLE' : 'CONNECTING TO API'}</span><span className="sample">{isSample ? 'SAMPLE REPORT' : 'LOCAL REVIEW'}</span></div></header>
     <WorkspacePanel><TenantAccess /></WorkspacePanel>
-    <OperationsPanel readiness={serviceReadiness} refreshing={readinessRefreshing} onRefresh={() => void refreshReadiness()} />
     <section className="intro"><p className="eyebrow">VERIFICATION WORKSPACE</p><h1>Evidence you can follow.</h1><p>Explore how a customer support answer compares with its governing policy.</p></section>
+    <OperationsPanel readiness={serviceReadiness} refreshing={readinessRefreshing} onRefresh={() => void refreshReadiness()} />
     <div className="layout"><section className="card"><div className="cardhead"><div><p className="eyebrow">PLAYGROUND</p><h2>Check an answer</h2></div></div>
       <form onSubmit={check}>
         <label htmlFor="policy">POLICY TEXT{activePolicyGuardrail ? ' · NOT USED WITH ACTIVE POLICY' : ''}</label>

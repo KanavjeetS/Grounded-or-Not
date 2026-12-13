@@ -1,5 +1,5 @@
 .operations-panel{margin:22px 0 4px;padding:22px 24px;background:#fff;border:1px solid #e0e7df;border-radius:12px}
-.operations-header{display:flex;align-items:start;justify-content:space-between;gap:16px}
+.operations-header{display:flex;align-items:start;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .operations-header h2{margin:5px 0 14px}
 .operations-header .eyebrow{margin:0}
 .operations-refresh{min-height:44px;margin:0;padding:10px 14px;font-size:12px}
@@ -19,6 +19,6 @@
 .operations-section li span{overflow-wrap:anywhere}
 .operations-section li strong{font-size:11px}
 .operations-section li p{grid-column:1/-1;margin:0;color:#8a5a1d}
-.operations-section summary{min-height:32px;padding:6px 0;cursor:pointer;font-size:13px;font-weight:650;color:#31594a}
+.operations-section summary{min-height:44px;padding:12px 0;cursor:pointer;font-size:13px;font-weight:650;color:#31594a}
 .operations-disclaimer{margin:16px 0 0}
 @media(max-width:620px){.operations-panel{padding:18px}.operations-summary{grid-template-columns:1fr}.operations-header{align-items:center}.operations-header h2{font-size:18px}}
