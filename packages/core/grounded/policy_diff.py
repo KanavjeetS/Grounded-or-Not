@@ -4,6 +4,7 @@ from collections import defaultdict
 import json
 from typing import Any
 
+from grounded.claim_binding import normalize_bound_phrase
 from grounded.policy import validate_draft_snapshot, validate_rules
 
 
@@ -122,6 +123,15 @@ def compare_snapshots(
             raise ValueError("Impact reviews must be an array of at most 1000 snapshot review artifacts.")
         changed_clauses = {item["clause"] for item in removed}
         changed_rules = {item["rule_id"] for item in result.get("rules", []) if item["status"] != "unchanged"}
+        changed_bindings = {
+            item["binding_id"] for item in result.get("claim_bindings", []) if item["status"] != "unchanged"
+        }
+        changed_binding_phrases = {
+            normalize_bound_phrase(version["phrase"])
+            for item in result.get("claim_bindings", []) if item["status"] != "unchanged"
+            for version in (item["before"], item["after"])
+            if isinstance(version, dict) and isinstance(version.get("phrase"), str)
+        }
         action_changed_rules: defaultdict[str, set[str]] = defaultdict(set)
         for item in result.get("rules", []):
             if item["status"] == "unchanged":
@@ -137,7 +147,8 @@ def compare_snapshots(
                 raise ValueError(f"Impact review {review_index} must contain candidate dependencies for the before snapshot.")
             dependency_document = review["dependencies"]
             records = dependency_document.get("claims")
-            if (dependency_document.get("method") != "candidate_evidence_closure" or
+            dependency_method = dependency_document.get("method")
+            if (dependency_method not in {"candidate_evidence_closure", "signed_phrase_diagnostic_dependencies"} or
                 dependency_document.get("coverage_verified") is not False or not isinstance(records, list)):
                 raise ValueError(f"Impact review {review_index} has an unsupported or malformed dependency record.")
             for record in records:
@@ -145,16 +156,37 @@ def compare_snapshots(
                     raise ValueError(f"Impact review {review_index} contains a malformed claim dependency record.")
                 claim_id, action = record.get("claim_id"), record.get("action")
                 dependency_clauses, dependency_rules = record.get("clauses"), record.get("rules")
+                dependency_bindings = record.get("binding_ids", [])
+                dependency_binding_phrases = record.get("binding_phrases", [])
                 if (not isinstance(claim_id, str) or not claim_id or
                     (action is not None and not isinstance(action, str)) or
                     not isinstance(dependency_clauses, list) or any(not isinstance(value, str) for value in dependency_clauses) or
-                    not isinstance(dependency_rules, list) or any(not isinstance(value, str) for value in dependency_rules)):
+                    not isinstance(dependency_rules, list) or any(not isinstance(value, str) for value in dependency_rules) or
+                    not isinstance(dependency_bindings, list) or any(not isinstance(value, str) for value in dependency_bindings) or
+                    not isinstance(dependency_binding_phrases, list) or any(not isinstance(value, str) for value in dependency_binding_phrases) or
+                    (dependency_method == "signed_phrase_diagnostic_dependencies" and
+                     (not dependency_bindings or not dependency_binding_phrases))):
                     raise ValueError(f"Impact review {review_index} contains invalid dependency fields.")
                 direct_clauses = sorted(set(dependency_clauses) & changed_clauses)
                 direct_rules = sorted(set(dependency_rules) & changed_rules)
+                matching_binding_phrases = {
+                    normalize_bound_phrase(value) for value in dependency_binding_phrases
+                }
+                matching_changed_phrases = matching_binding_phrases & changed_binding_phrases
+                direct_bindings = sorted(
+                    (set(dependency_bindings) & changed_bindings)
+                    | {
+                        item["binding_id"] for item in result.get("claim_bindings", [])
+                        if item["status"] != "unchanged" and any(
+                            isinstance(version, dict) and isinstance(version.get("phrase"), str)
+                            and normalize_bound_phrase(version["phrase"]) in matching_changed_phrases
+                            for version in (item["before"], item["after"])
+                        )
+                    }
+                )
                 action_rules = sorted(action_changed_rules.get(action, set()) - set(dependency_rules)) if action else []
-                if direct_clauses or direct_rules or action_rules:
-                    potential_impacts.append({
+                if direct_clauses or direct_rules or direct_bindings or action_rules:
+                    impact = {
                         "review_index": review_index,
                         "claim_id": claim_id,
                         "status": "candidate_dependency_match",
@@ -162,7 +194,10 @@ def compare_snapshots(
                         "changed_rules": direct_rules,
                         "changed_rules_for_action": action_rules,
                         "coverage_verified": False,
-                    })
+                    }
+                    if dependency_method == "signed_phrase_diagnostic_dependencies":
+                        impact["changed_bindings"] = direct_bindings
+                    potential_impacts.append(impact)
         result["impact_computed"] = True
         result["impact_analysis"] = {
             "method": "candidate_dependency_intersection",

@@ -153,6 +153,49 @@ def _diagnostic_evidence(diagnostic: dict[str, Any]) -> list[dict[str, Any]]:
     return [sources[key] for key in sorted(sources)]
 
 
+def _diagnostic_dependencies(
+    binding_id: str, binding_phrase: str, diagnostic: dict[str, Any],
+) -> dict[str, Any]:
+    """Capture source references for candidate drift review, without asserting coverage."""
+    rules: set[str] = set()
+    clauses: set[str] = set()
+    for analysis_name in ("initial_analysis", "conditioned_analysis"):
+        analysis = diagnostic.get(analysis_name)
+        if not isinstance(analysis, dict):
+            continue
+        for rule_id in analysis.get("governing_rules", []):
+            if isinstance(rule_id, str):
+                rules.add(rule_id)
+        for source in analysis.get("sources", []):
+            if not isinstance(source, dict):
+                continue
+            if isinstance(source.get("rule_id"), str):
+                rules.add(source["rule_id"])
+            if isinstance(source.get("clause"), str):
+                clauses.add(source["clause"])
+    conflict = diagnostic.get("conflict_core")
+    if isinstance(conflict, dict):
+        for clause_id in conflict.get("source_clauses", []):
+            if isinstance(clause_id, str):
+                clauses.add(clause_id)
+        for item in conflict.get("items", []):
+            if isinstance(item, dict):
+                rule_id = item.get("rule_id")
+                if isinstance(rule_id, str):
+                    rules.add(rule_id)
+                for clause_id in item.get("source_clauses", []):
+                    if isinstance(clause_id, str):
+                        clauses.add(clause_id)
+    return {
+        "method": "signed_phrase_diagnostic_dependencies",
+        "coverage_verified": False,
+        "binding_ids": [binding_id],
+        "binding_phrases": [binding_phrase],
+        "rules": sorted(rules),
+        "clauses": sorted(clauses),
+    }
+
+
 def _diagnostic_has_evidence(diagnostic: dict[str, Any]) -> bool:
     if not _diagnostic_evidence(diagnostic):
         return False
@@ -319,6 +362,7 @@ def diagnose_signed_bound_claims(
                 "reviewer_ids": binding["review"]["by"],
             },
             "claim_diagnostic": structured,
+            "dependencies": _diagnostic_dependencies(binding["binding_id"], binding["phrase"], structured),
             "phrase_binding_verified": True,
             "binding_review_record_signed": True,
             "reviewer_identities_authenticated": False,
@@ -398,6 +442,25 @@ def verify_resolved_publication(
         "policy_diagnostics": diagnostics,
         "policy_diagnostics_truncated": diagnostics_truncated,
         "policy_coverage": coverage,
+        "impact_review": {
+            "snapshot_id": snapshot_id,
+            "diagnostics_truncated": diagnostics_truncated,
+            "dependencies": {
+                "method": "signed_phrase_diagnostic_dependencies",
+                "coverage_verified": False,
+                "claims": [
+                    {
+                        "claim_id": item["claim_id"],
+                        "action": item["claim_diagnostic"].get("claim", {}).get("action"),
+                        "clauses": item["dependencies"]["clauses"],
+                        "rules": item["dependencies"]["rules"],
+                        "binding_ids": item["dependencies"]["binding_ids"],
+                        "binding_phrases": item["dependencies"]["binding_phrases"],
+                    }
+                    for item in diagnostics
+                ],
+            },
+        },
     }
 
 
