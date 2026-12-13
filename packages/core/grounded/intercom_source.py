@@ -55,6 +55,8 @@ def download_intercom_articles(
     objects: list[dict[str, Any]] = []
     listed = 0
     total_bytes = 0
+    reported_total_count: int | None = None
+    reported_total_pages: int | None = None
 
     with httpx.Client(timeout=20.0, follow_redirects=False) as client:
         for page_number in range(1, _MAX_PAGES + 1):
@@ -69,10 +71,18 @@ def download_intercom_articles(
             pages = page.get("pages")
             if not isinstance(pages, dict):
                 raise ValueError("Intercom returned invalid article pagination metadata.")
-            if (type(pages.get("page")) is not int or pages["page"] != page_number
+            total_count = page.get("total_count")
+            if (type(total_count) is not int or not 0 <= total_count <= _MAX_LISTED_ARTICLES or
+                    type(pages.get("per_page")) is not int or pages["per_page"] != _PAGE_SIZE or
+                    type(pages.get("page")) is not int or pages["page"] != page_number
                     or type(pages.get("total_pages")) is not int or pages["total_pages"] < page_number
                     or pages["total_pages"] > _MAX_PAGES):
                 raise ValueError("Intercom article listing exceeds its page limit or has invalid pagination metadata.")
+            if reported_total_count is None:
+                reported_total_count = total_count
+                reported_total_pages = pages["total_pages"]
+            elif total_count != reported_total_count or pages["total_pages"] != reported_total_pages:
+                raise ValueError("Intercom article pagination metadata changed during listing.")
             if len(articles) > _PAGE_SIZE:
                 raise ValueError("Intercom returned more articles than the requested page size.")
             listed += len(articles)
@@ -127,6 +137,8 @@ def download_intercom_articles(
         else:
             raise ValueError("Intercom Help Center exceeds the 9-page listing limit.")
 
+    if listed != reported_total_count:
+        raise ValueError("Intercom article listing was incomplete; total_count did not match downloaded pages.")
     if not objects:
         raise ValueError("Intercom contains no matching published articles.")
     return {"type": "intercom", "api_version": _API_VERSION, "objects": objects}

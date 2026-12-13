@@ -58,9 +58,11 @@ def _article(**overrides: Any) -> dict[str, Any]:
     }
 
 
-def _page(number: int, total: int, articles: list[dict[str, Any]]) -> dict[str, Any]:
+def _page(
+    number: int, total: int, articles: list[dict[str, Any]], *, total_count: int | None = None,
+) -> dict[str, Any]:
     return {"type": "list", "pages": {"page": number, "per_page": 250, "total_pages": total},
-            "total_count": len(articles), "data": articles}
+            "total_count": len(articles) if total_count is None else total_count, "data": articles}
 
 
 def test_intercom_published_articles_compile_with_provenance(
@@ -104,6 +106,15 @@ def test_intercom_rejects_inconsistent_pagination(tmp_path: Path, monkeypatch: p
     client = _Client([_page(2, 2, [])])
     monkeypatch.setattr(httpx, "Client", lambda **kwargs: client)
     with pytest.raises(ValueError, match="pagination metadata"):
+        download_intercom_articles("test_token", tmp_path / "staging")
+
+
+def test_intercom_rejects_truncated_page_listing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    client = _Client([_page(1, 1, [_article()], total_count=2)])
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: client)
+    with pytest.raises(ValueError, match="listing was incomplete"):
         download_intercom_articles("test_token", tmp_path / "staging")
 
 
