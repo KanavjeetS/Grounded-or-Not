@@ -27,7 +27,9 @@ from grounded.policy_store import (
     create_policy_store_anchor, resolve_publication_at, restore_policy_store, verify_policy_store_anchor,
     verify_policy_store_backup,
 )
-from grounded.remote_backup import download_policy_backup, download_policy_sources, upload_policy_backup
+from grounded.remote_backup import (
+    download_policy_backup, download_policy_sources, upload_policy_anchor, upload_policy_backup,
+)
 from grounded.zendesk_source import download_zendesk_articles
 from grounded.zendesk_oauth import get_zendesk_access_token, login_zendesk, logout_zendesk
 from grounded.freshdesk_source import download_freshdesk_articles
@@ -1051,6 +1053,7 @@ def anchor_stored_policy_ledger(
     store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
     anchor_date: str = typer.Option(..., "--date", help="UTC day to checkpoint in YYYY-MM-DD format."),
     out: Path = typer.Option(..., "--out", help="New path for the daily anchor artifact."),
+    s3_uri: str | None = typer.Option(None, "--s3-uri", help="Optional S3-compatible prefix for an immutable off-cluster copy (s3://bucket/prefix/)."),
 ) -> None:
     """Write a verified daily ledger checkpoint for external write-once storage."""
     try:
@@ -1060,23 +1063,27 @@ def anchor_stored_policy_ledger(
         anchor = create_policy_store_anchor(store, parsed_date, _read_json(keyring))
         payload = (json.dumps(anchor, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         create_new_file_atomic(out, payload)
+        remote_uri = upload_policy_anchor(s3_uri, anchor, payload) if s3_uri else None
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to create policy store anchor: {error}", err=True)
         raise typer.Exit(2) from error
     typer.echo(json.dumps({"anchor_hash": anchor["anchor_hash"], "event_count": anchor["event_count"],
                            "event_hash": anchor["event_hash"], "anchor_date": anchor["anchor_date"],
-                           "out": str(out)}, indent=2))
+                           "out": str(out), "remote_uri": remote_uri}, indent=2))
 
 
 @app.command("verify-policy-store-anchor")
 def verify_stored_policy_anchor(
-    anchor: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True),
+    anchor: str = typer.Argument(..., help="Local anchor JSON file or exact s3://bucket/key object."),
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
     store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
 ) -> None:
     """Verify an externally retained daily ledger checkpoint against local history."""
     try:
-        result = verify_policy_store_anchor(store, _read_json(anchor), _read_json(keyring))
+        anchor_data = json.loads(download_policy_backup(
+            anchor, max_bytes=65_536, label="Policy store anchor",
+        )) if anchor.startswith("s3://") else _read_json(Path(anchor))
+        result = verify_policy_store_anchor(store, anchor_data, _read_json(keyring))
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to verify policy store anchor: {error}", err=True)
         raise typer.Exit(2) from error

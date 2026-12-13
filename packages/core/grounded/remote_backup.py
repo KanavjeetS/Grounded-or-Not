@@ -47,13 +47,13 @@ def _client() -> Any:
     return boto3.client("s3", **options)
 
 
-def upload_policy_backup(prefix_uri: str, backup: dict[str, Any], payload: bytes) -> str:
-    """Store an immutable content-addressed object and return its S3 URI."""
+def _upload_content_addressed_json(
+    prefix_uri: str, object_name: str, digest: str, metadata_key: str, payload: bytes, label: str,
+) -> str:
     bucket, prefix = parse_s3_uri(prefix_uri, prefix=True)
-    backup_hash = backup.get("backup_hash")
-    if not isinstance(backup_hash, str) or not _SHA256.fullmatch(backup_hash):
-        raise ValueError("Policy backup has an invalid backup hash.")
-    key = f"{prefix.rstrip('/') + '/' if prefix.rstrip('/') else ''}policy-store-{backup_hash[7:]}.json"
+    if not _SHA256.fullmatch(digest):
+        raise ValueError(f"{label} has an invalid content hash.")
+    key = f"{prefix.rstrip('/') + '/' if prefix.rstrip('/') else ''}{object_name}-{digest[7:]}.json"
     client = _client()
     try:
         client.put_object(
@@ -63,36 +63,54 @@ def upload_policy_backup(prefix_uri: str, backup: dict[str, Any], payload: bytes
             ContentType="application/json",
             ServerSideEncryption="AES256",
             IfNoneMatch="*",
-            Metadata={"backup-hash": backup_hash[7:]},
+            Metadata={metadata_key: digest[7:]},
         )
     except Exception as error:
-        # A retry of the same content-addressed backup is safe. A conflicting
-        # object at that address is treated as corruption, never overwritten.
+        # A retry of identical content is safe; conflicting content is never overwritten.
         response = getattr(error, "response", {})
         code = str(response.get("ResponseMetadata", {}).get("HTTPStatusCode", ""))
         if code not in {"409", "412"}:
-            raise RuntimeError(f"Unable to upload policy backup to s3://{bucket}/{key}: {error}") from error
+            raise RuntimeError(f"Unable to upload {label.lower()} to s3://{bucket}/{key}: {error}") from error
         existing = client.get_object(Bucket=bucket, Key=key)["Body"].read(len(payload) + 1)
         if existing != payload:
-            raise RuntimeError("Remote content-addressed backup already exists with different contents.") from error
+            raise RuntimeError(f"Remote content-addressed {label.lower()} already exists with different contents.") from error
     return f"s3://{bucket}/{key}"
 
 
-def download_policy_backup(uri: str, *, max_bytes: int = 536_870_912) -> bytes:
-    """Download one backup object with an explicit size ceiling."""
+def upload_policy_backup(prefix_uri: str, backup: dict[str, Any], payload: bytes) -> str:
+    """Store an immutable content-addressed backup and return its S3 URI."""
+    backup_hash = backup.get("backup_hash")
+    if not isinstance(backup_hash, str):
+        raise ValueError("Policy backup has an invalid backup hash.")
+    return _upload_content_addressed_json(prefix_uri, "policy-store", backup_hash, "backup-hash", payload, "Policy backup")
+
+
+def upload_policy_anchor(prefix_uri: str, anchor: dict[str, Any], payload: bytes) -> str:
+    """Store a content-addressed ledger anchor and return its S3 URI."""
+    anchor_hash = anchor.get("anchor_hash")
+    anchor_date = anchor.get("anchor_date")
+    if not isinstance(anchor_hash, str) or not isinstance(anchor_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", anchor_date):
+        raise ValueError("Policy store anchor has an invalid hash or date.")
+    return _upload_content_addressed_json(
+        prefix_uri, f"policy-anchor-{anchor_date}", anchor_hash, "anchor-hash", payload, "Policy store anchor",
+    )
+
+
+def download_policy_backup(uri: str, *, max_bytes: int = 536_870_912, label: str = "Policy backup") -> bytes:
+    """Download one policy artifact with an explicit size ceiling."""
     bucket, key = parse_s3_uri(uri)
     try:
         response = _client().get_object(Bucket=bucket, Key=key)
         length = response.get("ContentLength")
         if isinstance(length, int) and length > max_bytes:
-            raise ValueError(f"Remote policy backup exceeds the {max_bytes}-byte download limit.")
+            raise ValueError(f"Remote {label.lower()} exceeds the {max_bytes}-byte download limit.")
         payload = response["Body"].read(max_bytes + 1)
     except ValueError:
         raise
     except Exception as error:
-        raise RuntimeError(f"Unable to download policy backup from {uri}: {error}") from error
+        raise RuntimeError(f"Unable to download {label.lower()} from {uri}: {error}") from error
     if len(payload) > max_bytes:
-        raise ValueError(f"Remote policy backup exceeds the {max_bytes}-byte download limit.")
+        raise ValueError(f"Remote {label.lower()} exceeds the {max_bytes}-byte download limit.")
     return cast(bytes, payload)
 
 
