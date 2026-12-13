@@ -8,6 +8,8 @@ import type { GroundedVerificationReport } from './contracts/report.generated';
 import './style.css';
 import AnswerHighlights from './AnswerHighlights';
 import { apiErrorMessage, apiFetch } from './api';
+import OperationsPanel, { type ServiceReadiness } from './OperationsPanel';
+import './operations.css';
 
 const EvidenceExplorer = lazy(() => import('./EvidenceExplorer'));
 const EvaluationPanel = lazy(() => import('./EvaluationPanel'));
@@ -26,7 +28,6 @@ function WorkspacePanel({ children }: { children: React.ReactNode }) {
 }
 
 type ModelObservation = { claim_id: string; status: string; reason?: string; signals?: { support: { score: number }; nli: { scores: Record<string, number> } } };
-type ServiceReadiness = { status: string; production_ready: boolean; verification?: { reason: string } };
 type DeliveryDecision = { action: 'allow' | 'block' | 'handoff'; reason: string; provisional: true };
 type ActivePolicyReference = { tenant_id: string; resolved_at: string; snapshot_id: string; publication_hash: string };
 type ActivePolicyDiagnostic = {
@@ -48,6 +49,34 @@ type SignedSourceCoverage = {
   unresolved_clause_count: number; unresolved_clause_ids: string[]; unresolved_clause_ids_truncated: boolean;
   semantic_policy_coverage_verified: false;
 };
+
+function parseServiceReadiness(value: unknown): ServiceReadiness | null {
+  if (typeof value !== 'object' || value === null ||
+      !('status' in value) || !['ready', 'unready'].includes(String(value.status)) ||
+      !('production_ready' in value) || typeof value.production_ready !== 'boolean') return null;
+  const body = value as Record<string, unknown>;
+  if ((body.service !== undefined && typeof body.service !== 'string') ||
+      (body.pipeline_version !== undefined && typeof body.pipeline_version !== 'string')) return null;
+  if (body.verification !== undefined) {
+    if (typeof body.verification !== 'object' || body.verification === null) return null;
+    const verification = body.verification as Record<string, unknown>;
+    if ((verification.mode !== undefined && typeof verification.mode !== 'string') ||
+        (verification.automatic_verdicts !== undefined && typeof verification.automatic_verdicts !== 'boolean') ||
+        (verification.reason !== undefined && typeof verification.reason !== 'string')) return null;
+  }
+  if (body.checks !== undefined) {
+    if (typeof body.checks !== 'object' || body.checks === null || Array.isArray(body.checks)) return null;
+    if (!Object.values(body.checks).every(check => typeof check === 'object' && check !== null &&
+        'status' in check && typeof check.status === 'string' &&
+        (!('reason' in check) || typeof check.reason === 'string'))) return null;
+  }
+  if (body.optional_integrations !== undefined) {
+    if (typeof body.optional_integrations !== 'object' || body.optional_integrations === null ||
+        Array.isArray(body.optional_integrations) ||
+        !Object.values(body.optional_integrations).every(status => typeof status === 'string')) return null;
+  }
+  return body as ServiceReadiness;
+}
 
 function isActivePolicyCoverage(value: unknown): value is ActivePolicyCoverage {
   if (typeof value !== 'object' || value === null || !('answer_claim_count' in value) ||
@@ -154,21 +183,29 @@ function App() {
   const [tierADecomposer, setTierADecomposer] = useState(false);
   const [observations, setObservations] = useState<ModelObservation[]>([]);
   const [serviceReadiness, setServiceReadiness] = useState<ServiceReadiness | null>(null);
+  const [readinessRefreshing, setReadinessRefreshing] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch('/health/ready', { signal: controller.signal })
-      .then(async response => {
-        const body: unknown = await response.json();
-        if (typeof body !== 'object' || body === null || !('status' in body)) throw new Error('Invalid readiness response.');
-        setServiceReadiness(body as ServiceReadiness);
-      })
-      .catch(cause => {
-        if (cause instanceof DOMException && cause.name === 'AbortError') return;
-        setServiceReadiness({ status: 'unavailable', production_ready: false });
-      });
+    void refreshReadiness(controller.signal);
     return () => controller.abort();
   }, []);
+
+  async function refreshReadiness(signal?: AbortSignal) {
+    setReadinessRefreshing(true);
+    try {
+      const response = await fetch('/health/ready', { signal });
+      const body: unknown = await response.json();
+      const parsed = parseServiceReadiness(body);
+      if (!parsed) throw new Error('Invalid readiness response.');
+      setServiceReadiness(parsed);
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === 'AbortError') return;
+      setServiceReadiness({ status: 'unavailable', production_ready: false });
+    } finally {
+      setReadinessRefreshing(false);
+    }
+  }
 
   async function check(event: React.FormEvent) {
     event.preventDefault();
@@ -305,7 +342,7 @@ function App() {
 
   return <main><header><div className="brand"><span className="mark">G</span> Grounded <span className="muted">or Not</span></div><div className="header-status"><span className={`service-status ${serviceReadiness?.status === 'ready' ? 'service-ready' : 'service-down'}`} aria-live="polite" aria-label="Local API readiness">{serviceReadiness?.status === 'ready' ? 'LOCAL API READY' : serviceReadiness ? 'LOCAL API UNAVAILABLE' : 'CONNECTING TO API'}</span><span className="sample">{isSample ? 'SAMPLE REPORT' : 'LOCAL REVIEW'}</span></div></header>
     <WorkspacePanel><TenantAccess /></WorkspacePanel>
-    {serviceReadiness?.verification && <p className="service-note">{serviceReadiness.verification.reason}</p>}
+    <OperationsPanel readiness={serviceReadiness} refreshing={readinessRefreshing} onRefresh={() => void refreshReadiness()} />
     <section className="intro"><p className="eyebrow">VERIFICATION WORKSPACE</p><h1>Evidence you can follow.</h1><p>Explore how a customer support answer compares with its governing policy.</p></section>
     <div className="layout"><section className="card"><div className="cardhead"><div><p className="eyebrow">PLAYGROUND</p><h2>Check an answer</h2></div></div>
       <form onSubmit={check}>
