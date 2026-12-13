@@ -112,8 +112,8 @@ class GroundedOIDCTokenVerifier(TokenVerifier):
             identity = await self.authenticator.authenticate(token)
         except InvalidOIDCToken:
             return None
-        except OIDCProviderUnavailable:
-            logger.exception("Grounded MCP OIDC verification service is unavailable.")
+        except OIDCProviderUnavailable as error:
+            logger.error("Grounded MCP OIDC verification service is unavailable (%s).", type(error).__name__)
             raise
         return AccessToken(
             token=token,
@@ -177,7 +177,7 @@ def _resolve_publication(timestamp: str) -> dict[str, Any]:
     try:
         resolved = resolve_publication_at(policy_root, timestamp, keyring)
     except (OSError, ValueError, KeyError, TypeError) as error:
-        logger.warning("Tenant policy resolution failed.", exc_info=error)
+        logger.warning("Tenant policy resolution failed (%s).", type(error).__name__)
         raise ValueError("No verified policy publication could be resolved for this tenant and time.") from error
     publication = resolved.get("publication")
     if not isinstance(publication, dict):
@@ -353,7 +353,7 @@ def create_server() -> MCPServer:
                 request.customer_context,
             )
         except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError) as error:
-            logger.warning("Signed phrase diagnostic failed.", exc_info=error)
+            logger.warning("Signed phrase diagnostic failed (%s).", type(error).__name__)
             raise ValueError("No verified approved phrase diagnostic could be resolved for this tenant and time.") from error
 
     @server.tool()
