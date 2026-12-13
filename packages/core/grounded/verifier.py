@@ -27,7 +27,7 @@ from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import extract_context_references, guard_segmentation
 from grounded.slot_validation import compare_durations
 
-PIPELINE_VERSION = "0.31.0-shared-subject-candidates"
+PIPELINE_VERSION = "0.32.0-context-aware-exact-evidence"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 
 
@@ -166,10 +166,10 @@ def verify(answer: str, policy: str, question: str = "", *,
     segmentation = guard_segmentation(answer, candidate_segmentation)
     claims: list[dict[str, Any]] = []
     retrieval_attached = False
-    exact_echo_enabled = (
-        not question.strip() and customer_context is None and conversation is None
-        and len(segmentation["spans"]) == 1 and exhaustive
-    )
+    # Literal source identity and an anchored duration-only comparison do not
+    # depend on intent or customer context. Claim-level guards below still
+    # prevent qualified or unresolved contextual claims from being auto-supported.
+    exact_echo_enabled = exhaustive
     for index, (start, end) in enumerate(segmentation["spans"], start=1):
         source_text = answer[start:end]
         text = source_text
