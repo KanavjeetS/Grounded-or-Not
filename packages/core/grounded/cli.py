@@ -375,13 +375,18 @@ def check(
                 typer.echo(f"Content type (provisional): {claim['claim_kind']} via {claim['classification_method']}")
             if claim.get("decided_by") == "exact_policy_echo_v1":
                 typer.echo("Decision basis: exact match to one policy paragraph (text identity only).")
-            if claim.get("decided_by") == "exact_duration_subset_v1":
-                typer.echo("Decision basis: exact wording outside one anchored duration; the claimed duration is contained by the policy duration.")
+            if claim.get("decided_by") in {"exact_duration_subset_v1", "exact_duration_conflict_v1"}:
+                if claim["verdict"] == "SUPPORTED":
+                    typer.echo("Decision basis: exact wording outside one anchored duration; the claimed duration is contained by the policy duration.")
+                else:
+                    typer.echo("Decision basis: exact wording outside one anchored duration; the duration rule trace gives a policy counterexample.")
                 comparison = (claim.get("rule_trace") or {}).get("duration_comparison") or {}
                 if comparison:
-                    typer.echo("Duration rule trace (claim predicate contained by policy predicate):")
+                    typer.echo(f"Duration rule trace ({comparison['status'].lower().replace('_', ' ')}):")
                     typer.echo(f"  Claim:  {json.dumps(comparison['claim'], ensure_ascii=False, sort_keys=True)}")
                     typer.echo(f"  Policy: {json.dumps(comparison['policy'], ensure_ascii=False, sort_keys=True)}")
+                    if comparison.get("counterexample") is not None:
+                        typer.echo(f"  Counterexample: {json.dumps(comparison['counterexample'], ensure_ascii=False, sort_keys=True)}")
                 for evidence in claim.get("evidence", []):
                     typer.echo(f"Evidence {evidence['clause']}: {evidence['text']}")
             if claim.get("condition_spans"):
