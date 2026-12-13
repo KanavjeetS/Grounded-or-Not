@@ -44,6 +44,10 @@ The shared verification request schema is shipped with the Python package and ge
 
 Evaluation suites and gate files use a safe YAML loader in both the CLI and local API. Duplicate explicit keys are rejected at every mapping depth, while YAML merge keys remain supported.
 
+## Releasing the CLI
+
+Installable CLI release assets are built and attached to GitHub Releases by a version-matched workflow. A project license decision and root license text are required before that workflow will publish assets; see [the release guide](docs/releasing.md).
+
 ## API SDK clients
 
 `POST /v1/guardrail` is a buffered, fail-closed integration boundary. Send a normal verification request with `"mode":"inline"`; its response contains the regular report and a `delivery` decision: `allow` only for `GROUNDED`, `block` for `POLICY_VIOLATION`, and `handoff` for partial, review, degraded, or unknown outcomes. Every decision is marked `provisional`. The dashboard exposes this as an opt-in mode, and Python and TypeScript clients provide `guardrail` methods. The CLI offers `grounded check --delivery-decision`. This endpoint does not stream, regenerate an answer, infer intent, resolve a signed active publication, or apply tenant-specific fallback settings. Treat it as an integration preview until those gateway controls and production evaluation gates are implemented.
