@@ -29,6 +29,38 @@ def test_report_identity_is_stable_and_depends_on_all_inputs():
     assert report["report_id"] != verify("Answer", "Another policy", "Question")["report_id"]
 
 
+def test_exact_policy_echo_can_be_supported_with_question_context_and_other_claims():
+    answer = "Refunds take 5–7 business days. Return shipping is always free."
+    report = verify(
+        answer,
+        "Refunds take 5–7 business days.",
+        "When will I receive a refund?",
+        customer_context={"plan": "basic"},
+        conversation=[{"role": "user", "content": "My refund was approved."}],
+    )
+
+    assert report["claims"][0]["verdict"] == "SUPPORTED"
+    assert report["claims"][0]["decided_by"] == "exact_policy_echo_v1"
+    assert report["claims"][0]["evidence"][0]["text"] == "Refunds take 5–7 business days."
+    assert report["claims"][1]["verdict"] == "ABSTAIN"
+    assert report["answer_verdict"] == "NEEDS_REVIEW"
+
+
+def test_duration_subset_can_be_supported_with_question_context_and_conversation():
+    report = verify(
+        "Returns are allowed within two weeks of delivery.",
+        "Returns are allowed within 14 days of delivery.",
+        "How long do I have?",
+        customer_context={"plan": "basic"},
+        conversation=[{"role": "user", "content": "I have a regular item."}],
+    )
+
+    claim = report["claims"][0]
+    assert claim["verdict"] == "SUPPORTED"
+    assert claim["decided_by"] == "exact_duration_subset_v1"
+    assert claim["rule_trace"]["duration_comparison"]["status"] == "CONTAINED"
+
+
 def test_tier_a_decomposes_shared_subject_predicates_without_losing_source_spans():
     answer = "The company offers free shipping and accepts returns."
     report = verify(
