@@ -16,6 +16,7 @@ import re
 from datetime import date
 from io import BytesIO
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 from jsonschema import Draft202012Validator, FormatChecker
 import rfc8785
@@ -562,6 +563,44 @@ def validate_exception_graph(rule_set: dict[str, Any]) -> list[str]:
     return errors
 
 
+def _valid_git_source_provenance(connector: dict[str, Any]) -> bool:
+    repository = connector.get("repository")
+    if not isinstance(repository, str) or len(repository) > 2_048:
+        return False
+    try:
+        parsed_repository = urlsplit(repository)
+        repository_valid = (
+            bool(parsed_repository.hostname) and
+            parsed_repository.username is None and parsed_repository.password is None
+            if parsed_repository.scheme == "https" else
+            parsed_repository.scheme == "file" and not parsed_repository.netloc and bool(parsed_repository.path)
+        )
+    except ValueError:
+        return False
+    ref = connector.get("ref")
+    ref_valid = (
+        isinstance(ref, str) and len(ref) <= 255 and
+        (ref == "HEAD" or (
+            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", ref) is not None and
+            ".." not in ref and "//" not in ref and "@{" not in ref and
+            not ref.endswith(("/", ".")) and not ref.startswith("-")
+        ))
+    )
+    commit = connector.get("commit_sha")
+    prefix = connector.get("path_prefix")
+    prefix_valid = (
+        isinstance(prefix, str) and prefix == "." or
+        isinstance(prefix, str) and bool(prefix) and not prefix.startswith("/") and
+        not prefix.endswith("/") and "\\" not in prefix and "\0" not in prefix and
+        ":" not in prefix and all(part not in {"", ".", ".."} for part in prefix.split("/"))
+    )
+    return (
+        repository_valid and not parsed_repository.query and not parsed_repository.fragment and ref_valid and
+        isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) is not None and
+        prefix_valid
+    )
+
+
 def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     """Check the content hash and text spans of a supported draft snapshot."""
     if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2", "docling-pdf-clauses-0.3", "docling-pdf-clauses-0.4", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"}:
@@ -753,14 +792,17 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                 not isinstance(connector.get("subdomain"), str) or
                 re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", connector["subdomain"]) is None
             )
+            git_source_invalid = connector_type == "git" and not _valid_git_source_provenance(connector)
             connector_fields = {
                 "s3": {"type", "bucket", "prefix", "objects"},
                 "zendesk": {"type", "subdomain", "locale", "objects"},
                 "freshdesk": {"type", "subdomain", "objects"},
                 "dashboard_upload": {"type", "objects"},
+                "git": {"type", "repository", "ref", "commit_sha", "path_prefix", "objects"},
             }
             if (connector_type not in connector_fields or s3_source_invalid or zendesk_source_invalid or
-                freshdesk_source_invalid or set(connector) != connector_fields.get(connector_type) or
+                freshdesk_source_invalid or git_source_invalid or
+                set(connector) != connector_fields.get(connector_type) or
                 not isinstance(connector.get("objects"), list)):
                 raise ValueError("Invalid source connector provenance.")
             source_objects: dict[str, dict[str, Any]] = {}
@@ -771,6 +813,7 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                     "freshdesk": {"document_id", "external_id", "source_sha256", "size_bytes",
                                   "updated_at", "category_id", "folder_id"},
                     "dashboard_upload": {"document_id", "original_name", "source_sha256", "size_bytes"},
+                    "git": {"document_id", "git_blob_oid", "source_sha256", "size_bytes"},
                 }
                 if (not isinstance(source_object, dict) or
                     set(source_object) - object_fields[connector_type] or
@@ -798,6 +841,10 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                         not isinstance(source_object.get("original_name"), str) or
                         not source_object["original_name"] or len(source_object["original_name"]) > 256 or
                         "/" in source_object["original_name"] or "\\" in source_object["original_name"]
+                    )) or
+                    (connector_type == "git" and (
+                        not isinstance(source_object.get("git_blob_oid"), str) or
+                        re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", source_object["git_blob_oid"]) is None
                     ))):
                     raise ValueError("Invalid source connector object provenance.")
                 source_objects[source_object["document_id"]] = source_object

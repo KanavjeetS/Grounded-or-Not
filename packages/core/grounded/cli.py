@@ -33,6 +33,7 @@ from grounded.remote_backup import (
 from grounded.zendesk_source import download_zendesk_articles
 from grounded.zendesk_oauth import get_zendesk_access_token, login_zendesk, logout_zendesk
 from grounded.freshdesk_source import download_freshdesk_articles
+from grounded.git_source import download_git_sources
 from grounded.rule_analysis import analyze_rules
 from grounded.evidence import close_evidence
 from grounded.evaluation import evaluate_gates, evaluate_suite, to_junit, validate_evaluation_response
@@ -621,6 +622,48 @@ def compile_s3_policy(
         typer.echo(str(error), err=True)
         raise typer.Exit(2) from error
     typer.echo(f"Created draft snapshot {snapshot['snapshot_id']} from {source} at {out}")
+
+
+@app.command("compile-git")
+def compile_git_policy(
+    repository: str = typer.Argument(..., help="Credential-free HTTPS or local file URL for a Git repository."),
+    out: Path = typer.Option(..., "--out", help="New snapshot JSON file."),
+    path_prefix: str = typer.Option(".", "--path", help="Repository-relative path containing policy documents."),
+    ref: str = typer.Option("HEAD", "--ref", help="Branch, tag, or HEAD to fetch; its resolved commit is recorded."),
+    metadata: Path = typer.Option(None, "--metadata", exists=True, dir_okay=False, readable=True,
+                                  help="Local JSON manifest keyed by paths relative to the repository."),
+    no_rules: bool = typer.Option(False, "--no-rules", help="Create an unapproved draft without extracted rules."),
+    pdf_parser: str = typer.Option("pypdf", "--pdf-parser", help="PDF parser: pypdf or docling (local OCR and layout extraction)."),
+    pdf_ocr_language: str = typer.Option("iso:en", "--pdf-ocr-language", help="Single OCR language as a BCP-47 tag prefixed with iso:, for example iso:en or iso:fr."),
+    pdf_fallback: str = typer.Option("none", "--pdf-fallback", help="Optional Docling fallback: none or granite_docling."),
+    docling_artifacts: Path = typer.Option(None, "--docling-artifacts", exists=True, file_okay=False, readable=True,
+                                           help="Pre-fetched local Docling model artifacts directory."),
+) -> None:
+    """Fetch policy documents from a Git ref and compile an unapproved draft."""
+    if not no_rules:
+        typer.echo("Rule extraction is not available. Use --no-rules to create a draft.", err=True)
+        raise typer.Exit(2)
+    try:
+        metadata_manifest = _read_json(metadata) if metadata else None
+        if metadata is not None and not isinstance(metadata_manifest, dict):
+            raise ValueError("Policy metadata manifest root must be a JSON object.")
+        with tempfile.TemporaryDirectory(prefix="grounded-git-policies-") as staging:
+            source_directory = Path(staging)
+            source_connector = download_git_sources(
+                repository, source_directory, ref=ref, path_prefix=path_prefix,
+            )
+            snapshot = compile_text_policies(
+                source_directory, include_pdf=True, metadata=metadata_manifest,
+                pdf_parser=pdf_parser, docling_artifacts=docling_artifacts,
+                pdf_fallback=pdf_fallback, source_connector=source_connector,
+                pdf_ocr_language=pdf_ocr_language,
+            )
+            output = (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            create_new_file_atomic(out, output)
+    except (OSError, UnicodeError, ValueError, RuntimeError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(2) from error
+    typer.echo(f"Created draft snapshot {snapshot['snapshot_id']} from Git {repository} at {out}")
 
 
 @app.command("compile-zendesk")
