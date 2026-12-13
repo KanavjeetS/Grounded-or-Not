@@ -808,6 +808,7 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                 not isinstance(connector.get("objects"), list)):
                 raise ValueError("Invalid source connector provenance.")
             source_objects: dict[str, dict[str, Any]] = {}
+            source_external_ids: set[str] = set()
             for source_object in connector["objects"]:
                 object_fields = {
                     "s3": {"document_id", "source_sha256", "size_bytes", "etag"},
@@ -832,11 +833,13 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                     (connector_type == "zendesk" and (
                         not isinstance(source_object.get("external_id"), str) or
                         not source_object["external_id"].isdecimal() or
+                        source_object["document_id"] != f"articles/{source_object['external_id']}.html" or
                         not isinstance(source_object.get("updated_at"), str) or not source_object["updated_at"]
                     )) or
                     (connector_type == "freshdesk" and (
                         not isinstance(source_object.get("external_id"), str) or
                         not source_object["external_id"].isdecimal() or
+                        source_object["document_id"] != f"articles/{source_object['external_id']}.html" or
                         not isinstance(source_object.get("updated_at"), str) or not source_object["updated_at"] or
                         type(source_object.get("category_id")) is not int or source_object["category_id"] <= 0 or
                         type(source_object.get("folder_id")) is not int or source_object["folder_id"] <= 0
@@ -844,6 +847,7 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                     (connector_type == "intercom" and (
                         not isinstance(source_object.get("external_id"), str) or
                         re.fullmatch(r"[0-9]{1,64}", source_object["external_id"]) is None or
+                        source_object["document_id"] != f"articles/{source_object['external_id']}.html" or
                         not isinstance(source_object.get("updated_at"), str) or
                         re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",
                                      source_object["updated_at"]) is None or
@@ -861,6 +865,11 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                         re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", source_object["git_blob_oid"]) is None
                     ))):
                     raise ValueError("Invalid source connector object provenance.")
+                if connector_type in {"zendesk", "freshdesk", "intercom"}:
+                    external_id = source_object["external_id"]
+                    if external_id in source_external_ids:
+                        raise ValueError("Invalid source connector object provenance.")
+                    source_external_ids.add(external_id)
                 source_objects[source_object["document_id"]] = source_object
             if set(source_objects) != set(documents):
                 raise ValueError("Source connector objects do not match the snapshot documents.")
