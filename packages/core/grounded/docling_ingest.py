@@ -13,6 +13,10 @@ from typing import Any
 
 GRANITE_DOCLING_MODEL = "ibm-granite/granite-docling-258M"
 GRANITE_DOCLING_REVISION = "cfc93c2fafd4b19bc7ea2f4206d4579d0ab9de6a"
+LAYOUT_MODEL = "docling-project/docling-layout-heron"
+LAYOUT_MODEL_REVISION = "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8"
+TABLE_MODEL = "docling-project/docling-models"
+TABLE_MODEL_REVISION = "v2.3.0"
 
 
 def docling_version() -> str:
@@ -54,6 +58,10 @@ def _new_converter(
     options.do_ocr = True
     options.do_table_structure = True
     options.enable_remote_services = False
+    layout_spec = options.layout_options.model_spec
+    if layout_spec.repo_id != LAYOUT_MODEL:
+        raise RuntimeError("The Docling layout preset resolved to an unexpected model.")
+    layout_spec.revision = LAYOUT_MODEL_REVISION
     if artifacts_path is not None:
         options.artifacts_path = str(artifacts_path)
     return converter_module.DocumentConverter(
