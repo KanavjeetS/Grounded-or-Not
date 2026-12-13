@@ -9,6 +9,7 @@ groups:
         annotations:
           summary: Grounded telemetry collector is not being scraped
           description: Prometheus cannot scrape the OpenTelemetry Collector metrics endpoint.
+          runbook_url: https://github.com/KanavjeetS/Grounded-or-Not/blob/main/deploy/observability/runbook.md#collector-scrape-missing
 
       - alert: GroundedApiReadinessProbeMissing
         expr: up{job="grounded-api-readiness"} == 0
@@ -18,6 +19,7 @@ groups:
         annotations:
           summary: Grounded API readiness probe is unavailable
           description: Prometheus cannot reach the API health probe through the Blackbox Exporter.
+          runbook_url: https://github.com/KanavjeetS/Grounded-or-Not/blob/main/deploy/observability/runbook.md#readiness-probe-missing
 
       - alert: GroundedApiNotReady
         expr: probe_success{job="grounded-api-readiness"} == 0
@@ -27,6 +29,7 @@ groups:
         annotations:
           summary: Grounded API readiness check is failing
           description: The API /health/ready endpoint has failed its HTTP probe for two minutes.
+          runbook_url: https://github.com/KanavjeetS/Grounded-or-Not/blob/main/deploy/observability/runbook.md#api-not-ready
 
       - alert: GroundedApiHighServerErrorRatio
         expr: |
@@ -39,6 +42,7 @@ groups:
         annotations:
           summary: Grounded API server error ratio is above 5%
           description: More than 5% of API requests returned 5xx for five minutes with at least 100 requests.
+          runbook_url: https://github.com/KanavjeetS/Grounded-or-Not/blob/main/deploy/observability/runbook.md#api-server-error-ratio
 
       - alert: GroundedApiHighP95Latency
         expr: |
@@ -51,6 +55,7 @@ groups:
         annotations:
           summary: Grounded API p95 latency is above two seconds
           description: API request p95 latency has exceeded the starter two-second threshold for ten minutes.
+          runbook_url: https://github.com/KanavjeetS/Grounded-or-Not/blob/main/deploy/observability/runbook.md#api-latency
 
   - name: grounded-or-not-batch
     rules:
@@ -65,6 +70,7 @@ groups:
         annotations:
           summary: Grounded batch item failure ratio is above 5%
           description: More than 5% of batch items failed for five minutes with at least 20 items in the window.
+          runbook_url: https://github.com/KanavjeetS/Grounded-or-Not/blob/main/deploy/observability/runbook.md#batch-item-failure-ratio
 
       - alert: GroundedBatchJobsCompletingWithErrors
         expr: increase(grounded_batch_jobs_completed_total{grounded_batch_job_status="completed_with_errors"}[10m]) > 0
@@ -74,6 +80,7 @@ groups:
         annotations:
           summary: A Grounded batch job completed with errors
           description: At least one batch job reached completed_with_errors in the last ten minutes.
+          runbook_url: https://github.com/KanavjeetS/Grounded-or-Not/blob/main/deploy/observability/runbook.md#batch-job-completed-with-errors
 
       - alert: GroundedBatchWorkerLeaseLost
         expr: increase(grounded_batch_worker_lease_events_total{grounded_batch_lease_outcome="lost"}[5m]) > 0
@@ -83,6 +90,7 @@ groups:
         annotations:
           summary: A Grounded batch worker lost a lease
           description: A lost worker lease was recorded in the last five minutes; inspect worker ownership and database connectivity.
+          runbook_url: https://github.com/KanavjeetS/Grounded-or-Not/blob/main/deploy/observability/runbook.md#batch-worker-lease-lost
 
       - alert: GroundedBatchWorkerClaimErrors
         expr: |
@@ -95,3 +103,4 @@ groups:
         annotations:
           summary: Grounded batch queue claim errors exceed 5%
           description: More than 5% of worker claim polls failed for five minutes with at least 20 polls in the window.
+          runbook_url: https://github.com/KanavjeetS/Grounded-or-Not/blob/main/deploy/observability/runbook.md#batch-worker-claim-errors
