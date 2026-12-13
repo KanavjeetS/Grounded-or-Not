@@ -12,6 +12,7 @@ from xml.etree import ElementTree
 from jsonschema import Draft202012Validator
 import rfc8785
 
+from grounded.contracts import validate_request
 from grounded.verifier import PIPELINE_VERSION, verify
 
 
@@ -154,6 +155,18 @@ def evaluate_suite(suite: dict[str, Any]) -> dict[str, Any]:
     if errors:
         error = sorted(errors, key=lambda item: list(map(str, item.absolute_path)))[0]
         raise ValueError(f"Invalid suite at {'.'.join(map(str, error.absolute_path)) or 'root'}: {error.message}")
+    for case in suite["cases"]:
+        request: dict[str, object] = {
+            "answer": case["answer"], "policy_set": suite["policy"],
+            "question": case.get("question", ""),
+        }
+        for field in ("customer_context", "conversation"):
+            if field in case:
+                request[field] = case[field]
+        try:
+            validate_request(request)
+        except ValueError as error:
+            raise ValueError(f"Invalid request in evaluation case {case['id']}: {error}") from error
     try:
         suite_sha256 = sha256(rfc8785.dumps(suite)).hexdigest()
     except (rfc8785.CanonicalizationError, TypeError, ValueError) as error:
