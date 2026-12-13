@@ -316,7 +316,7 @@ def compile_text_policies(
         "schema_version": "0.1",
         "compiler": ("html-clauses-0.1" if any(path.suffix.lower() in {".html", ".htm"} for path in files) else
                      "docx-clauses-0.3" if any(path.suffix.lower() == ".docx" for path in files) else
-                     "docling-pdf-clauses-0.2" if pdf_parser == "docling" and any(path.suffix.lower() == ".pdf" for path in files) else
+                     "docling-pdf-clauses-0.3" if pdf_parser == "docling" and any(path.suffix.lower() == ".pdf" for path in files) else
                      "pdf-clauses-0.2" if any(path.suffix.lower() == ".pdf" for path in files) else "text-clauses-0.2"),
         "status": "draft",
         "documents": documents,
@@ -332,6 +332,10 @@ def compile_text_policies(
             from grounded.docling_ingest import (
                 GRANITE_DOCLING_MODEL,
                 GRANITE_DOCLING_REVISION,
+                LAYOUT_MODEL,
+                LAYOUT_MODEL_REVISION,
+                TABLE_MODEL,
+                TABLE_MODEL_REVISION,
                 docling_version,
             )
             snapshot["limitations"].append("Docling local OCR and layout extraction are enabled; verify source pages and clause boundaries before use")
@@ -341,6 +345,11 @@ def compile_text_policies(
                 "name": "docling", "table_structure": True, "ocr": True, "remote_services": False,
                 "fallback": pdf_fallback, "fallback_triggered": granite_fallback_used,
                 "docling_version": docling_version(),
+                "layout_model": LAYOUT_MODEL,
+                "layout_model_revision": LAYOUT_MODEL_REVISION,
+                "table_model": TABLE_MODEL,
+                "table_model_revision": TABLE_MODEL_REVISION,
+                "ocr_engine_selector": "auto",
                 "fallback_model": GRANITE_DOCLING_MODEL if pdf_fallback == "granite_docling" else None,
                 "fallback_model_revision": GRANITE_DOCLING_REVISION if pdf_fallback == "granite_docling" else None,
             }
@@ -511,7 +520,7 @@ def validate_exception_graph(rule_set: dict[str, Any]) -> list[str]:
 
 def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     """Check the content hash and text spans of a supported draft snapshot."""
-    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"}:
+    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2", "docling-pdf-clauses-0.3", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"}:
         raise ValueError("Expected a draft snapshot from a supported policy compiler.")
     claimed_id = snapshot.get("snapshot_id")
     content = {key: value for key, value in snapshot.items() if key != "snapshot_id"}
@@ -540,7 +549,7 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                 _validate_document_metadata(document["metadata"])
             if "pages" in document:
                 pages = document["pages"]
-                if (snapshot["compiler"] not in {"pdf-text-0.1", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"} or
+                if (snapshot["compiler"] not in {"pdf-text-0.1", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2", "docling-pdf-clauses-0.3", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"} or
                     not isinstance(pages, list) or not pages or
                     not isinstance(document.get("source_sha256"), str) or
                     not re.fullmatch(r"[0-9a-f]{64}", document["source_sha256"])):
@@ -559,6 +568,13 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                         parser_config.get("fallback") not in {"none", "granite_docling"} or
                         type(parser_config.get("fallback_triggered")) is not bool or
                         not isinstance(parser_config.get("docling_version"), str) or not parser_config["docling_version"] or
+                        (snapshot["compiler"] == "docling-pdf-clauses-0.3" and (
+                            parser_config.get("layout_model") != "docling-project/docling-layout-heron" or
+                            parser_config.get("layout_model_revision") != "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8" or
+                            parser_config.get("table_model") != "docling-project/docling-models" or
+                            parser_config.get("table_model_revision") != "v2.3.0" or
+                            parser_config.get("ocr_engine_selector") != "auto"
+                        )) or
                         (parser_config.get("fallback") == "granite_docling" and (
                             parser_config.get("fallback_model") != "ibm-granite/granite-docling-258M" or
                             parser_config.get("fallback_model_revision") != "cfc93c2fafd4b19bc7ea2f4206d4579d0ab9de6a"
@@ -571,7 +587,7 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                     )
                 if "pdf_parser" in snapshot and parser_config_invalid:
                     raise ValueError("Invalid PDF parser configuration.")
-                if snapshot["compiler"] in {"docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2"} and "pdf_parser" not in snapshot:
+                if snapshot["compiler"] in {"docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2", "docling-pdf-clauses-0.3"} and "pdf_parser" not in snapshot:
                     raise ValueError("Docling parser configuration is missing.")
                 expected_start = 0
                 for number, page in enumerate(pages, 1):

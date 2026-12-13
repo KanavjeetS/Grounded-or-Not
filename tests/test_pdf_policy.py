@@ -1,5 +1,6 @@
 import json
 from hashlib import sha256
+from types import SimpleNamespace
 
 import pytest
 from reportlab.pdfgen import canvas
@@ -9,6 +10,7 @@ from grounded.cli import app
 from grounded.action_reasoning import analyze_action
 from grounded.evidence import close_evidence
 from grounded.policy import adjust_draft_clause_span, compile_text_policies, validate_draft_snapshot
+from grounded.docling_ingest import _new_converter
 from grounded.policy_diff import compare_snapshots
 from grounded.retrieval import build_index, search_index
 from grounded.snapshot_review import review_snapshot
@@ -23,6 +25,88 @@ def make_pdf(path, pages, title=None):
             pdf.drawString(72, 700, text)
         pdf.showPage()
     pdf.save()
+
+
+def test_docling_converter_pins_layout_revision():
+    options = SimpleNamespace(
+        layout_options=SimpleNamespace(model_spec=SimpleNamespace(
+            repo_id="docling-project/docling-layout-heron", revision="main",
+        )),
+    )
+
+    class PipelineOptions:
+        @staticmethod
+        def PdfPipelineOptions():
+            return options
+
+    class Converter:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    converter_module = SimpleNamespace(
+        DocumentConverter=Converter,
+        PdfFormatOption=lambda **kwargs: kwargs,
+    )
+    converter = _new_converter(
+        SimpleNamespace(PDF="pdf"), converter_module, PipelineOptions,
+        artifacts_path=None, granite=False,
+    )
+
+    assert options.layout_options.model_spec.revision == "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8"
+    assert converter.kwargs["format_options"]["pdf"]["pipeline_options"] is options
+    assert options.do_ocr and options.do_table_structure
+    assert options.enable_remote_services is False
+
+
+def test_docling_converter_rejects_unexpected_layout_model():
+    options = SimpleNamespace(layout_options=SimpleNamespace(
+        model_spec=SimpleNamespace(repo_id="unexpected/model", revision="main"),
+    ))
+
+    class PipelineOptions:
+        @staticmethod
+        def PdfPipelineOptions():
+            return options
+
+    with pytest.raises(RuntimeError, match="unexpected model"):
+        _new_converter(
+            SimpleNamespace(PDF="pdf"), SimpleNamespace(), PipelineOptions,
+            artifacts_path=None, granite=False,
+        )
+
+
+def test_docling_snapshot_records_and_validates_model_pins(tmp_path, monkeypatch):
+    import grounded.docling_ingest as docling_ingest
+
+    source = tmp_path / "policy.pdf"
+    make_pdf(source, ["Refunds within 14 days."])
+    monkeypatch.setattr(docling_ingest, "extract_pdf_pages", lambda *args, **kwargs: (["Refunds within 14 days."], [], False))
+    monkeypatch.setattr(docling_ingest, "docling_version", lambda: "2.157.0")
+
+    snapshot = compile_text_policies(tmp_path, include_pdf=True, pdf_parser="docling")
+    config = snapshot["pdf_parser"]
+    assert snapshot["compiler"] == "docling-pdf-clauses-0.3"
+    assert config["layout_model_revision"] == "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8"
+    assert config["table_model_revision"] == "v2.3.0"
+    assert config["ocr_engine_selector"] == "auto"
+    assert validate_draft_snapshot(snapshot) == snapshot
+
+    legacy = json.loads(json.dumps(snapshot))
+    legacy["compiler"] = "docling-pdf-clauses-0.2"
+    for key in ("layout_model", "layout_model_revision", "table_model", "table_model_revision", "ocr_engine_selector"):
+        legacy["pdf_parser"].pop(key)
+    legacy_content = {key: value for key, value in legacy.items() if key != "snapshot_id"}
+    import rfc8785
+    legacy["snapshot_id"] = "sha256:" + sha256(rfc8785.dumps(legacy_content)).hexdigest()
+    assert validate_draft_snapshot(legacy) == legacy
+
+    tampered = json.loads(json.dumps(snapshot))
+    tampered["pdf_parser"]["layout_model_revision"] = "main"
+    content = {key: value for key, value in tampered.items() if key != "snapshot_id"}
+    # Snapshot identity uses RFC 8785; recompute it with the same canonicalizer.
+    tampered["snapshot_id"] = "sha256:" + sha256(rfc8785.dumps(content)).hexdigest()
+    with pytest.raises(ValueError, match="PDF parser configuration"):
+        validate_draft_snapshot(tampered)
 
 
 def test_pdf_compiles_with_page_mapped_evidence_and_stable_identity(tmp_path):
