@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Coroutine
 import asyncio
-from datetime import timezone
+from datetime import date, timezone
 import hashlib
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.routing import APIRoute
@@ -40,8 +40,8 @@ from grounded.snapshot_review import review_snapshot
 from grounded.policy_signing import prepare_approval, create_publication, verify_publication
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
 from grounded.policy_store import (
-    activate_publication, export_policy_store, install_publication, inspect_policy_store,
-    resolve_publication_at, restore_policy_store,
+    activate_publication, create_policy_store_anchor, export_policy_store, install_publication,
+    inspect_policy_store, resolve_publication_at, restore_policy_store, verify_policy_store_anchor,
 )
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
 from grounded.contracts import (
@@ -234,6 +234,34 @@ class PolicyStoreInspectRequest(BaseModel):
 
 class PolicyStoreBackupRequest(PolicyStoreInspectRequest):
     pass
+
+
+class PolicyStoreAnchorRequest(PolicyStoreInspectRequest):
+    anchor_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class PolicyStoreAnchorVerifyRequest(PolicyStoreInspectRequest):
+    anchor: dict[str, Any]
+
+
+class PolicyStoreAnchorResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    anchor_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    event_count: int = Field(ge=1)
+    event_hash: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    publication_count: int = Field(ge=1)
+    anchor_hash: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+
+
+class PolicyStoreAnchorVerificationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    valid: Literal[True]
+    anchor_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    event_count: int = Field(ge=1)
+    event_hash: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    anchor_hash: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
 
 
 class PolicyStoreRestoreRequest(BaseModel):
@@ -1419,6 +1447,35 @@ def backup_policy_store_history(request: PolicyStoreBackupRequest, http_request:
     root = _policy_store_root(http_request)
     try:
         return export_policy_store(root, request.keyring)
+    except PolicyStoreLockTimeout as error:
+        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-store/anchor", response_model=PolicyStoreAnchorResponse)
+def create_policy_store_history_anchor(request: PolicyStoreAnchorRequest, http_request: Request) -> dict[str, Any]:
+    """Create a verified checkpoint for one completed UTC day of policy history."""
+    try:
+        anchor_date = date.fromisoformat(request.anchor_date)
+        if anchor_date.isoformat() != request.anchor_date:
+            raise ValueError("Policy store anchor date must use canonical YYYY-MM-DD format.")
+        return create_policy_store_anchor(_policy_store_root(http_request), anchor_date, request.keyring)
+    except PolicyStoreLockTimeout as error:
+        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/policy-store/anchor/verify", response_model=PolicyStoreAnchorVerificationResponse)
+def verify_policy_store_history_anchor(
+    request: PolicyStoreAnchorVerifyRequest, http_request: Request,
+) -> dict[str, Any]:
+    """Verify an externally retained policy-history checkpoint against the local ledger."""
+    try:
+        return verify_policy_store_anchor(_policy_store_root(http_request), request.anchor, request.keyring)
     except PolicyStoreLockTimeout as error:
         raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
                             headers={"Retry-After": "1"}) from error

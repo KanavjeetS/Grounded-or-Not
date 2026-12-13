@@ -6,7 +6,7 @@ import asyncio
 import base64
 import binascii
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import date, datetime
 from functools import lru_cache
 import json
 from importlib.resources import files
@@ -911,6 +911,35 @@ class GroundedClient:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/policy-store/backup")
 
+    def create_policy_store_anchor(self, anchor_date: str, keyring: Mapping[str, Any]) -> dict[str, Any]:
+        """Create a signed-publication-verified checkpoint for a completed UTC day."""
+        try:
+            parsed_date = date.fromisoformat(anchor_date)
+        except (TypeError, ValueError) as error:
+            raise ValueError("anchor_date must use canonical YYYY-MM-DD format.") from error
+        if parsed_date.isoformat() != anchor_date:
+            raise ValueError("anchor_date must use canonical YYYY-MM-DD format.")
+        try:
+            response = self._http.post("v1/policy-store/anchor", json={
+                "anchor_date": anchor_date, "keyring": _policy_store_object(keyring, "Keyring"),
+            })
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/anchor")
+
+    def verify_policy_store_anchor(
+        self, anchor: Mapping[str, Any], keyring: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Verify an externally retained daily checkpoint against policy history."""
+        try:
+            response = self._http.post("v1/policy-store/anchor/verify", json={
+                "anchor": _policy_store_object(anchor, "Policy store anchor"),
+                "keyring": _policy_store_object(keyring, "Keyring"),
+            })
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/anchor/verify")
+
     def restore_policy_store(
         self, backup: Mapping[str, Any], keyring: Mapping[str, Any], *, idempotency_key: str | None = None,
     ) -> dict[str, Any]:
@@ -1379,6 +1408,35 @@ class AsyncGroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/policy-store/backup")
+
+    async def create_policy_store_anchor(self, anchor_date: str, keyring: Mapping[str, Any]) -> dict[str, Any]:
+        """Create a signed-publication-verified checkpoint for a completed UTC day."""
+        try:
+            parsed_date = date.fromisoformat(anchor_date)
+        except (TypeError, ValueError) as error:
+            raise ValueError("anchor_date must use canonical YYYY-MM-DD format.") from error
+        if parsed_date.isoformat() != anchor_date:
+            raise ValueError("anchor_date must use canonical YYYY-MM-DD format.")
+        try:
+            response = await self._http.post("v1/policy-store/anchor", json={
+                "anchor_date": anchor_date, "keyring": _policy_store_object(keyring, "Keyring"),
+            })
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/anchor")
+
+    async def verify_policy_store_anchor(
+        self, anchor: Mapping[str, Any], keyring: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Verify an externally retained daily checkpoint against policy history."""
+        try:
+            response = await self._http.post("v1/policy-store/anchor/verify", json={
+                "anchor": _policy_store_object(anchor, "Policy store anchor"),
+                "keyring": _policy_store_object(keyring, "Keyring"),
+            })
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_object_response(response, "/v1/policy-store/anchor/verify")
 
     async def restore_policy_store(
         self, backup: Mapping[str, Any], keyring: Mapping[str, Any], *, idempotency_key: str | None = None,

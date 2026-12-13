@@ -651,6 +651,35 @@ export class GroundedClient {
     return asRecord(await this.send('/v1/policy-store/backup', { keyring }, options), 'Policy store backup response');
   }
 
+  async createPolicyStoreAnchor(
+    anchorDate: string,
+    keyring: Record<string, unknown>,
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    const dateParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(anchorDate);
+    const parsedDate = dateParts ? new Date(0) : null;
+    if (dateParts && parsedDate) parsedDate.setUTCFullYear(
+      Number(dateParts[1]), Number(dateParts[2]) - 1, Number(dateParts[3]),
+    );
+    if (!dateParts || Number(dateParts[1]) < 1 || !parsedDate || Number.isNaN(parsedDate.getTime()) ||
+        parsedDate.toISOString().slice(0, 10) !== anchorDate) {
+      throw new GroundedContractError('anchorDate must use canonical YYYY-MM-DD format');
+    }
+    return asRecord(await this.send('/v1/policy-store/anchor', {
+      anchor_date: anchorDate, keyring,
+    }, options), 'Policy store anchor response');
+  }
+
+  async verifyPolicyStoreAnchor(
+    anchor: Record<string, unknown>,
+    keyring: Record<string, unknown>,
+    options: RequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    return asRecord(await this.send('/v1/policy-store/anchor/verify', {
+      anchor, keyring,
+    }, options), 'Policy store anchor verification response');
+  }
+
   async restorePolicyStore(
     backup: Record<string, unknown>,
     keyring: Record<string, unknown>,

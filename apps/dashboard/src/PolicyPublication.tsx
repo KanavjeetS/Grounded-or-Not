@@ -47,6 +47,25 @@ type StoreState = {
   current_bundle_hash: string | null; current_snapshot_id: string | null;
   events: { sequence: number; action: string; publication_hash: string; recorded_at: string; event_hash: string }[];
 };
+type PolicyStoreAnchor = {
+  schema_version: '0.1'; anchor_date: string; event_count: number; event_hash: string;
+  publication_count: number; anchor_hash: string;
+};
+
+function previousUtcDate(): string {
+  const now = new Date();
+  now.setUTCDate(now.getUTCDate() - 1);
+  return now.toISOString().slice(0, 10);
+}
+
+function isPolicyStoreAnchor(value: unknown): value is PolicyStoreAnchor {
+  return isJsonObject(value) && value.schema_version === '0.1' &&
+    typeof value.anchor_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.anchor_date) &&
+    Number.isSafeInteger(value.event_count) && (value.event_count as number) > 0 &&
+    Number.isSafeInteger(value.publication_count) && (value.publication_count as number) > 0 &&
+    typeof value.event_hash === 'string' && /^sha256:[0-9a-f]{64}$/.test(value.event_hash) &&
+    typeof value.anchor_hash === 'string' && /^sha256:[0-9a-f]{64}$/.test(value.anchor_hash);
+}
 
 async function requestFingerprint(value: string): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
@@ -113,6 +132,8 @@ export default function PolicyPublication() {
   const [proofItemId, setProofItemId] = useState('');
   const [storeState, setStoreState] = useState<StoreState | null>(null);
   const [storeBackup, setStoreBackup] = useState<JsonObject | null>(null);
+  const [storeAnchorDate, setStoreAnchorDate] = useState(previousUtcDate);
+  const [storeAnchor, setStoreAnchor] = useState<PolicyStoreAnchor | null>(null);
   const [resolutionAt, setResolutionAt] = useState('');
   const [resolvedPublication, setResolvedPublication] = useState<Publication | null>(null);
   const [historicalClaim, setHistoricalClaim] = useState('{"subject":"customer","action":"receive_refund","object":"item","conditions":[]}');
@@ -716,6 +737,49 @@ export default function PolicyPublication() {
     } finally { setStoreBusy(false); }
   }
 
+  async function downloadStoreAnchor() {
+    if (!keyring) return;
+    setStoreBusy(true); setError(''); setStatus('');
+    try {
+      const anchor = await request('/v1/policy-store/anchor', { anchor_date: storeAnchorDate, keyring });
+      if (!isPolicyStoreAnchor(anchor)) throw new Error('The API returned an invalid policy-store anchor.');
+      const url = URL.createObjectURL(new Blob([`${JSON.stringify(anchor, null, 2)}\n`], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url; link.download = `grounded-policy-anchor-${anchor.anchor_date}.json`;
+      link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      setStatus(`Downloaded verified policy-store anchor ${anchor.anchor_hash}. Store it in your write-once archive.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to create a policy-store anchor.');
+    } finally { setStoreBusy(false); }
+  }
+
+  async function loadStoreAnchor(file: File | undefined) {
+    setStoreAnchor(null); setError(''); setStatus('');
+    if (!file) return;
+    try {
+      const anchor = asObject(parseJsonStrict(await file.text()));
+      if (!isPolicyStoreAnchor(anchor)) throw new Error('The file is not a valid policy-store anchor.');
+      setStoreAnchor(anchor);
+      setStatus(`Loaded retained policy-store anchor ${anchor.anchor_hash}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to read the policy-store anchor.');
+    }
+  }
+
+  async function verifyStoreAnchor() {
+    if (!keyring || !storeAnchor) return;
+    setStoreBusy(true); setError(''); setStatus('');
+    try {
+      const result = await request('/v1/policy-store/anchor/verify', { anchor: storeAnchor, keyring });
+      if (result.valid !== true || result.anchor_hash !== storeAnchor.anchor_hash) {
+        throw new Error('The retained anchor did not match the current verified policy history.');
+      }
+      setStatus(`Verified retained policy-store anchor ${storeAnchor.anchor_hash}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to verify the retained policy-store anchor.');
+    } finally { setStoreBusy(false); }
+  }
+
   async function loadStoreBackup(file: File | undefined) {
     setStoreBackup(null); setError(''); setStatus('');
     if (!file) return;
@@ -1241,6 +1305,13 @@ export default function PolicyPublication() {
         <button type="button" disabled={!keyring || storeBusy} onClick={refreshStore}>{storeBusy ? 'Loading…' : 'Inspect local policy history'}</button>
         <button type="button" disabled={!keyring || storeBusy} onClick={downloadStoreBackup}>{storeBusy ? 'Preparing…' : 'Download verified store backup'}</button>
         {storeState && <p className="sub" aria-live="polite">{storeState.event_count} events · {storeState.publication_count} versions · active {storeState.current_publication_hash ?? 'none'}</p>}
+        <label htmlFor="policy-store-anchor-date">COMPLETED UTC DAY TO ANCHOR</label>
+        <input id="policy-store-anchor-date" type="date" max={previousUtcDate()} value={storeAnchorDate} onChange={event => setStoreAnchorDate(event.target.value)} />
+        <button type="button" disabled={!keyring || storeBusy || !storeAnchorDate} onClick={downloadStoreAnchor}>{storeBusy ? 'Preparing…' : 'Download verified daily anchor'}</button>
+        <label htmlFor="policy-store-anchor-file">VERIFY RETAINED POLICY-STORE ANCHOR</label>
+        <input id="policy-store-anchor-file" type="file" accept=".json,application/json" onChange={event => loadStoreAnchor(event.target.files?.[0])} />
+        <button type="button" disabled={!keyring || !storeAnchor || storeBusy} onClick={verifyStoreAnchor}>{storeBusy ? 'Verifying…' : 'Verify retained anchor'}</button>
+        <p className="sub">Store downloaded anchors in a separately administered write-once location. Verification checks the saved checkpoint against the complete signed ledger currently configured on the API.</p>
         <label htmlFor="policy-store-backup-file">RESTORE VERIFIED POLICY STORE BACKUP</label>
         <input id="policy-store-backup-file" type="file" accept=".json,application/json" onChange={event => loadStoreBackup(event.target.files?.[0])} />
         <button type="button" disabled={!keyring || !storeBackup || storeBusy} onClick={restoreStoreBackup}>{storeBusy ? 'Verifying and restoring…' : 'Restore backup to staging'}</button>
