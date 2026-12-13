@@ -34,6 +34,7 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "compile-git": {"success": 0, "invalid_input": 2},
     "compile-zendesk": {"success": 0, "invalid_input": 2},
     "compile-freshdesk": {"success": 0, "invalid_input": 2},
+    "compile-intercom": {"success": 0, "invalid_input": 2},
     "zendesk-login": {"success": 0, "invalid_input": 2},
     "zendesk-logout": {"success": 0, "invalid_input": 2},
     "adjust-clause-span": {"success": 0, "invalid_input": 2},
@@ -169,7 +170,7 @@ def build_contract() -> dict[str, Any]:
             "exit_codes": COMMAND_EXIT_CODES[name],
         })
     return {
-        "spec_version": "1.11.0",
+        "spec_version": "1.12.0",
         "program": "grounded",
         "global_parameters": [_parameter_contract("global", parameter) for parameter in command_group.params],
         "help_flags": ["--help"],

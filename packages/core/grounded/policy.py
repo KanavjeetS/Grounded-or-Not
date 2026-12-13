@@ -792,16 +792,18 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                 not isinstance(connector.get("subdomain"), str) or
                 re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", connector["subdomain"]) is None
             )
+            intercom_source_invalid = connector_type == "intercom" and connector.get("api_version") != "2.18"
             git_source_invalid = connector_type == "git" and not _valid_git_source_provenance(connector)
             connector_fields = {
                 "s3": {"type", "bucket", "prefix", "objects"},
                 "zendesk": {"type", "subdomain", "locale", "objects"},
                 "freshdesk": {"type", "subdomain", "objects"},
+                "intercom": {"type", "api_version", "objects"},
                 "dashboard_upload": {"type", "objects"},
                 "git": {"type", "repository", "ref", "commit_sha", "path_prefix", "objects"},
             }
             if (connector_type not in connector_fields or s3_source_invalid or zendesk_source_invalid or
-                freshdesk_source_invalid or git_source_invalid or
+                freshdesk_source_invalid or intercom_source_invalid or git_source_invalid or
                 set(connector) != connector_fields.get(connector_type) or
                 not isinstance(connector.get("objects"), list)):
                 raise ValueError("Invalid source connector provenance.")
@@ -812,6 +814,8 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                     "zendesk": {"document_id", "external_id", "source_sha256", "size_bytes", "updated_at"},
                     "freshdesk": {"document_id", "external_id", "source_sha256", "size_bytes",
                                   "updated_at", "category_id", "folder_id"},
+                    "intercom": {"document_id", "external_id", "source_sha256", "size_bytes",
+                                 "updated_at", "parent_ids"},
                     "dashboard_upload": {"document_id", "original_name", "source_sha256", "size_bytes"},
                     "git": {"document_id", "git_blob_oid", "source_sha256", "size_bytes"},
                 }
@@ -836,6 +840,16 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                         not isinstance(source_object.get("updated_at"), str) or not source_object["updated_at"] or
                         type(source_object.get("category_id")) is not int or source_object["category_id"] <= 0 or
                         type(source_object.get("folder_id")) is not int or source_object["folder_id"] <= 0
+                    )) or
+                    (connector_type == "intercom" and (
+                        not isinstance(source_object.get("external_id"), str) or
+                        re.fullmatch(r"[0-9]{1,64}", source_object["external_id"]) is None or
+                        not isinstance(source_object.get("updated_at"), str) or
+                        re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",
+                                     source_object["updated_at"]) is None or
+                        not isinstance(source_object.get("parent_ids"), list) or
+                        any(type(parent_id) is not int or parent_id <= 0
+                            for parent_id in source_object["parent_ids"])
                     )) or
                     (connector_type == "dashboard_upload" and (
                         not isinstance(source_object.get("original_name"), str) or
