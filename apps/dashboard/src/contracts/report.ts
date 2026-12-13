@@ -20,6 +20,15 @@ function hasOrderedDurationRanges(value: unknown): boolean {
   return true;
 }
 
+function hasUniqueClaimIDs(value: GroundedVerificationReport): boolean {
+  const ids = new Set<string>();
+  for (const claim of value.claims) {
+    if (ids.has(claim.claim_id)) return false;
+    ids.add(claim.claim_id);
+  }
+  return true;
+}
+
 function hasExactCodePointSpans(value: GroundedVerificationReport): string | null {
   const answer = Array.from(value.answer);
   const claimSpans: { start: number; end: number; index: number }[] = [];
@@ -97,6 +106,9 @@ export function parseReport(value: unknown): GroundedVerificationReport {
   }
   if (!hasOrderedDurationRanges(value)) {
     throw new Error('The verification service returned an invalid report at claims.slots.durations.range.');
+  }
+  if (!hasUniqueClaimIDs(value)) {
+    throw new Error('The verification service returned an invalid report at claims.claim_id (duplicate ID).');
   }
   const invalidSpan = hasExactCodePointSpans(value);
   if (invalidSpan) {

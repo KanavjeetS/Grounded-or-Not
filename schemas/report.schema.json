@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://grounded-or-not.dev/schemas/report-2.0.json",
   "title": "Grounded verification report",
+  "$comment": "Runtime validators enforce claim_id uniqueness within each report.",
   "type": "object",
   "required": ["schema_version", "report_id", "answer", "answer_verdict", "risk_score", "claims", "missing_required_facts", "provenance"],
   "properties": {

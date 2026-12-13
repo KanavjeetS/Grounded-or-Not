@@ -215,7 +215,11 @@ class GroundedVerificationReport(ContractModel):
         if parser_used and not (self.provenance.models and "tier_a_decomposer" in self.provenance.models):
             raise ValueError("Dependency-parser candidates require their model identity in report provenance.")
         claim_spans: list[tuple[int, int, str]] = []
+        claim_ids: set[str] = set()
         for claim in self.claims:
+            if claim.claim_id in claim_ids:
+                raise ValueError(f"Duplicate claim ID {claim.claim_id!r} in verification report.")
+            claim_ids.add(claim.claim_id)
             if claim.syntactic_slots and not parser_used:
                 raise ValueError("Syntactic role proposals require dependency-parser segmentation.")
             start, end = claim.answer_span
