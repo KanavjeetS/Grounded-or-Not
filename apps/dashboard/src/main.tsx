@@ -30,6 +30,17 @@ function WorkspacePanel({ children }: { children: React.ReactNode }) {
 type ModelObservation = { claim_id: string; status: string; reason?: string; signals?: { support: { score: number }; nli: { scores: Record<string, number> } } };
 type DeliveryDecision = { action: 'allow' | 'block' | 'handoff'; reason: string; provisional: true };
 type ActivePolicyReference = { tenant_id: string; resolved_at: string; snapshot_id: string; publication_hash: string };
+type ActivePolicyImpactClaim = {
+  claim_id: string; action: string | null; clauses: string[]; rules: string[];
+  binding_ids: [string]; binding_phrases: [string];
+};
+type ActivePolicyImpactReview = {
+  snapshot_id: string; diagnostics_truncated: boolean;
+  dependencies: {
+    method: 'signed_phrase_diagnostic_dependencies'; coverage_verified: false;
+    claims: ActivePolicyImpactClaim[];
+  };
+};
 type ActivePolicyDiagnostic = {
   claim_id: string; diagnostic_status: 'VERIFIED_SIGNED_EXACT_PHRASE_CANDIDATE' | 'VERIFIED_SIGNED_EXACT_PHRASE_POLICY';
   answer_verdict: 'GROUNDED' | 'PARTIALLY_GROUNDED' | 'POLICY_VIOLATION' | 'NEEDS_REVIEW';
@@ -139,6 +150,29 @@ function isActivePolicyDiagnostic(value: unknown): value is ActivePolicyDiagnost
     (value.policy_coverage_verified || value.answer_verdict === 'NEEDS_REVIEW');
 }
 
+function isActivePolicyImpactReview(value: unknown): value is ActivePolicyImpactReview {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const review = value as Record<string, unknown>;
+  const dependencies = review.dependencies;
+  if (typeof review.snapshot_id !== 'string' || !review.snapshot_id.trim() ||
+      typeof review.diagnostics_truncated !== 'boolean' || typeof dependencies !== 'object' ||
+      dependencies === null || Array.isArray(dependencies)) return false;
+  const record = dependencies as Record<string, unknown>;
+  return record.method === 'signed_phrase_diagnostic_dependencies' && record.coverage_verified === false &&
+    Array.isArray(record.claims) && record.claims.length <= 25 && record.claims.every(claim => {
+      if (typeof claim !== 'object' || claim === null || Array.isArray(claim)) return false;
+      const item = claim as Record<string, unknown>;
+      return typeof item.claim_id === 'string' &&
+        (item.action === null || typeof item.action === 'string') &&
+        Array.isArray(item.clauses) && item.clauses.every(id => typeof id === 'string') &&
+        Array.isArray(item.rules) && item.rules.every(id => typeof id === 'string') &&
+        Array.isArray(item.binding_ids) && item.binding_ids.length === 1 &&
+        item.binding_ids.every(id => typeof id === 'string' && id.length > 0) &&
+        Array.isArray(item.binding_phrases) && item.binding_phrases.length === 1 &&
+        item.binding_phrases.every(phrase => typeof phrase === 'string' && phrase.length > 0);
+    });
+}
+
 function isModelReview(value: unknown): value is { report: unknown; model_analysis: { observations: ModelObservation[] } } {
   if (typeof value !== 'object' || value === null || !('report' in value) || !('model_analysis' in value)) return false;
   const analysis = value.model_analysis;
@@ -180,6 +214,7 @@ function App() {
   const [policyDiagnostics, setPolicyDiagnostics] = useState<ActivePolicyDiagnostic[]>([]);
   const [policyDiagnosticsTruncated, setPolicyDiagnosticsTruncated] = useState(false);
   const [policyCoverage, setPolicyCoverage] = useState<ActivePolicyCoverage | null>(null);
+  const [impactReview, setImpactReview] = useState<ActivePolicyImpactReview | null>(null);
   const [tierADecomposer, setTierADecomposer] = useState(false);
   const [observations, setObservations] = useState<ModelObservation[]>([]);
   const [serviceReadiness, setServiceReadiness] = useState<ServiceReadiness | null>(null);
@@ -219,6 +254,7 @@ function App() {
     setPolicyDiagnostics([]);
     setPolicyDiagnosticsTruncated(false);
     setPolicyCoverage(null);
+    setImpactReview(null);
     try {
       const parsedContext = customerContextText.trim() ? parseJsonStrict(customerContextText) : undefined;
       if (parsedContext !== undefined && (typeof parsedContext !== 'object' || parsedContext === null || Array.isArray(parsedContext))) {
@@ -267,6 +303,7 @@ function App() {
             !body.policy_diagnostics.every(isActivePolicyDiagnostic) ||
             !('policy_diagnostics_truncated' in body) || typeof body.policy_diagnostics_truncated !== 'boolean' ||
             !('policy_coverage' in body) || !isActivePolicyCoverage(body.policy_coverage) ||
+            ('impact_review' in body && !isActivePolicyImpactReview(body.impact_review)) ||
             !('tenant_id' in body) || !('resolved_at' in body) ||
             typeof body.tenant_id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(body.tenant_id) ||
             typeof body.resolved_at !== 'string' || Number.isNaN(Date.parse(body.resolved_at)) ||
@@ -281,6 +318,8 @@ function App() {
             typeof delivery.reason !== 'string') throw new Error('The active-policy delivery decision is invalid.');
         const activeCoverage = body.policy_coverage as ActivePolicyCoverage;
         const activeDiagnostics = body.policy_diagnostics as ActivePolicyDiagnostic[];
+        const activeImpactReview = 'impact_review' in body
+          ? body.impact_review as ActivePolicyImpactReview : null;
         const policyReport = parseReport(body.report);
         if (activeCoverage.policy_coverage_verified
           ? body.policy_diagnostics_truncated === true || activeDiagnostics.length !== activeCoverage.answer_claim_count ||
@@ -288,6 +327,15 @@ function App() {
               item.answer_verdict !== policyReport.answer_verdict)
           : activeDiagnostics.some(item => item.diagnostic_status === 'VERIFIED_SIGNED_EXACT_PHRASE_POLICY')) {
           throw new Error('The active-policy coverage and applied diagnostics are inconsistent.');
+        }
+        if (activeImpactReview && (activeImpactReview.snapshot_id !== body.snapshot_id ||
+            activeImpactReview.diagnostics_truncated !== body.policy_diagnostics_truncated ||
+            activeImpactReview.dependencies.claims.length !== activeDiagnostics.length ||
+            activeImpactReview.dependencies.claims.some((claim, index) =>
+              claim.claim_id !== activeDiagnostics[index].claim_id ||
+              claim.binding_ids[0] !== activeDiagnostics[index].binding.binding_id ||
+              claim.binding_phrases[0] !== activeDiagnostics[index].binding.phrase))) {
+          throw new Error('The signed-policy drift dependencies do not match the verified diagnostics.');
         }
         setDeliveryDecision(delivery as DeliveryDecision);
         setActivePolicyReference({ tenant_id: body.tenant_id, resolved_at: body.resolved_at,
@@ -299,6 +347,7 @@ function App() {
         setPolicyDiagnostics(body.policy_diagnostics);
         setPolicyDiagnosticsTruncated(body.policy_diagnostics_truncated);
         setPolicyCoverage(body.policy_coverage);
+        setImpactReview(activeImpactReview);
         setReport(policyReport);
       } else {
         setReport(parseReport(body));
@@ -338,6 +387,17 @@ function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function downloadImpactReview() {
+    if (!impactReview) return;
+    const blob = new Blob([`${JSON.stringify([impactReview], null, 2)}\n`], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `grounded-impact-reviews-${impactReview.snapshot_id.slice(-12)}.json`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
   return <main><header><div className="brand"><span className="mark">G</span> Grounded <span className="muted">or Not</span></div><div className="header-status"><span className={`service-status ${serviceReadiness?.status === 'ready' ? 'service-ready' : 'service-down'}`} aria-live="polite" aria-label="Local API readiness">{serviceReadiness?.status === 'ready' ? 'LOCAL API READY' : serviceReadiness ? 'LOCAL API UNAVAILABLE' : 'CONNECTING TO API'}</span><span className="sample">{isSample ? 'SAMPLE REPORT' : 'LOCAL REVIEW'}</span></div></header>
@@ -381,7 +441,7 @@ function App() {
     </section>
     <aside className="card"><p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{isSample ? 'Sample report displayed.' : `Review complete. Answer verdict: ${label(report.answer_verdict)}. ${report.claims.length} claims reviewed.`}</p><div className="cardhead"><div><p className="eyebrow">VERIFICATION REPORT</p><h2>{isSample ? 'Example result' : 'Review result'}</h2></div><span className="badge">{label(report.answer_verdict)}</span></div>
       {deliveryDecision && <section className="evidence" aria-live="polite"><p className="label">PROVISIONAL DELIVERY DECISION · {deliveryDecision.action.toUpperCase()}</p><p>{label(deliveryDecision.reason)}. The production gateway still needs tenant intent rules, regeneration, and fallback delivery.</p>{activePolicyReference && <p className="sub">Tenant {activePolicyReference.tenant_id} · resolved {activePolicyReference.resolved_at} · signed publication {activePolicyReference.snapshot_id} · {activePolicyReference.publication_hash}</p>}</section>}
-      {activePolicyReference && <section className="evidence"><p className="label">{policyCoverage?.policy_coverage_verified ? 'SIGNED POLICY VERDICT' : 'SIGNED POLICY REVIEW CANDIDATES'}</p>{policyCoverage && <><p className="sub">Exact phrase matches: {policyCoverage.uniquely_bound_claim_count} of {policyCoverage.answer_claim_count} answer claims uniquely bound; {policyCoverage.ambiguous_binding_claim_count} have ambiguous bindings; {policyCoverage.unbound_claim_count} are unbound.</p><p className="sub">Signed source-clause review: {policyCoverage.source_review.complete ? 'complete' : 'incomplete'} · {policyCoverage.source_review.approved_clause_count}/{policyCoverage.source_review.source_clause_count} clauses approved by all publication signers · {policyCoverage.source_review.governing_clause_count} governing · {policyCoverage.source_review.non_governing_clause_count} non-governing · {policyCoverage.source_review.unresolved_clause_count} unresolved. Automatic claim verdicts require this complete review, unique signed phrase bindings for every claim, and decisive structured diagnostics.</p>{policyCoverage.source_review.unresolved_clause_ids.length > 0 && <p className="sub">Unresolved clauses: {policyCoverage.source_review.unresolved_clause_ids.join(', ')}{policyCoverage.source_review.unresolved_clause_ids_truncated ? ' …' : ''}</p>}</>}{policyDiagnostics.length ? policyDiagnostics.map(item => <div key={item.claim_id}><p><strong>{item.claim_id}</strong> · {item.binding.binding_id} · {item.binding.phrase}</p><p className="sub">{item.policy_coverage_verified ? 'Signed policy verdict applied' : 'Structured candidate only'}: {label(String(item.claim_diagnostic.diagnostic_verdict ?? 'unknown'))}. Answer verdict: {label(item.answer_verdict)}.</p><p className="sub">Signed reviewer IDs: {item.binding.reviewer_ids.join(', ')}. Reviewer identities are not externally mapped to people.</p></div>) : <p className="sub">No uniquely matched exact approved phrase binding produced a diagnostic. Claims without complete signed coverage remain under review.</p>}{policyDiagnosticsTruncated && <p className="sub">Only the first 25 matching signed phrase candidates are shown.</p>}</section>}
+      {activePolicyReference && <section className="evidence"><p className="label">{policyCoverage?.policy_coverage_verified ? 'SIGNED POLICY VERDICT' : 'SIGNED POLICY REVIEW CANDIDATES'}</p>{policyCoverage && <><p className="sub">Exact phrase matches: {policyCoverage.uniquely_bound_claim_count} of {policyCoverage.answer_claim_count} answer claims uniquely bound; {policyCoverage.ambiguous_binding_claim_count} have ambiguous bindings; {policyCoverage.unbound_claim_count} are unbound.</p><p className="sub">Signed source-clause review: {policyCoverage.source_review.complete ? 'complete' : 'incomplete'} · {policyCoverage.source_review.approved_clause_count}/{policyCoverage.source_review.source_clause_count} clauses approved by all publication signers · {policyCoverage.source_review.governing_clause_count} governing · {policyCoverage.source_review.non_governing_clause_count} non-governing · {policyCoverage.source_review.unresolved_clause_count} unresolved. Automatic claim verdicts require this complete review, unique signed phrase bindings for every claim, and decisive structured diagnostics.</p>{policyCoverage.source_review.unresolved_clause_ids.length > 0 && <p className="sub">Unresolved clauses: {policyCoverage.source_review.unresolved_clause_ids.join(', ')}{policyCoverage.source_review.unresolved_clause_ids_truncated ? ' …' : ''}</p>}</>}{policyDiagnostics.length ? policyDiagnostics.map(item => <div key={item.claim_id}><p><strong>{item.claim_id}</strong> · {item.binding.binding_id} · {item.binding.phrase}</p><p className="sub">{item.policy_coverage_verified ? 'Signed policy verdict applied' : 'Structured candidate only'}: {label(String(item.claim_diagnostic.diagnostic_verdict ?? 'unknown'))}. Answer verdict: {label(item.answer_verdict)}.</p><p className="sub">Signed reviewer IDs: {item.binding.reviewer_ids.join(', ')}. Reviewer identities are not externally mapped to people.</p></div>) : <p className="sub">No uniquely matched exact approved phrase binding produced a diagnostic. Claims without complete signed coverage remain under review.</p>}{policyDiagnosticsTruncated && <p className="sub">Only the first 25 matching signed phrase candidates are shown.</p>}{impactReview && <div><p className="sub">Candidate drift dependencies are incomplete and are not a safety proof. The file is formatted for Compare snapshots.</p><button type="button" onClick={downloadImpactReview}>Download candidate impact review JSON</button></div>}</section>}
       <p className="label">ANSWER REVIEWED · CLAIM SPANS HIGHLIGHTED</p><AnswerHighlights report={report} />
       {report.segmentation && <p className="sub">Claim segmentation: {label(report.segmentation.method)}. {report.segmentation.reason}</p>}
       {report.claims.map(claim => <div key={claim.claim_id}><div className="claim"><span className="dot"/><div><strong>{label(claim.verdict)}</strong><p>{claim.text}</p></div></div>{claim.decided_by === 'exact_policy_echo_v1' && <p className="sub">Decision basis: exact match to one policy paragraph (text identity only).</p>}{claim.decided_by === 'exact_duration_subset_v1' && <p className="sub">Decision basis: exact wording outside one anchored duration, with the claimed duration contained by the sole policy paragraph.</p>}{claim.rule_trace?.duration_comparison && <details><summary>Duration rule trace</summary><pre>{JSON.stringify(claim.rule_trace.duration_comparison, null, 2)}</pre></details>}{claim.claim_kind && <p className="sub">Content type (provisional): {label(claim.claim_kind)} · {label(claim.classification_method ?? 'unknown rule')}</p>}{!!claim.context_references?.length && <><p className="label">CONTEXT REFERENCES · NOT RESOLVED</p><ul className="slots">{claim.context_references.map((reference, index) => <li key={`${reference.kind}-${reference.span[0]}-${index}`}><strong>{label(reference.kind)}</strong> · {codePointSlice(report.answer, reference.span)}</li>)}</ul></>}{!!claim.syntactic_slots?.length && <><p className="label">SYNTACTIC ROLE PROPOSALS · NOT SEMANTIC BINDINGS</p><ul className="slots">{claim.syntactic_slots.map((slot, index) => <li key={`${slot.role}-${slot.span[0]}-${index}`}><strong>{label(slot.role)}</strong> · {codePointSlice(report.answer, slot.span)}</li>)}</ul></>}{!!claim.condition_spans?.length && <><p className="label">DETECTED CONDITION PHRASES · SCOPE NOT INFERRED</p><ul className="slots">{claim.condition_spans.map((span, index) => <li key={`${span[0]}-${index}`}>{codePointSlice(report.answer, span)}</li>)}</ul></>}{claim.source_text && claim.source_text !== claim.text && <p className="sub">Source wording: “{claim.source_text}”</p>}{claim.verdict === 'NOT_CHECKWORTHY' && <p className="sub">This standalone conversational phrase matched the exact allowlist; it was not checked against policy.</p>}{claim.no_evidence_reason && <p className="sub">{claim.no_evidence_reason}</p>}{!!claim.slots?.markers?.length && <><p className="label">SURFACE MARKERS · SCOPE NOT INFERRED</p><ul className="slots">{claim.slots.markers.map((marker, index) => <li key={`${marker.kind}-${marker.span[0]}-${index}`}><strong>{label(marker.kind)}</strong> · “{marker.text}”</li>)}</ul></>}{!!claim.slots?.amounts?.length && <><p className="label">NORMALIZED MONEY · CURRENCY UNRESOLVED WHEN AMBIGUOUS</p><ul className="slots">{claim.slots.amounts.map((amount, index) => <li key={`${amount.span[0]}-${index}`}><strong>“{amount.text}”</strong> · {amount.currency ? `${amount.currency} ` : ''}{amount.value}{amount.currency ? '' : ' (currency unresolved)'}</li>)}</ul></>}{!!claim.slots?.quantities?.length && <><p className="label">NORMALIZED QUANTITIES · SURFACE COMPARATORS</p><ul className="slots">{claim.slots.quantities.map((quantity, index) => <li key={`${quantity.span[0]}-${index}`}><strong>“{quantity.text}”</strong> · {quantity.comparator ? `${quantity.comparator} ` : ""}{quantity.value}{quantity.unit ? ` ${label(quantity.unit)}` : ""}</li>)}</ul></>}{!!claim.slots?.dates?.length && <><p className="label">NORMALIZED ABSOLUTE DATES · RELATIVE DATES NOT RESOLVED</p><ul className="slots">{claim.slots.dates.map((date, index) => <li key={`${date.span[0]}-${index}`}><strong>“{date.text}”</strong> · {date.value}</li>)}</ul></>}{!!claim.slots?.durations?.length && <><p className="label">EXTRACTED DURATIONS</p><ul className="slots">{claim.slots.durations.map((duration, index) => <li key={`${duration.text}-${index}`}><strong>“{duration.text}”</strong> · {'range' in duration ? `${duration.range[0]}–${duration.range[1]}` : `${duration.comparator ? `${duration.comparator} ` : ''}${duration.value}`} {label(duration.unit)}{duration.anchor ? ` · anchor: ${duration.anchor}` : ''}</li>)}</ul></>}{claim.evidence.map(evidence => <div className="evidence" key={`${evidence.clause}-${evidence.role}`}><span>{evidence.clause} · {evidence.role}</span><blockquote>{evidence.text}</blockquote></div>)}</div>)}

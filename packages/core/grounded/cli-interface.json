@@ -690,6 +690,29 @@
           "multiple": false,
           "help": "Resolve the signed publication active at this UTC ISO timestamp (requires --active-policy-store).",
           "default": null
+        },
+        {
+          "name": "impact_review_out",
+          "kind": "option",
+          "flags": [
+            "--impact-review-out"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Write candidate signed-policy dependencies as a JSON array for grounded diff.",
+          "constraints": {
+            "path": {
+              "exists": false,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
         }
       ],
       "exit_codes": {

@@ -141,6 +141,8 @@ def compare_snapshots(
                     action_changed_rules[version["action"]].add(item["rule_id"])
 
         potential_impacts: list[dict[str, Any]] = []
+        truncated_review_count = 0
+        has_truncation_metadata = False
         for review_index, review in enumerate(impact_reviews):
             if (not isinstance(review, dict) or review.get("snapshot_id") != before["snapshot_id"] or
                 not isinstance(review.get("dependencies"), dict)):
@@ -151,6 +153,13 @@ def compare_snapshots(
             if (dependency_method not in {"candidate_evidence_closure", "signed_phrase_diagnostic_dependencies"} or
                 dependency_document.get("coverage_verified") is not False or not isinstance(records, list)):
                 raise ValueError(f"Impact review {review_index} has an unsupported or malformed dependency record.")
+            if dependency_method == "signed_phrase_diagnostic_dependencies":
+                diagnostics_truncated = review.get("diagnostics_truncated")
+                if type(diagnostics_truncated) is not bool:
+                    raise ValueError(f"Impact review {review_index} must state whether signed diagnostics were truncated.")
+                has_truncation_metadata = True
+                if diagnostics_truncated:
+                    truncated_review_count += 1
             for record in records:
                 if not isinstance(record, dict):
                     raise ValueError(f"Impact review {review_index} contains a malformed claim dependency record.")
@@ -206,4 +215,6 @@ def compare_snapshots(
             "coverage_verified": False,
             "results": potential_impacts,
         }
+        if has_truncation_metadata:
+            result["impact_analysis"]["truncated_review_count"] = truncated_review_count
     return result

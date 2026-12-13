@@ -278,6 +278,8 @@ def check(
     delivery_decision: bool = typer.Option(False, "--delivery-decision", help="Emit a provisional fail-closed delivery decision with the JSON report."),
     use_tier_a: bool = typer.Option(False, "--tier-a-decomposer", help="Use the optional local spaCy dependency parser."),
     resolved_at: str = typer.Option(None, "--resolved-at", help="Resolve the signed publication active at this UTC ISO timestamp (requires --active-policy-store)."),
+    impact_review_out: Path = typer.Option(None, "--impact-review-out", dir_okay=False,
+                                           help="Write candidate signed-policy dependencies as a JSON array for grounded diff."),
 ) -> None:
     """Check an answer and return a review report."""
     if format not in {"json", "table", "junit", "sarif"}:
@@ -301,6 +303,9 @@ def check(
     if resolved_at is not None and active_policy_store is None:
         typer.echo("--resolved-at requires --active-policy-store.", err=True)
         raise typer.Exit(2)
+    if impact_review_out is not None and active_policy_store is None:
+        typer.echo("--impact-review-out requires --active-policy-store.", err=True)
+        raise typer.Exit(2)
     if active_policy_store is not None and format != "json":
         typer.echo("--active-policy-store requires --format json.", err=True)
         raise typer.Exit(2)
@@ -323,6 +328,14 @@ def check(
             )
             report = active_policy_result["report"]
             delivery_decision = True
+            if impact_review_out is not None:
+                impact_review = active_policy_result.get("impact_review")
+                if not isinstance(impact_review, dict):
+                    raise ValueError("Active policy verification did not return a candidate impact review.")
+                create_new_file_atomic(
+                    impact_review_out,
+                    (json.dumps([impact_review], indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+                )
         else:
             if policy is None:
                 raise ValueError("A policy text file is required without --active-policy-store.")
