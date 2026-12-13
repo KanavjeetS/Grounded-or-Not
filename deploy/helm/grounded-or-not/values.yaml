@@ -9,6 +9,7 @@ api:
     digest: ""
     pullPolicy: IfNotPresent
   port: 18091
+  replicas: 1
   maxRequestBytes: 16777216
   policyStoreLockTimeoutSeconds: 5
   policyStoreRestoreDir: /var/lib/grounded/policy-recovery

@@ -143,6 +143,7 @@ jobs:
             --set api.batchJobs.database.migration.enabled=true \
             --set api.batchJobs.database.migration.existingSecretName=grounded-batch-migration \
             --set api.batchJobs.worker.enabled=true \
+            --set api.replicas=3 \
             --set api.persistence.accessModes[0]=ReadWriteMany \
             --set api.telemetry.metricsExporter=otlp \
             --set api.telemetry.metricsEndpoint=http://otel:4318/v1/metrics \
@@ -155,6 +156,8 @@ jobs:
           grep -Fq 'name: "grounded-otel-headers"' <<< "$rendered"
           grep -Fq 'name: GROUNDED_BATCH_WORKER_MODE' <<< "$rendered"
           grep -Fq 'value: external' <<< "$rendered"
+          grep -Fq 'replicas: 3' <<< "$rendered"
+          grep -Fq 'type: RollingUpdate' <<< "$rendered"
           grep -Fq 'name: GROUNDED_BATCH_MIGRATION_DATABASE_URL' <<< "$rendered"
           grep -Fq 'name: "grounded-batch-migration"' <<< "$rendered"
           grep -Fq 'helm.sh/hook: pre-install,pre-upgrade' <<< "$rendered"
@@ -163,6 +166,17 @@ jobs:
             --set api.batchJobs.worker.enabled=true \
             --set api.persistence.accessModes[0]=ReadWriteMany; then
             echo 'External workers must require PostgreSQL credentials.' >&2
+            exit 1
+          fi
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded --set api.replicas=2; then
+            echo 'Multiple API replicas must require ReadWriteMany policy storage.' >&2
+            exit 1
+          fi
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.replicas=2 \
+            --set api.persistence.accessModes[0]=ReadWriteMany \
+            --set api.batchJobs.enabled=true; then
+            echo 'Multi-replica batch jobs must require PostgreSQL and external workers.' >&2
             exit 1
           fi
           if helm template grounded deploy/helm/grounded-or-not --namespace grounded \

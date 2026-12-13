@@ -1,6 +1,6 @@
 # Grounded or Not Helm chart
 
-This chart installs a **single-tenant** API and dashboard, with optional stateless MCP and batch-worker services, into an existing Kubernetes cluster. The API and MCP service can validate OIDC bearer tokens and scope policy access by tenant claim, but the chart remains a deployment baseline, not the PRD's complete SaaS platform: it uses one API replica and a persistent filesystem policy store, with optional PostgreSQL batch migrations, no managed key custody, and no remote backup controller.
+This chart installs a **single-tenant** API and dashboard, with optional stateless MCP and batch-worker services, into an existing Kubernetes cluster. The API and MCP service can validate OIDC bearer tokens and scope policy access by tenant claim. The API defaults to one replica; multiple replicas require a shared ReadWriteMany policy volume, and batch jobs additionally require PostgreSQL with the external worker enabled. The chart remains a deployment baseline, not the PRD's complete SaaS platform: it uses a persistent filesystem policy store, with optional PostgreSQL batch migrations, no managed key custody, and no remote backup controller.
 
 ## Build and publish images
 
@@ -20,6 +20,8 @@ For a private registry, create an `imagePullSecret` in the release namespace and
 API and external worker telemetry is opt-in through `api.telemetry`. Set `tracesExporter: none` and `metricsExporter: none` to disable both signals. When enabling OTLP, configure `otlpEndpoint` or the signal-specific endpoint (`tracesEndpoint` / `metricsEndpoint`). Metrics include HTTP request counts and duration plus batch item counts and durations, terminal job states, queue claim outcomes, and lease events. Attributes use only route templates, HTTP status codes, and fixed outcome labels; they do not contain tenant, batch, or answer identifiers. Store collector credentials as a Kubernetes Secret and set `api.telemetry.existingHeadersSecret.name` plus its key to expose the standard `OTEL_EXPORTER_OTLP_HEADERS` value to both services.
 
 Create the namespace, a Kubernetes Secret containing a 32–512 character URL-safe API key under key `api-key`, and (if using Ingress) a TLS Secret. Do not put secret values in Helm values, command-line `--set` arguments, or source control. Set the secret's name in `api.existingApiKeySecret.name`.
+
+To scale the API, set `api.replicas` above `1` and provision the policy PVC with a ReadWriteMany storage class that supports the filesystem locking and atomic rename operations used by the policy store. When batch jobs are enabled, configure the PostgreSQL runtime and worker credentials and enable `api.batchJobs.worker`; the chart rejects multi-replica SQLite-backed batch execution. Use shared Redis/Valkey-backed quota or idempotency settings when those features are enabled across replicas.
 
 Example `site-values.yaml`:
 

@@ -7,6 +7,15 @@
 {{- if or (lt (int .Values.api.quota.windowSeconds) 1) (gt (int .Values.api.quota.windowSeconds) 86400) -}}
 {{- fail "api.quota.windowSeconds must be between 1 and 86400" -}}
 {{- end -}}
+{{- if or (lt (int .Values.api.replicas) 1) (gt (int .Values.api.replicas) 100) -}}
+{{- fail "api.replicas must be between 1 and 100" -}}
+{{- end -}}
+{{- if and (gt (int .Values.api.replicas) 1) (or (not .Values.api.persistence.enabled) (not (has "ReadWriteMany" .Values.api.persistence.accessModes))) -}}
+{{- fail "api.persistence.enabled with ReadWriteMany access is required for multiple API replicas" -}}
+{{- end -}}
+{{- if and (gt (int .Values.api.replicas) 1) .Values.api.batchJobs.enabled (or (not .Values.api.batchJobs.worker.enabled) (empty .Values.api.batchJobs.database.existingSecret.name)) -}}
+{{- fail "multiple API replicas with batch jobs require the external PostgreSQL batch worker" -}}
+{{- end -}}
 {{- if not (has .Values.api.telemetry.tracesExporter (list "otlp" "none")) -}}
 {{- fail "api.telemetry.tracesExporter must be otlp or none" -}}
 {{- end -}}
@@ -113,9 +122,17 @@ metadata:
     {{- include "grounded-or-not.labels" . | nindent 4 }}
     app.kubernetes.io/component: api
 spec:
-  replicas: 1
+  replicas: {{ .Values.api.replicas }}
+  {{- if gt (int .Values.api.replicas) 1 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  {{- else }}
   strategy:
     type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       {{- include "grounded-or-not.selectorLabels" . | nindent 6 }}
