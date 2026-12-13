@@ -167,6 +167,7 @@ def compile_text_policies(
     directory: Path, *, include_pdf: bool = False, metadata: dict[str, Any] | None = None,
     pdf_parser: str = "pypdf", docling_artifacts: Path | None = None,
     pdf_fallback: str = "none", source_connector: dict[str, Any] | None = None,
+    pdf_ocr_language: str = "iso:en",
 ) -> dict[str, Any]:
     """Create a reproducible, unapproved snapshot from supported documents.
 
@@ -197,6 +198,7 @@ def compile_text_policies(
     documents: list[dict[str, Any]] = []
     clauses: list[dict[str, Any]] = []
     granite_fallback_used = False
+    ocr_provenance: dict[str, Any] | None = None
     for path in files:
         name = path.relative_to(directory).as_posix()
         source = path.read_bytes()
@@ -208,15 +210,42 @@ def compile_text_policies(
             if pdf_parser == "docling":
                 from grounded.docling_ingest import extract_pdf_pages
                 try:
-                    pages, docling_regions, used_granite = extract_pdf_pages(
+                    pages, docling_regions, used_granite, current_ocr_provenance = extract_pdf_pages(
                         path, artifacts_path=docling_artifacts,
                         granite_fallback=pdf_fallback == "granite_docling",
+                        ocr_language=pdf_ocr_language,
                     )
                     granite_fallback_used = granite_fallback_used or used_granite
+                    if ocr_provenance is None:
+                        ocr_provenance = current_ocr_provenance
+                    else:
+                        for key in ("engine", "backend", "language", "language_code", "package_version",
+                                    "ppocr_version", "model_size", "expected_model_artifact_count"):
+                            if ocr_provenance.get(key) != current_ocr_provenance.get(key):
+                                raise RuntimeError("Docling OCR configuration changed while compiling the source set.")
+                        artifacts_by_name = {
+                            item["filename"]: item for item in ocr_provenance["model_artifacts"]
+                        }
+                        for item in current_ocr_provenance["model_artifacts"]:
+                            prior = artifacts_by_name.get(item["filename"])
+                            if prior is not None and prior != item:
+                                raise RuntimeError("Docling OCR model files changed while compiling the source set.")
+                            artifacts_by_name[item["filename"]] = item
+                        ocr_provenance["model_artifacts"] = [
+                            artifacts_by_name[name] for name in sorted(artifacts_by_name)
+                        ]
+                        expected_count = ocr_provenance["expected_model_artifact_count"]
+                        present_count = len(ocr_provenance["model_artifacts"])
+                        ocr_provenance["artifact_status"] = (
+                            "complete" if present_count == expected_count else
+                            "not_loaded" if present_count == 0 else "partial"
+                        )
                 except RuntimeError:
                     raise
                 except Exception as error:
                     raise ValueError(f"Unable to extract PDF with Docling: {name}") from error
+                if not isinstance(current_ocr_provenance, dict):
+                    raise RuntimeError("Docling returned no OCR execution provenance.")
             else:
                 from pypdf import PdfReader
                 from pypdf.errors import PdfReadError
@@ -316,7 +345,7 @@ def compile_text_policies(
         "schema_version": "0.1",
         "compiler": ("html-clauses-0.1" if any(path.suffix.lower() in {".html", ".htm"} for path in files) else
                      "docx-clauses-0.3" if any(path.suffix.lower() == ".docx" for path in files) else
-                     "docling-pdf-clauses-0.3" if pdf_parser == "docling" and any(path.suffix.lower() == ".pdf" for path in files) else
+                     "docling-pdf-clauses-0.4" if pdf_parser == "docling" and any(path.suffix.lower() == ".pdf" for path in files) else
                      "pdf-clauses-0.2" if any(path.suffix.lower() == ".pdf" for path in files) else "text-clauses-0.2"),
         "status": "draft",
         "documents": documents,
@@ -336,6 +365,8 @@ def compile_text_policies(
                 LAYOUT_MODEL_REVISION,
                 TABLE_MODEL,
                 TABLE_MODEL_REVISION,
+                OCR_ENGINE,
+                OCR_BACKEND,
                 docling_version,
             )
             snapshot["limitations"].append("Docling local OCR and layout extraction are enabled; verify source pages and clause boundaries before use")
@@ -349,7 +380,16 @@ def compile_text_policies(
                 "layout_model_revision": LAYOUT_MODEL_REVISION,
                 "table_model": TABLE_MODEL,
                 "table_model_revision": TABLE_MODEL_REVISION,
-                "ocr_engine_selector": "auto",
+                "ocr_engine": OCR_ENGINE,
+                "ocr_backend": OCR_BACKEND,
+                "ocr_language": ocr_provenance["language"] if ocr_provenance is not None else pdf_ocr_language,
+                "ocr_language_code": ocr_provenance["language_code"] if ocr_provenance is not None else None,
+                "rapidocr_version": ocr_provenance["package_version"] if ocr_provenance is not None else None,
+                "ocr_model_version": ocr_provenance["ppocr_version"] if ocr_provenance is not None else None,
+                "ocr_model_size": ocr_provenance["model_size"] if ocr_provenance is not None else None,
+                "ocr_artifact_status": ocr_provenance["artifact_status"] if ocr_provenance is not None else None,
+                "ocr_expected_model_artifact_count": ocr_provenance["expected_model_artifact_count"] if ocr_provenance is not None else None,
+                "ocr_model_artifacts": ocr_provenance["model_artifacts"] if ocr_provenance is not None else None,
                 "fallback_model": GRANITE_DOCLING_MODEL if pdf_fallback == "granite_docling" else None,
                 "fallback_model_revision": GRANITE_DOCLING_REVISION if pdf_fallback == "granite_docling" else None,
             }
@@ -520,7 +560,7 @@ def validate_exception_graph(rule_set: dict[str, Any]) -> list[str]:
 
 def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     """Check the content hash and text spans of a supported draft snapshot."""
-    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2", "docling-pdf-clauses-0.3", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"}:
+    if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2", "docling-pdf-clauses-0.3", "docling-pdf-clauses-0.4", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"}:
         raise ValueError("Expected a draft snapshot from a supported policy compiler.")
     claimed_id = snapshot.get("snapshot_id")
     content = {key: value for key, value in snapshot.items() if key != "snapshot_id"}
@@ -549,7 +589,7 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                 _validate_document_metadata(document["metadata"])
             if "pages" in document:
                 pages = document["pages"]
-                if (snapshot["compiler"] not in {"pdf-text-0.1", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2", "docling-pdf-clauses-0.3", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"} or
+                if (snapshot["compiler"] not in {"pdf-text-0.1", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2", "docling-pdf-clauses-0.3", "docling-pdf-clauses-0.4", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"} or
                     not isinstance(pages, list) or not pages or
                     not isinstance(document.get("source_sha256"), str) or
                     not re.fullmatch(r"[0-9a-f]{64}", document["source_sha256"])):
@@ -575,6 +615,46 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                             parser_config.get("table_model_revision") != "v2.3.0" or
                             parser_config.get("ocr_engine_selector") != "auto"
                         )) or
+                        (snapshot["compiler"] == "docling-pdf-clauses-0.4" and (
+                            parser_config.get("layout_model") != "docling-project/docling-layout-heron" or
+                            parser_config.get("layout_model_revision") != "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8" or
+                            parser_config.get("table_model") != "docling-project/docling-models" or
+                            parser_config.get("table_model_revision") != "v2.3.0" or
+                            parser_config.get("ocr_engine") != "rapidocr" or
+                            parser_config.get("ocr_backend") != "torch" or
+                            not isinstance(parser_config.get("ocr_language"), str) or
+                            not re.fullmatch(r"iso:[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*", parser_config["ocr_language"]) or
+                            not isinstance(parser_config.get("ocr_language_code"), str) or
+                            not parser_config["ocr_language_code"] or
+                            not isinstance(parser_config.get("rapidocr_version"), str) or
+                            not parser_config["rapidocr_version"] or
+                            parser_config.get("ocr_model_version") not in {"PP-OCRv4", "PP-OCRv5", "PP-OCRv6"} or
+                            parser_config.get("ocr_model_size") not in {"tiny", "small", "medium"} or
+                            parser_config.get("ocr_artifact_status") not in {"not_loaded", "partial", "complete"} or
+                            type(parser_config.get("ocr_expected_model_artifact_count")) is not int or
+                            parser_config["ocr_expected_model_artifact_count"] < 1 or
+                            not isinstance(parser_config.get("ocr_model_artifacts"), list) or
+                            len(parser_config["ocr_model_artifacts"]) > parser_config["ocr_expected_model_artifact_count"] or
+                            any(
+                                not isinstance(item, dict) or
+                                set(item) != {"filename", "sha256", "size_bytes"} or
+                                not isinstance(item.get("filename"), str) or
+                                not item["filename"] or "/" in item["filename"] or "\\" in item["filename"] or
+                                not isinstance(item.get("sha256"), str) or
+                                not re.fullmatch(r"[0-9a-f]{64}", item["sha256"]) or
+                                type(item.get("size_bytes")) is not int or item["size_bytes"] < 1
+                                for item in parser_config["ocr_model_artifacts"]
+                            ) or
+                            len({item["filename"] for item in parser_config["ocr_model_artifacts"] if isinstance(item, dict) and isinstance(item.get("filename"), str)})
+                            != len(parser_config["ocr_model_artifacts"]) or
+                            (parser_config["ocr_artifact_status"] == "complete" and
+                             len(parser_config["ocr_model_artifacts"]) != parser_config["ocr_expected_model_artifact_count"]) or
+                            (parser_config["ocr_artifact_status"] == "not_loaded" and parser_config["ocr_model_artifacts"]) or
+                            (parser_config["ocr_artifact_status"] == "partial" and (
+                                not parser_config["ocr_model_artifacts"] or
+                                len(parser_config["ocr_model_artifacts"]) >= parser_config["ocr_expected_model_artifact_count"]
+                            ))
+                        )) or
                         (parser_config.get("fallback") == "granite_docling" and (
                             parser_config.get("fallback_model") != "ibm-granite/granite-docling-258M" or
                             parser_config.get("fallback_model_revision") != "cfc93c2fafd4b19bc7ea2f4206d4579d0ab9de6a"
@@ -587,7 +667,7 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
                     )
                 if "pdf_parser" in snapshot and parser_config_invalid:
                     raise ValueError("Invalid PDF parser configuration.")
-                if snapshot["compiler"] in {"docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2", "docling-pdf-clauses-0.3"} and "pdf_parser" not in snapshot:
+                if snapshot["compiler"] in {"docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2", "docling-pdf-clauses-0.3", "docling-pdf-clauses-0.4"} and "pdf_parser" not in snapshot:
                     raise ValueError("Docling parser configuration is missing.")
                 expected_start = 0
                 for number, page in enumerate(pages, 1):

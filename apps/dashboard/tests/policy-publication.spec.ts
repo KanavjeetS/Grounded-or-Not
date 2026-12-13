@@ -20,6 +20,17 @@ function storeState() {
     current_publication_hash: activePublication, current_bundle_hash: 'sha256:abc', current_snapshot_id: 'refunds@draft', events: history };
 }
 
+test('shows a configurable OCR language only for Docling policy extraction', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#policy-pdf-ocr-language')).toHaveCount(0);
+  await page.locator('#policy-pdf-parser').selectOption('docling');
+  await expect(page.locator('#policy-pdf-ocr-language')).toHaveValue('iso:en');
+  await page.locator('#policy-pdf-ocr-language').fill('iso:fr');
+  await expect(page.locator('#policy-pdf-ocr-language')).toHaveValue('iso:fr');
+  await page.locator('#policy-pdf-parser').selectOption('pypdf');
+  await expect(page.locator('#policy-pdf-ocr-language')).toHaveCount(0);
+});
+
 test('guided policy rule fields stay synchronized with the raw JSON draft', async ({ page }) => {
   const ruleSet = { schema_version: '0.1', ontology: {}, rules: [{
     rule_id: 'refunds/R-4.2', kind: 'PERMISSION', subject: 'customer', action: 'receive_refund', object: 'item',
