@@ -1,6 +1,6 @@
 # PostgreSQL impact review operations
 
-Use this backend when API replicas need tenant-isolated candidate impact reviews without a shared filesystem. The API verifies its schema on connection and then uses the authenticated tenant ID with forced row-level security. The database stores only validated dependency projections, not answer text, model evidence, or the full verification report. This store does not provide retention scheduling, external audit export, or legal hold management.
+Use this backend when API replicas need tenant-isolated candidate impact reviews without sharing a filesystem for those records. The signed policy store and indexes still need their separately configured shared storage for multi-replica deployments. The API verifies its schema on connection and then uses the authenticated tenant ID with forced row-level security. The database stores only validated dependency projections, not answer text, model evidence, or the full verification report. This store does not provide retention scheduling, external audit export, or legal hold management.
 
 ## Provision the database
 
