@@ -69,6 +69,7 @@ from grounded.runtime_health import runtime_health
 from grounded.client import GroundedAPIError, GroundedClient, GroundedProtocolError, GroundedTransportError
 
 app = typer.Typer(no_args_is_help=True)
+_MAX_IMPACT_REVIEW_AUDIT_PAGE_BYTES = 67_108_864
 
 
 def _read_json(path: Path) -> Any:
@@ -278,9 +279,10 @@ def verify_impact_review_audit(
             payload = download_impact_review_audit(source)
         else:
             path = Path(source)
-            if path.stat().st_size > 67_108_864:
+            with path.open("rb") as page_file:
+                payload = page_file.read(_MAX_IMPACT_REVIEW_AUDIT_PAGE_BYTES + 1)
+            if len(payload) > _MAX_IMPACT_REVIEW_AUDIT_PAGE_BYTES:
                 raise ValueError("Impact-review audit page exceeds the 67108864-byte verification limit.")
-            payload = path.read_bytes()
         try:
             page = load_json(payload.decode("utf-8"))
         except (UnicodeDecodeError, ValueError) as error:
