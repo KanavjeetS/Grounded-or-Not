@@ -24,6 +24,41 @@ test('renders a structured duration range from the verification API', async ({ p
   await expect(page.locator('.slots')).toContainText('5–7');
 });
 
+test('explains an exact duration conflict and exposes its counterexample', async ({ page }) => {
+  await page.route('**/v1/verify', async route => {
+    const report = JSON.parse(readFileSync(sampleReportPath, 'utf8')) as Record<string, unknown>;
+    const answer = 'Returns are allowed within 30 days of delivery.';
+    const durationStart = Array.from(answer.slice(0, answer.indexOf('within 30 days'))).length;
+    const anchorStart = Array.from(answer.slice(0, answer.indexOf('delivery'))).length;
+    report.answer = answer;
+    const claims = report.claims as Array<Record<string, unknown>>;
+    claims[0].text = answer;
+    claims[0].answer_span = [0, Array.from(answer).length];
+    claims[0].verdict = 'CONTRADICTED';
+    claims[0].decided_by = 'exact_duration_conflict_v1';
+    claims[0].slots = { durations: [{ value: 30, unit: 'calendar_day', comparator: '<=', anchor: 'delivery',
+      span: [durationStart, durationStart + Array.from('within 30 days').length],
+      anchor_span: [anchorStart, anchorStart + Array.from('delivery').length], text: 'within 30 days' }] };
+    claims[0].evidence = [{ clause: 'refunds/return-window', role: 'primary',
+      text: 'Returns are allowed within 14 days of delivery.' }];
+    claims[0].rule_trace = { rules: ['exact_remainder_match', 'duration_predicate_counterexample'],
+      duration_comparison: { schema_version: '0.1', domain: 'nonnegative_whole_days', binding_verified: false,
+        claim: { variable: 'duration', unit: 'calendar_day', comparator: '<=', anchor: 'delivery', value: 30 },
+        policy: { variable: 'duration', unit: 'calendar_day', comparator: '<=', anchor: 'delivery', value: 14 },
+        counterexample: { value: 15, unit: 'calendar_day', anchor: 'delivery' }, status: 'COUNTEREXAMPLE' } };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(report) });
+  });
+  await page.goto('/');
+  await page.locator('#policy').fill('Returns are allowed within 14 days of delivery.');
+  await page.locator('#answer').fill('Returns are allowed within 30 days of delivery.');
+  await page.getByRole('button', { name: 'Check answer' }).click();
+  await expect(page.getByText(/Decision basis: wording matches outside an anchored duration/)).toBeVisible();
+  await page.getByText('Duration rule trace').click();
+  const durationTrace = page.locator('details').filter({ hasText: 'Duration rule trace' }).locator('pre');
+  await expect(durationTrace).toContainText('COUNTEREXAMPLE');
+  await expect(durationTrace).toContainText('15');
+});
+
 test('rejects a reversed duration range from the verification API', async ({ page }) => {
   await page.route('**/v1/verify', async route => {
     const report = JSON.parse(readFileSync(sampleReportPath, 'utf8')) as Record<string, unknown>;
