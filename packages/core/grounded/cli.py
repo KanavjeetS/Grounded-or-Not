@@ -870,10 +870,22 @@ def diff_snapshots(
         typer.echo(f"Clauses: {len(clauses['added'])} added, {len(clauses['removed'])} removed, {len(clauses['retained'])} retained.")
         for rule in result.get("rules", []):
             typer.echo(f"RULE {rule['status'].upper():9} {rule['rule_id']} {', '.join(rule['changed_fields'])}")
+        for fact in result.get("required_facts", []):
+            typer.echo(f"REQUIRED FACT {fact['status'].upper():9} {fact['fact_id']} (binding {fact['binding_id']})")
         for variable in result.get("ontology", []):
             typer.echo(f"ONTOLOGY {variable['status'].upper():9} {variable['variable']} {', '.join(variable['changed_fields'])}")
         if "impact_analysis" in result:
             typer.echo(f"Potential candidate dependencies intersected: {result['impact_analysis']['potentially_impacted_claims']}; coverage is unverified.")
+            for item in result["impact_analysis"]["results"]:
+                details = [
+                    *(f"clause {value}" for value in item["changed_clauses"]),
+                    *(f"rule {value}" for value in item["changed_rules"]),
+                    *(f"same-action rule {value}" for value in item["changed_rules_for_action"]),
+                    *(f"binding {value}" for value in item.get("changed_bindings", [])),
+                    *(f"required fact {value}" for value in item.get("changed_required_facts", [])),
+                ]
+                if details:
+                    typer.echo(f"REVIEW {item['review_index'] + 1} CLAIM {item['claim_id']}: " + "; ".join(details))
         else:
             typer.echo("Text changes are represented as additions and removals; downstream impact is not computed.")
 

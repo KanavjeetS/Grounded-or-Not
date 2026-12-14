@@ -109,7 +109,7 @@ def test_candidate_impact_matches_changed_rules_for_reviewed_action():
     assert impact["changed_rules_for_action"] == ["refunds/R-4.2", "refunds/new-action-rule"]
 
 
-def test_required_fact_changes_are_reported_and_match_signed_diagnostic_dependencies():
+def test_required_fact_changes_are_reported_and_match_signed_diagnostic_dependencies(tmp_path):
     base = Path(__file__).resolve().parents[1] / "examples/refunds"
     snapshot = compile_text_policies(base / "policies")
     before = json.loads((base / "rules.json").read_text(encoding="utf-8"))
@@ -146,6 +146,16 @@ def test_required_fact_changes_are_reported_and_match_signed_diagnostic_dependen
     }]
     impact, = result["impact_analysis"]["results"]
     assert impact["changed_required_facts"] == ["refunds/return-details"]
+    paths = [tmp_path / name for name in ("snapshot.json", "before-rules.json", "after-rules.json", "reviews.json")]
+    for path, value in zip(paths, (snapshot, before, after, [review])):
+        path.write_text(json.dumps(value), encoding="utf-8")
+    table = CliRunner().invoke(cli, [
+        "diff", str(paths[0]), str(paths[0]), "--before-rules", str(paths[1]), "--after-rules", str(paths[2]),
+        "--impact-reviews", str(paths[3]), "--format", "table",
+    ])
+    assert table.exit_code == 0
+    assert "REQUIRED FACT ADDED" in table.stdout and "refunds/return-details" in table.stdout
+    assert "REVIEW 1 CLAIM c1" in table.stdout and "required fact refunds/return-details" in table.stdout
 
 
 def test_cli_and_api_compare_same_snapshots_and_reject_tampering(tmp_path):
