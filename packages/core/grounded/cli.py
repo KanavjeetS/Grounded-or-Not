@@ -529,7 +529,7 @@ def replay(
             if not all(isinstance(value, str) and value for value in identity.values()):
                 raise ValueError("Active-policy replay inputs need resolved_at, publication_hash, and snapshot_id.")
             replay_inputs = validate_replay_inputs(
-                inputs, policy_text="resolved signed publication", allow_policy=False, allow_clause_ids=False,
+                inputs, policy_text="resolved signed publication", allow_policy=False,
             )
             requested_tier_a = replay_inputs.get("use_tier_a_decomposer")
             keyring_value = _read_json(keyring)

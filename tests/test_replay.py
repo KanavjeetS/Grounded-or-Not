@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 
 from grounded.api import app as api
 from grounded.cli import app as cli
-from grounded.replay import canonical_report_bytes, replay_report, report_hash
+from grounded.replay import canonical_report_bytes, replay_report, report_hash, validate_replay_inputs
 from grounded.verifier import verify
 
 
@@ -40,6 +40,14 @@ def test_local_replay_detects_changes_and_does_not_claim_replica_guarantees():
     modified["provenance"]["report_hash"] = report_hash(modified)
     with pytest.raises(RuntimeError, match="unavailable"):
         replay_report(modified, request)
+
+
+def test_local_replay_rejects_unsigned_policy_clause_ids():
+    request = {"answer": "Refund in 14 days.", "policy": "Refunds are allowed.",
+               "policy_clause_ids": ["tenant-policy/refunds"]}
+
+    with pytest.raises(ValueError, match="unsupported fields"):
+        validate_replay_inputs(request)
 
 
 def test_hashes_match_under_concurrent_local_replays():
