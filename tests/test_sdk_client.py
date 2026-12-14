@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from importlib.resources import files
 from typing import Any
 
@@ -51,7 +51,7 @@ def test_sync_sdk_retention_delete_validates_cutoff_and_bounded_response() -> No
     with GroundedClient("https://example.test", transport=httpx.MockTransport(handle)) as client:
         result = client.delete_impact_reviews_before(before, limit=2)
         with pytest.raises(ValueError, match="past"):
-            client.delete_impact_reviews_before(datetime.now(timezone.utc))
+            client.delete_impact_reviews_before(datetime.now(timezone.utc) + timedelta(seconds=1))
         with pytest.raises(ValueError, match="timezone-aware"):
             client.delete_impact_reviews_before(datetime(2000, 1, 1))
 

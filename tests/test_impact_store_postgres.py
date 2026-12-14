@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import json
 from hashlib import sha256
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -99,7 +99,9 @@ def test_postgres_impact_store_retention_uses_audited_tenant_scoped_function():
     with pytest.raises(ValueError, match="timezone-aware"):
         impact_store_postgres.delete_impact_reviews_before(tenant_id, datetime.now())
     with pytest.raises(ValueError, match="past"):
-        impact_store_postgres.delete_impact_reviews_before(tenant_id, datetime.now(timezone.utc))
+        impact_store_postgres.delete_impact_reviews_before(
+            tenant_id, datetime.now(timezone.utc) + timedelta(seconds=1),
+        )
     with pytest.raises(ValueError, match="limit"):
         impact_store_postgres.delete_impact_reviews_before(tenant_id, cutoff, limit=0)
 

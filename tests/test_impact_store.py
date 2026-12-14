@@ -92,7 +92,7 @@ def test_impact_retention_deletes_bounded_pages_and_keeps_append_only_audit(tmp_
     with pytest.raises(ValueError, match="timezone-aware"):
         delete_impact_reviews_before(database, datetime.now())
     with pytest.raises(ValueError, match="past"):
-        delete_impact_reviews_before(database, datetime.now(timezone.utc))
+        delete_impact_reviews_before(database, datetime.now(timezone.utc) + timedelta(seconds=1))
     with pytest.raises(ValueError, match="limit"):
         delete_impact_reviews_before(database, cutoff, limit=0)
 
@@ -210,6 +210,7 @@ def test_impact_review_delete_api_is_tenant_scoped_and_requires_prepare_scope(tm
         headers_b = {"authorization": f"Bearer {token_b}"}
         saved_a = client.post("/v1/impact-reviews", headers=headers_a, json={"review": candidate_review()})
         saved_b = client.post("/v1/impact-reviews", headers=headers_b, json={"review": candidate_review()})
+        assert saved_a.status_code == saved_b.status_code == 200, (saved_a.text, saved_b.text)
         denied = client.delete("/v1/impact-reviews?before=2000-01-01T00:00:00Z",
                                headers={"authorization": f"Bearer {token_c}"})
         future = client.delete("/v1/impact-reviews?before=2999-01-01T00:00:00Z", headers=headers_a)
@@ -254,9 +255,10 @@ def test_cli_impact_review_prune_requires_confirmation_and_calls_bounded_api(mon
     monkeypatch.setattr(cli_module, "_batch_client", lambda _url: StubClient())
     runner = CliRunner()
     args = ["impact-review-prune", "--before", "2000-01-01T00:00:00Z", "--limit", "2"]
-    denied = runner.invoke(cli_module.app, args)
-    result = runner.invoke(cli_module.app, [*args, "--confirm"])
-    invalid = runner.invoke(cli_module.app, ["impact-review-prune", "--before", "not-a-date", "--confirm"])
+    denied = runner.invoke(cli_module.app, args, color=False)
+    result = runner.invoke(cli_module.app, [*args, "--confirm"], color=False)
+    invalid = runner.invoke(cli_module.app, ["impact-review-prune", "--before", "not-a-date", "--confirm"],
+                            color=False)
 
     assert denied.exit_code == 2 and "--confirm" in denied.output
     assert result.exit_code == 0 and '"deleted": 2' in result.output
