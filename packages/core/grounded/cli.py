@@ -224,7 +224,7 @@ def list_impact_review_hold_audit(
         remote_uri = None
         if out is not None:
             create_new_file_atomic(out, payload)
-        if s3_prefix:
+        if s3_prefix and result["count"]:
             from grounded.remote_backup import upload_impact_review_hold_audit
             remote_uri = upload_impact_review_hold_audit(s3_prefix, result, payload)
         return {**export, "out": str(out) if out is not None else None, "remote_uri": remote_uri}
@@ -253,7 +253,7 @@ def list_impact_review_retention_audit(
         remote_uri = None
         if out is not None:
             create_new_file_atomic(out, payload)
-        if s3_prefix:
+        if s3_prefix and result["count"]:
             from grounded.remote_backup import upload_impact_review_retention_audit
             remote_uri = upload_impact_review_retention_audit(s3_prefix, result, payload)
         return {**export, "out": str(out) if out is not None else None, "remote_uri": remote_uri}
