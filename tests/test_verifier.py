@@ -194,6 +194,24 @@ def test_tier_a_keeps_negated_inherited_modal_coordination_unsplit():
     assert decompose_clear_coordination(answer, parser) is None
 
 
+def test_tier_a_shared_modal_candidate_is_available_through_cli(tmp_path):
+    policy = tmp_path / "policy.txt"
+    answer = tmp_path / "answer.txt"
+    policy.write_text("The company can offer free shipping and accept returns.", encoding="utf-8")
+    answer.write_text("The company can offer free shipping and accept returns.", encoding="utf-8")
+
+    result = CliRunner().invoke(app, [
+        "check", "--policy", str(policy), "--answer", str(answer), "--tier-a-decomposer",
+    ])
+
+    assert result.exit_code == 30
+    report = json.loads(result.stdout)
+    assert [claim["text"] for claim in report["claims"]] == [
+        "The company can offer free shipping", "The company can accept returns.",
+    ]
+    assert all(claim["verdict"] == "ABSTAIN" for claim in report["claims"])
+
+
 def test_check_cli_returns_review_exit_and_rejects_empty_input(tmp_path):
     policy = tmp_path / "policy.txt"
     answer = tmp_path / "answer.txt"
