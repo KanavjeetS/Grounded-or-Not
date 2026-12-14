@@ -160,6 +160,35 @@ def upload_impact_review_retention_audit(prefix_uri: str, result: dict[str, Any]
     )
 
 
+def download_impact_review_audit(uri: str, *, max_bytes: int = 67_108_864) -> bytes:
+    """Download and cryptographically verify one Object-Locked impact-review audit page."""
+    bucket, key = parse_s3_uri(uri)
+    match = re.search(r"impact-review-(?:hold|retention)-audit-([0-9a-f]{64})\.json$", key)
+    if match is None:
+        raise ValueError("S3 object key does not identify a content-addressed impact-review audit page.")
+    try:
+        client = _client()
+        response = client.get_object(Bucket=bucket, Key=key)
+        length = response.get("ContentLength")
+        if isinstance(length, int) and length > max_bytes:
+            raise ValueError(f"Remote impact-review audit page exceeds the {max_bytes}-byte download limit.")
+        payload = response["Body"].read(max_bytes + 1)
+        metadata = response.get("Metadata", {})
+        _verify_object_retention(client, bucket, key)
+    except ValueError:
+        raise
+    except Exception as error:
+        raise RuntimeError(f"Unable to verify impact-review audit page at {uri}: {error}") from error
+    if len(payload) > max_bytes:
+        raise ValueError(f"Remote impact-review audit page exceeds the {max_bytes}-byte download limit.")
+    expected_digest = match.group(1)
+    if sha256(payload).hexdigest() != expected_digest:
+        raise ValueError("S3 audit page content does not match its content-addressed object key.")
+    if not isinstance(metadata, dict) or metadata.get("audit-sha256") != expected_digest:
+        raise ValueError("S3 audit page metadata does not match its content hash.")
+    return cast(bytes, payload)
+
+
 def download_policy_backup(uri: str, *, max_bytes: int = 536_870_912, label: str = "Policy backup") -> bytes:
     """Download one policy artifact with an explicit size ceiling."""
     bucket, key = parse_s3_uri(uri)

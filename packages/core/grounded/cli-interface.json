@@ -1,5 +1,5 @@
 {
-  "spec_version": "1.13.0",
+  "spec_version": "1.14.0",
   "program": "grounded",
   "global_parameters": [
     {
@@ -707,6 +707,45 @@
           "multiple": false,
           "help": null,
           "default": "http://127.0.0.1:18091/"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "verify-impact-review-audit",
+      "help": "Validate a tenant-attributed impact-review audit page and any remote Object Lock evidence.",
+      "parameters": [
+        {
+          "name": "source",
+          "kind": "argument",
+          "flags": [
+            "source"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Local JSON page or content-addressed s3:// audit object.",
+          "default": null
+        },
+        {
+          "name": "expected_tenant_id",
+          "kind": "option",
+          "flags": [
+            "--expected-tenant-id"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Require this tenant ID in the page.",
+          "default": null
         }
       ],
       "exit_codes": {

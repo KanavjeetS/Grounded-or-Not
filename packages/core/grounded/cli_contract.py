@@ -28,6 +28,7 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "impact-review-holds": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
     "impact-review-hold-audit": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
     "impact-review-retention-audit": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
+    "verify-impact-review-audit": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
     "impact-review-hold": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
     "impact-review-hold-release": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
     "serve": {"success": 0, "runtime_failure": 3},
@@ -176,7 +177,7 @@ def build_contract() -> dict[str, Any]:
             "exit_codes": COMMAND_EXIT_CODES[name],
         })
     return {
-        "spec_version": "1.13.0",
+        "spec_version": "1.14.0",
         "program": "grounded",
         "global_parameters": [_parameter_contract("global", parameter) for parameter in command_group.params],
         "help_flags": ["--help"],

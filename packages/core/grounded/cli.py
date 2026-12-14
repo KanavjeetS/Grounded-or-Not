@@ -8,6 +8,7 @@ from importlib.metadata import PackageNotFoundError, version as package_version
 import os
 from importlib.resources import files
 from pathlib import Path
+from re import fullmatch
 import tempfile
 from typing import Any, Literal
 
@@ -28,7 +29,8 @@ from grounded.policy_store import (
     verify_policy_store_backup,
 )
 from grounded.remote_backup import (
-    download_policy_backup, download_policy_sources, upload_policy_anchor, upload_policy_backup,
+    download_impact_review_audit, download_policy_backup, download_policy_sources, upload_policy_anchor,
+    upload_policy_backup,
 )
 from grounded.zendesk_source import download_zendesk_articles
 from grounded.zendesk_oauth import get_zendesk_access_token, login_zendesk, logout_zendesk
@@ -216,7 +218,7 @@ def list_impact_review_hold_audit(
             if expected_tenant_id is not None and identity["tenant_id"] != expected_tenant_id:
                 raise ValueError("Authenticated tenant does not match --expected-tenant-id.")
             result = client.list_impact_review_hold_audit(limit=limit, offset=offset)
-        export = {"schema_version": "0.2", "offset": offset, "limit": limit,
+        export = {"schema_version": "0.2", "audit_type": "hold", "offset": offset, "limit": limit,
                   "tenant_id": identity["tenant_id"], "events": result["events"], "count": result["count"]}
         payload = (json.dumps(export, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
         remote_uri = None
@@ -245,7 +247,7 @@ def list_impact_review_retention_audit(
             if expected_tenant_id is not None and identity["tenant_id"] != expected_tenant_id:
                 raise ValueError("Authenticated tenant does not match --expected-tenant-id.")
             result = client.list_impact_review_retention_audit(limit=limit, offset=offset)
-        export = {"schema_version": "0.2", "offset": offset, "limit": limit,
+        export = {"schema_version": "0.2", "audit_type": "retention", "offset": offset, "limit": limit,
                   "tenant_id": identity["tenant_id"], "events": result["events"], "count": result["count"]}
         payload = (json.dumps(export, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
         remote_uri = None
@@ -256,6 +258,69 @@ def list_impact_review_retention_audit(
             remote_uri = upload_impact_review_retention_audit(s3_prefix, result, payload)
         return {**export, "out": str(out) if out is not None else None, "remote_uri": remote_uri}
     _batch_output(list_events)
+
+
+@app.command("verify-impact-review-audit")
+def verify_impact_review_audit(
+    source: str = typer.Argument(..., help="Local JSON page or content-addressed s3:// audit object."),
+    expected_tenant_id: str | None = typer.Option(None, "--expected-tenant-id", help="Require this tenant ID in the page."),
+) -> None:
+    """Validate a tenant-attributed impact-review audit page and any remote Object Lock evidence."""
+    def verify_page() -> dict[str, Any]:
+        is_remote = source.startswith("s3://")
+        remote_audit_type = None
+        if is_remote:
+            remote_key = source.rsplit("/", 1)[-1]
+            key_match = fullmatch(r"impact-review-(hold|retention)-audit-[0-9a-f]{64}\.json", remote_key)
+            if key_match is None:
+                raise ValueError("S3 object key does not identify a content-addressed audit page.")
+            remote_audit_type = key_match.group(1)
+            payload = download_impact_review_audit(source)
+        else:
+            path = Path(source)
+            if path.stat().st_size > 67_108_864:
+                raise ValueError("Impact-review audit page exceeds the 67108864-byte verification limit.")
+            payload = path.read_bytes()
+        try:
+            page = load_json(payload.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as error:
+            raise ValueError("Impact-review audit page is not strict UTF-8 JSON.") from error
+        if not isinstance(page, dict):
+            raise ValueError("Impact-review audit page must be a JSON object.")
+        audit_type = page.get("audit_type")
+        tenant_id = page.get("tenant_id")
+        events = page.get("events")
+        count = page.get("count")
+        limit = page.get("limit")
+        offset = page.get("offset")
+        if (page.get("schema_version") != "0.2" or audit_type not in {"hold", "retention"}
+                or (remote_audit_type is not None and audit_type != remote_audit_type)
+                or not isinstance(tenant_id, str)
+                or fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", tenant_id) is None
+                or type(limit) is not int or not 1 <= limit <= 1000
+                or type(offset) is not int or not 0 <= offset <= 1_000_000
+                or type(count) is not int or not 0 <= count <= limit
+                or not isinstance(events, list) or len(events) != count):
+            raise ValueError("Impact-review audit page metadata does not match schema 0.2.")
+        if expected_tenant_id is not None and tenant_id != expected_tenant_id:
+            raise ValueError("Impact-review audit page tenant does not match --expected-tenant-id.")
+        for event in events:
+            if not isinstance(event, dict) or fullmatch(r"sha256:[0-9a-f]{64}", str(event.get("digest", ""))) is None:
+                raise ValueError("Impact-review audit page contains an invalid digest entry.")
+            if audit_type == "hold":
+                valid = (event.get("action") in {"placed", "released"}
+                         and isinstance(event.get("reason"), str) and isinstance(event.get("actor"), str)
+                         and isinstance(event.get("occurred_at"), str))
+            else:
+                valid = (isinstance(event.get("snapshot_id"), str) and bool(event.get("snapshot_id"))
+                         and isinstance(event.get("recorded_at"), str)
+                         and isinstance(event.get("deleted_at"), str))
+            if not valid:
+                raise ValueError(f"Impact-review {audit_type} audit page contains an invalid event.")
+        return {"schema_version": "0.1", "audit_type": audit_type, "tenant_id": tenant_id,
+                "count": count, "offset": offset, "limit": limit,
+                "sha256": "sha256:" + sha256(payload).hexdigest(), "object_lock_verified": is_remote}
+    _batch_output(verify_page)
 
 
 @app.command("impact-review-hold")
