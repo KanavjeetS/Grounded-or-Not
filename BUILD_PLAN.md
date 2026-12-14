@@ -2,7 +2,7 @@
 
 ### Impact-review retention controls delivered
 
-Tenant legal holds now work through the SQLite and PostgreSQL stores, API, Python sync/async clients, TypeScript SDK, CLI, and dashboard. The dedicated `policy:retention` scope controls hold listing, placement, and release. Both manual and scheduled pruning exclude active holds; placement and release append the digest, reason, authenticated credential ID, and event time to a protected audit log. PostgreSQL applies forced tenant RLS and denies direct runtime mutations to hold records. External audit export, operator backup policy, and operational verification of audit retention remain release requirements.
+Tenant legal holds now work through the SQLite and PostgreSQL stores, API, Python sync/async clients, TypeScript SDK, CLI, and dashboard. The dedicated `policy:retention` scope controls hold listing, placement, release, and bounded history. Both manual and scheduled pruning exclude active holds; placement and release append the digest, reason, authenticated credential ID, and event time to a protected audit log. PostgreSQL applies forced tenant RLS and denies direct runtime mutations to hold records. The CLI can export a bounded audit-history page to a content-addressed S3 object after verifying bucket Object Lock defaults and active object retention. Scheduled export reconciliation, external audit service independence, operator backup policy, and ongoing audit-retention monitoring remain release requirements.
 
 The same scope now supports bounded tenant audit-history reads for placement and release events. PostgreSQL exposes these through a tenant-context function because the API runtime role has no direct audit-table read grant.
 

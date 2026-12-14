@@ -1,4 +1,5 @@
 import io
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -48,3 +49,29 @@ def test_remote_backup_download_enforces_size_limit(monkeypatch):
     monkeypatch.setattr(remote_backup, "_client", lambda: Client())
     with pytest.raises(ValueError, match="download limit"):
         remote_backup.download_policy_backup("s3://bucket/path/backup.json", max_bytes=3)
+
+
+def test_hold_audit_export_requires_and_verifies_object_lock(monkeypatch):
+    payload = b'{"schema_version":"0.1","count":1}'
+    page = {"count": 1, "events": [{"digest": "sha256:" + "a" * 64}]}
+    monkeypatch.setenv("GROUNDED_BACKUP_S3_REQUIRE_OBJECT_LOCK", "true")
+
+    class Client:
+        def get_object_lock_configuration(self, **_kwargs):
+            return {"ObjectLockConfiguration": {"ObjectLockEnabled": "Enabled", "Rule": {
+                "DefaultRetention": {"Mode": "COMPLIANCE", "Days": 90},
+            }}}
+
+        def put_object(self, **_kwargs):
+            pass
+
+        def get_object_retention(self, **_kwargs):
+            return {"Retention": {"Mode": "COMPLIANCE", "RetainUntilDate": datetime.now(timezone.utc) + timedelta(days=90)}}
+
+    monkeypatch.setattr(remote_backup, "_client", lambda: Client())
+    uri = remote_backup.upload_impact_review_hold_audit("s3://bucket/audit/", page, payload)
+    assert uri.startswith("s3://bucket/audit/impact-review-hold-audit-")
+
+    monkeypatch.setenv("GROUNDED_BACKUP_S3_REQUIRE_OBJECT_LOCK", "false")
+    with pytest.raises(ValueError, match="OBJECT_LOCK=true"):
+        remote_backup.upload_impact_review_hold_audit("s3://bucket/audit/", page, payload)

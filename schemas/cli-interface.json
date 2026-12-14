@@ -493,7 +493,7 @@
     },
     {
       "name": "impact-review-hold-audit",
-      "help": "Inspect immutable placement and release events for this tenant's holds.",
+      "help": "Inspect hold events or export a bounded page to local JSON and Object-Locked S3.",
       "parameters": [
         {
           "name": "limit",
@@ -530,6 +530,43 @@
             "maximum": 1000000
           },
           "default": 0
+        },
+        {
+          "name": "out",
+          "kind": "option",
+          "flags": [
+            "--out"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Write this bounded event page to a new local JSON file.",
+          "constraints": {
+            "path": {
+              "exists": false,
+              "file_okay": true,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "s3_prefix",
+          "kind": "option",
+          "flags": [
+            "--s3-prefix"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Also export to an Object-Locked S3 prefix.",
+          "default": null
         },
         {
           "name": "base_url",

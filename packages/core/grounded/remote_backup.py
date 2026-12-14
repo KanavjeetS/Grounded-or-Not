@@ -131,6 +131,20 @@ def upload_policy_anchor(prefix_uri: str, anchor: dict[str, Any], payload: bytes
     )
 
 
+def upload_impact_review_hold_audit(prefix_uri: str, result: dict[str, Any], payload: bytes) -> str:
+    """Store one audit page as a content-addressed S3 object with verified Object Lock retention."""
+    require_object_lock = os.environ.get(_REQUIRE_OBJECT_LOCK_ENV, "false").strip().lower()
+    if require_object_lock != "true":
+        raise ValueError(f"Set {_REQUIRE_OBJECT_LOCK_ENV}=true before exporting audit history to S3.")
+    events = result.get("events")
+    if not isinstance(events, list) or not events or result.get("count") != len(events):
+        raise ValueError("Impact review hold audit export must contain a nonempty validated event page.")
+    digest = "sha256:" + sha256(payload).hexdigest()
+    return _upload_content_addressed_json(
+        prefix_uri, "impact-review-hold-audit", digest, "audit-sha256", payload, "Impact review hold audit",
+    )
+
+
 def download_policy_backup(uri: str, *, max_bytes: int = 536_870_912, label: str = "Policy backup") -> bytes:
     """Download one policy artifact with an explicit size ceiling."""
     bucket, key = parse_s3_uri(uri)
