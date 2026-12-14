@@ -1,8 +1,8 @@
-import Ajv2020 from 'ajv/dist/2020.js';
+import { createContractAjv } from './ajv';
 import schema from '../../../../schemas/evaluation-response.schema.json';
 import type { GroundedOrNotEvaluationResponse } from './evaluation-response.generated';
 
-const validate = new Ajv2020({ allErrors: true, strict: false }).compile<GroundedOrNotEvaluationResponse>(schema);
+const validate = createContractAjv().compile<GroundedOrNotEvaluationResponse>(schema);
 
 export function parseEvaluationResponse(value: unknown): GroundedOrNotEvaluationResponse {
   if (!validate(value)) {

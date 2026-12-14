@@ -1,8 +1,8 @@
-import Ajv2020 from 'ajv/dist/2020.js';
+import { createContractAjv } from './ajv';
 import schema from '../../../../schemas/claim-diagnostic.schema.json';
 import type { StructuredClaimDiagnosticRegistry } from './claim-diagnostic.generated';
 
-const validateRegistry = new Ajv2020({ allErrors: true, strict: false })
+const validateRegistry = createContractAjv()
   .compile<StructuredClaimDiagnosticRegistry>(schema);
 
 export function parseClaimRegistry(value: unknown): StructuredClaimDiagnosticRegistry {

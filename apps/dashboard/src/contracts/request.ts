@@ -1,8 +1,8 @@
-import Ajv2020 from 'ajv/dist/2020.js';
+import { createContractAjv } from './ajv';
 import schema from '../../../../schemas/request.schema.json';
 import type { GroundedVerificationRequest } from './request.generated';
 
-const validateRequest = new Ajv2020({ allErrors: true, strict: false })
+const validateRequest = createContractAjv()
   .compile<GroundedVerificationRequest>(schema);
 
 export function parseRequest(value: unknown): GroundedVerificationRequest {
