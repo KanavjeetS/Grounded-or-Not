@@ -187,8 +187,10 @@ def verify(answer: str, policy: str, question: str = "", *,
             if not text.strip():
                 text = source_text
             shared_subject = segmentation.get("shared_subject_text")
-            if isinstance(shared_subject, str):
-                text = f"{shared_subject} {text.lstrip()}"
+            shared_auxiliary = segmentation.get("shared_auxiliary_text")
+            shared_prefix = [value for value in (shared_subject, shared_auxiliary) if isinstance(value, str)]
+            if shared_prefix:
+                text = f"{' '.join(shared_prefix)} {text.lstrip()}"
         checkworthy = not is_standalone_nonclaim_phrase(text)
         claim_kind, classification_method = classify_sentence(text)
         durations = extract_durations(source_text)
