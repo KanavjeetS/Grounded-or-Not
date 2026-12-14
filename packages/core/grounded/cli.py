@@ -225,6 +225,31 @@ def list_impact_review_hold_audit(
     _batch_output(list_events)
 
 
+@app.command("impact-review-retention-audit")
+def list_impact_review_retention_audit(
+    limit: int = typer.Option(100, min=1, max=1000),
+    offset: int = typer.Option(0, min=0, max=1_000_000),
+    out: Path | None = typer.Option(None, "--out", help="Write this bounded deletion page to a new local JSON file."),
+    s3_prefix: str | None = typer.Option(None, "--s3-prefix", help="Also export to an Object-Locked S3 prefix."),
+    base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
+) -> None:
+    """Inspect or export a bounded page of tenant impact-review deletion events."""
+    def list_events() -> dict[str, Any]:
+        with _batch_client(base_url) as client:
+            result = client.list_impact_review_retention_audit(limit=limit, offset=offset)
+        export = {"schema_version": "0.1", "offset": offset, "limit": limit,
+                  "events": result["events"], "count": result["count"]}
+        payload = (json.dumps(export, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+        remote_uri = None
+        if out is not None:
+            create_new_file_atomic(out, payload)
+        if s3_prefix:
+            from grounded.remote_backup import upload_impact_review_retention_audit
+            remote_uri = upload_impact_review_retention_audit(s3_prefix, result, payload)
+        return {**export, "out": str(out) if out is not None else None, "remote_uri": remote_uri}
+    _batch_output(list_events)
+
+
 @app.command("impact-review-hold")
 def place_impact_review_hold(
     digest: str = typer.Argument(..., help="The sha256 digest returned when the review was stored."),

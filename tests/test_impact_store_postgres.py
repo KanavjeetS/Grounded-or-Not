@@ -137,6 +137,9 @@ def test_postgres_legal_holds_are_tenant_scoped_and_excluded_from_retention():
     assert [event["action"] for event in history] == ["released", "placed"]
     assert impact_store_postgres.list_impact_review_hold_audit(other_tenant) == []
     assert impact_store_postgres.delete_impact_reviews_before(tenant_id, cutoff) == 1
+    deleted = impact_store_postgres.list_impact_review_retention_audit(tenant_id)
+    assert deleted[0]["digest"] == stored["digest"]
+    assert impact_store_postgres.list_impact_review_retention_audit(other_tenant) == []
 
 
 def test_postgres_impact_store_enforces_per_tenant_write_quota(monkeypatch):

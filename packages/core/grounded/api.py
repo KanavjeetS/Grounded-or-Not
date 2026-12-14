@@ -34,13 +34,15 @@ from grounded.published_claim_diagnostic import diagnose_published_claim_at, dia
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
 from grounded.impact_store import (
-    delete_impact_reviews_before, list_impact_review_hold_audit, list_impact_review_holds, load_impact_reviews,
+    delete_impact_reviews_before, list_impact_review_hold_audit, list_impact_review_holds,
+    list_impact_review_retention_audit, load_impact_reviews,
     place_impact_review_hold, release_impact_review_hold, store_impact_review,
 )
 from grounded.impact_store_postgres import (
     delete_impact_reviews_before as delete_postgres_impact_reviews_before,
     list_impact_review_hold_audit as list_postgres_impact_review_hold_audit,
     list_impact_review_holds as list_postgres_impact_review_holds,
+    list_impact_review_retention_audit as list_postgres_impact_review_retention_audit,
     load_impact_reviews as load_postgres_impact_reviews,
     place_impact_review_hold as place_postgres_impact_review_hold,
     release_impact_review_hold as release_postgres_impact_review_hold,
@@ -262,6 +264,21 @@ class ImpactReviewHoldAuditResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal["0.1"]
     events: list[ImpactReviewHoldAuditEvent] = Field(max_length=1000)
+    count: int = Field(ge=0, le=1000)
+
+
+class ImpactReviewRetentionAuditEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    snapshot_id: str = Field(min_length=1, max_length=200)
+    recorded_at: AwareDatetime
+    deleted_at: AwareDatetime
+
+
+class ImpactReviewRetentionAuditResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    events: list[ImpactReviewRetentionAuditEvent] = Field(max_length=1000)
     count: int = Field(ge=0, le=1000)
 
 
@@ -1575,6 +1592,30 @@ def get_impact_review_hold_audit(
         raise HTTPException(status_code=422, detail=str(error)) from error
     except (OSError, RuntimeError) as error:
         raise HTTPException(status_code=503, detail="Unable to list impact review hold audit events.") from error
+
+
+@app.get("/v1/impact-reviews/retention/audit", response_model=ImpactReviewRetentionAuditResponse)
+def get_impact_review_retention_audit(
+    http_request: Request,
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+) -> dict[str, Any]:
+    """List tenant-scoped per-record deletion events for external audit export."""
+    try:
+        if os.environ.get("GROUNDED_IMPACT_REVIEW_DATABASE_URL", "").strip():
+            tenant_id = getattr(http_request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing.")
+            events = list_postgres_impact_review_retention_audit(tenant_id, limit=limit, offset=offset)
+        else:
+            events = list_impact_review_retention_audit(_impact_review_store_path(http_request), limit=limit, offset=offset)
+        return {"schema_version": "0.1", "events": events, "count": len(events)}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise HTTPException(status_code=503, detail="Unable to list impact review retention audit events.") from error
 
 
 @app.post("/v1/impact-reviews/holds", response_model=ImpactReviewHoldReceipt)

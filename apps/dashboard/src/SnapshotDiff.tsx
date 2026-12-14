@@ -32,6 +32,7 @@ export default function SnapshotDiff() {
   const [holdReason, setHoldReason] = useState('');
   const [holds, setHolds] = useState<Array<{ digest: string; reason: string; actor: string; occurred_at: string }>>([]);
   const [holdAudit, setHoldAudit] = useState<Array<{ digest: string; action: 'placed' | 'released'; reason: string; actor: string; occurred_at: string }>>([]);
+  const [retentionAudit, setRetentionAudit] = useState<Array<{ digest: string; snapshot_id: string; recorded_at: string; deleted_at: string }>>([]);
   const [holdBusy, setHoldBusy] = useState(false);
   const [holdStatus, setHoldStatus] = useState('');
   const [error, setError] = useState('');
@@ -185,6 +186,30 @@ export default function SnapshotDiff() {
     } finally { setHoldBusy(false); }
   }
 
+  async function refreshRetentionAudit() {
+    setHoldBusy(true); setHoldStatus('');
+    try {
+      const response = await apiFetch('/v1/impact-reviews/retention/audit?limit=1000');
+      const body: unknown = await response.json();
+      if (!response.ok) throw new Error(apiErrorMessage(body, 'Could not load deletion history.'));
+      if (typeof body !== 'object' || body === null || !('events' in body) || !Array.isArray(body.events) ||
+          !('count' in body) || body.count !== body.events.length || body.events.length > 1000) {
+        throw new Error('The API returned an invalid deletion history.');
+      }
+      const parsed = body.events.map((item: unknown) => {
+        if (typeof item !== 'object' || item === null || !('digest' in item) || typeof item.digest !== 'string' ||
+            !/^sha256:[0-9a-f]{64}$/.test(item.digest) || !('snapshot_id' in item) || typeof item.snapshot_id !== 'string' ||
+            !('recorded_at' in item) || typeof item.recorded_at !== 'string' || !('deleted_at' in item) || typeof item.deleted_at !== 'string') {
+          throw new Error('The API returned an invalid deletion audit event.');
+        }
+        return { digest: item.digest, snapshot_id: item.snapshot_id, recorded_at: item.recorded_at, deleted_at: item.deleted_at };
+      });
+      setRetentionAudit(parsed);
+    } catch (cause) {
+      setHoldStatus(cause instanceof Error ? cause.message : 'Unable to load deletion history.');
+    } finally { setHoldBusy(false); }
+  }
+
   async function mutateHold(event?: React.FormEvent, release = false) {
     event?.preventDefault();
     if (!/^sha256:[0-9a-f]{64}$/.test(holdDigest) || !holdReason.trim()) return;
@@ -264,9 +289,11 @@ export default function SnapshotDiff() {
       </form>
       <button type="button" disabled={holdBusy} onClick={() => void refreshHolds()}>{holdBusy ? 'Loading…' : 'Refresh active holds'}</button>
       <button type="button" disabled={holdBusy} onClick={() => void refreshHoldAudit()}>{holdBusy ? 'Loading…' : 'Load hold audit history'}</button>
+      <button type="button" disabled={holdBusy} onClick={() => void refreshRetentionAudit()}>{holdBusy ? 'Loading…' : 'Load deletion audit history'}</button>
       {holdStatus && <p aria-live="polite" role="status">{holdStatus}</p>}
       {holds.map(hold => <details key={hold.digest}><summary>{hold.digest} · {hold.actor}</summary><p>{hold.reason}</p><p className="sub">Placed {hold.occurred_at}</p></details>)}
       {holdAudit.map((event, index) => <details key={`${event.digest}-${event.occurred_at}-${index}`}><summary>{event.action} · {event.digest} · {event.actor}</summary><p>{event.reason}</p><p className="sub">{event.occurred_at}</p></details>)}
+      {retentionAudit.map((event, index) => <details key={`${event.digest}-${event.deleted_at}-${index}`}><summary>deleted · {event.digest} · {event.snapshot_id}</summary><p className="sub">Recorded {event.recorded_at}; deleted {event.deleted_at}</p></details>)}
       <p className="sub">Requires tenant credentials with <code>policy:retention</code>.</p>
     </section>
     <p className="disclaimer">Edited text appears as an addition and a removal. Candidate impact checks compare captured clause, rule, and signed phrase binding dependencies; coverage and semantic equivalence remain unverified.</p>

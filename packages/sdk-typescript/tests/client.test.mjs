@@ -76,6 +76,23 @@ test('lists and mutates tenant legal holds with validated audit history', async 
   await assert.rejects(client.placeImpactReviewHold(digest, '   '), GroundedContractError);
 });
 
+test('lists per-record retention audit history for a tenant', async () => {
+  const digest = `sha256:${'b'.repeat(64)}`;
+  const client = new GroundedClient({
+    baseUrl: 'https://example.test',
+    fetch: async input => {
+      const url = new URL(input);
+      assert.equal(url.pathname, '/v1/impact-reviews/retention/audit');
+      assert.equal(url.searchParams.get('limit'), '5');
+      assert.equal(url.searchParams.get('offset'), '10');
+      return Response.json({ schema_version: '0.1', count: 1, events: [{ digest, snapshot_id: 'snapshot-a',
+        recorded_at: '2026-01-01T00:00:00Z', deleted_at: '2026-02-01T00:00:00Z' }] });
+    },
+  });
+  const result = await client.listImpactReviewRetentionAudit(5, 10);
+  assert.equal(result.events[0].digest, digest);
+});
+
 test('preserves API status, detail, and request ID', async () => {
   const client = new GroundedClient({
     baseUrl: 'https://example.test',

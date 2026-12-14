@@ -590,6 +590,104 @@
       }
     },
     {
+      "name": "impact-review-retention-audit",
+      "help": "Inspect or export a bounded page of tenant impact-review deletion events.",
+      "parameters": [
+        {
+          "name": "limit",
+          "kind": "option",
+          "flags": [
+            "--limit"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "default": 100
+        },
+        {
+          "name": "offset",
+          "kind": "option",
+          "flags": [
+            "--offset"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "default": 0
+        },
+        {
+          "name": "out",
+          "kind": "option",
+          "flags": [
+            "--out"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Write this bounded deletion page to a new local JSON file.",
+          "constraints": {
+            "path": {
+              "exists": false,
+              "file_okay": true,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "s3_prefix",
+          "kind": "option",
+          "flags": [
+            "--s3-prefix"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Also export to an Object-Locked S3 prefix.",
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
       "name": "impact-review-hold",
       "help": "Place a tenant-scoped legal hold on one stored review.",
       "parameters": [

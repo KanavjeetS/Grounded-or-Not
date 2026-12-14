@@ -71,6 +71,8 @@ def test_hold_audit_export_requires_and_verifies_object_lock(monkeypatch):
     monkeypatch.setattr(remote_backup, "_client", lambda: Client())
     uri = remote_backup.upload_impact_review_hold_audit("s3://bucket/audit/", page, payload)
     assert uri.startswith("s3://bucket/audit/impact-review-hold-audit-")
+    retention_uri = remote_backup.upload_impact_review_retention_audit("s3://bucket/audit/", page, payload)
+    assert retention_uri.startswith("s3://bucket/audit/impact-review-retention-audit-")
 
     monkeypatch.setenv("GROUNDED_BACKUP_S3_REQUIRE_OBJECT_LOCK", "false")
     with pytest.raises(ValueError, match="OBJECT_LOCK=true"):

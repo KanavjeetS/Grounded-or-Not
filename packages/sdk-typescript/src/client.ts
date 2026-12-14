@@ -85,6 +85,19 @@ export interface GroundedImpactReviewHoldAudit {
   count: number;
 }
 
+export interface GroundedImpactReviewRetentionAuditEvent {
+  digest: `sha256:${string}`;
+  snapshot_id: string;
+  recorded_at: string;
+  deleted_at: string;
+}
+
+export interface GroundedImpactReviewRetentionAudit {
+  schema_version: '0.1';
+  events: GroundedImpactReviewRetentionAuditEvent[];
+  count: number;
+}
+
 export class GroundedAPIError extends Error {
   readonly statusCode: number;
   readonly detail: unknown;
@@ -578,6 +591,31 @@ export class GroundedClient {
         throw new GroundedProtocolError('Impact review hold audit event does not match its contract');
       }
       return item as unknown as GroundedImpactReviewHoldAuditEvent;
+    });
+    return { schema_version: '0.1', events, count: events.length };
+  }
+
+  async listImpactReviewRetentionAudit(
+    limit = 100, offset = 0, options: RequestOptions = {},
+  ): Promise<GroundedImpactReviewRetentionAudit> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000 || !Number.isInteger(offset) || offset < 0 || offset > 1_000_000) {
+      throw new GroundedContractError('limit or offset is outside the supported range');
+    }
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    const body = asRecord(await this.send(`/v1/impact-reviews/retention/audit?${query}`, undefined, options),
+      'Impact review retention audit');
+    if (body.schema_version !== '0.1' || !Array.isArray(body.events) || body.events.length > limit ||
+      typeof body.count !== 'number' || !Number.isInteger(body.count) || body.count !== body.events.length) {
+      throw new GroundedProtocolError('Impact review retention audit does not match its contract');
+    }
+    const events = body.events.map((value: unknown) => {
+      const item = asRecord(value, 'Impact review retention audit event');
+      if (typeof item.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(item.digest) ||
+        typeof item.snapshot_id !== 'string' || !item.snapshot_id || typeof item.recorded_at !== 'string' ||
+        typeof item.deleted_at !== 'string') {
+        throw new GroundedProtocolError('Impact review retention audit event does not match its contract');
+      }
+      return item as unknown as GroundedImpactReviewRetentionAuditEvent;
     });
     return { schema_version: '0.1', events, count: events.length };
   }

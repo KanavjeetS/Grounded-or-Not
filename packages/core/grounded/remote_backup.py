@@ -131,17 +131,32 @@ def upload_policy_anchor(prefix_uri: str, anchor: dict[str, Any], payload: bytes
     )
 
 
-def upload_impact_review_hold_audit(prefix_uri: str, result: dict[str, Any], payload: bytes) -> str:
-    """Store one audit page as a content-addressed S3 object with verified Object Lock retention."""
+def _upload_impact_review_audit_page(
+    prefix_uri: str, result: dict[str, Any], payload: bytes, *, object_name: str, label: str,
+) -> str:
     require_object_lock = os.environ.get(_REQUIRE_OBJECT_LOCK_ENV, "false").strip().lower()
     if require_object_lock != "true":
         raise ValueError(f"Set {_REQUIRE_OBJECT_LOCK_ENV}=true before exporting audit history to S3.")
     events = result.get("events")
     if not isinstance(events, list) or not events or result.get("count") != len(events):
-        raise ValueError("Impact review hold audit export must contain a nonempty validated event page.")
+        raise ValueError(f"{label} export must contain a nonempty validated event page.")
     digest = "sha256:" + sha256(payload).hexdigest()
     return _upload_content_addressed_json(
-        prefix_uri, "impact-review-hold-audit", digest, "audit-sha256", payload, "Impact review hold audit",
+        prefix_uri, object_name, digest, "audit-sha256", payload, label,
+    )
+
+
+def upload_impact_review_hold_audit(prefix_uri: str, result: dict[str, Any], payload: bytes) -> str:
+    """Store one hold-audit page as a content-addressed Object-Locked S3 object."""
+    return _upload_impact_review_audit_page(
+        prefix_uri, result, payload, object_name="impact-review-hold-audit", label="Impact review hold audit",
+    )
+
+
+def upload_impact_review_retention_audit(prefix_uri: str, result: dict[str, Any], payload: bytes) -> str:
+    """Store one deletion-audit page as a content-addressed Object-Locked S3 object."""
+    return _upload_impact_review_audit_page(
+        prefix_uri, result, payload, object_name="impact-review-retention-audit", label="Impact review retention audit",
     )
 
 
