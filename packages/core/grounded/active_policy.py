@@ -159,7 +159,7 @@ def _diagnostic_evidence(diagnostic: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _diagnostic_dependencies(
-    binding_id: str, binding_phrase: str, diagnostic: dict[str, Any],
+    binding_id: str, binding_phrase: str, diagnostic: dict[str, Any], required_fact_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """Capture source references for candidate drift review, without asserting coverage."""
     rules: set[str] = set()
@@ -196,6 +196,7 @@ def _diagnostic_dependencies(
         "coverage_verified": False,
         "binding_ids": [binding_id],
         "binding_phrases": [binding_phrase],
+        "required_fact_ids": sorted(set(required_fact_ids or [])),
         "rules": sorted(rules),
         "clauses": sorted(clauses),
     }
@@ -489,7 +490,10 @@ def diagnose_signed_bound_claims(
                 "reviewer_ids": binding["review"]["by"],
             },
             "claim_diagnostic": structured,
-            "dependencies": _diagnostic_dependencies(binding["binding_id"], binding["phrase"], structured),
+            "dependencies": _diagnostic_dependencies(
+                binding["binding_id"], binding["phrase"], structured,
+                [item["id"] for item in binding.get("registry", {}).get("must_mention", [])],
+            ),
             "phrase_binding_verified": True,
             "binding_review_record_signed": True,
             "reviewer_identities_authenticated": False,
@@ -583,6 +587,7 @@ def verify_resolved_publication(
                         "rules": item["dependencies"]["rules"],
                         "binding_ids": item["dependencies"]["binding_ids"],
                         "binding_phrases": item["dependencies"]["binding_phrases"],
+                        "required_fact_ids": item["dependencies"].get("required_fact_ids", []),
                     }
                     for item in diagnostics
                 ],

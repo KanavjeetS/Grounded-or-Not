@@ -109,6 +109,45 @@ def test_candidate_impact_matches_changed_rules_for_reviewed_action():
     assert impact["changed_rules_for_action"] == ["refunds/R-4.2", "refunds/new-action-rule"]
 
 
+def test_required_fact_changes_are_reported_and_match_signed_diagnostic_dependencies():
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    snapshot = compile_text_policies(base / "policies")
+    before = json.loads((base / "rules.json").read_text(encoding="utf-8"))
+    after = deepcopy(before)
+    source = next(rule["source"][0] for rule in before["rules"] if rule["rule_id"] == "refunds/R-4.3")
+    after["rules"].append({
+        "rule_id": "refunds/return-details", "kind": "OBLIGATION", "subject": "customer",
+        "action": "receive_refund", "object": "item", "applies_to": {}, "conditions": [],
+        "exceptions": [], "overridden_by": [], "materiality": "procedure", "source": [source],
+        "review": {"status": "approved", "by": ["reviewer-a", "reviewer-b"]},
+    })
+    binding = json.loads((base / "answer-30-bindings.json").read_text(encoding="utf-8"))[0]
+    after["claim_bindings"] = [{
+        "binding_id": "refunds/return-window-30-days-v1", "phrase": "30 days", "claim": binding["claim"],
+        "registry": binding["registry"] | {"must_mention": [{
+            "id": "refunds/return-details", "rule_id": "refunds/return-details",
+            "fact": "Include the order number.", "phrases": ["order number"],
+        }]}, "review": {"status": "approved", "by": ["reviewer-a", "reviewer-b"]},
+    }]
+    review = {"snapshot_id": snapshot["snapshot_id"], "diagnostics_truncated": False, "dependencies": {
+        "method": "signed_phrase_diagnostic_dependencies", "coverage_verified": False, "claims": [{
+            "claim_id": "c1", "action": "receive_refund", "clauses": [], "rules": [],
+            "binding_ids": ["refunds/return-window-30-days-v1"], "binding_phrases": ["30 days"],
+            "required_fact_ids": [],
+        }]}}
+
+    result = compare_snapshots(snapshot, snapshot, before, after, [review])
+
+    assert result["required_facts"] == [{
+        "binding_id": "refunds/return-window-30-days-v1", "fact_id": "refunds/return-details",
+        "status": "added", "before": None,
+        "after": {"id": "refunds/return-details", "rule_id": "refunds/return-details",
+                  "fact": "Include the order number.", "phrases": ["order number"]},
+    }]
+    impact, = result["impact_analysis"]["results"]
+    assert impact["changed_required_facts"] == ["refunds/return-details"]
+
+
 def test_cli_and_api_compare_same_snapshots_and_reject_tampering(tmp_path):
     before, after = snapshots(tmp_path)
     expected = compare_snapshots(before, after)

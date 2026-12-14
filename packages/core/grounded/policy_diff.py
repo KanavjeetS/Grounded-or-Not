@@ -115,6 +115,27 @@ def compare_snapshots(
             {item["binding_id"]: item for item in before_rules.get("claim_bindings", [])},
             {item["binding_id"]: item for item in after_rules.get("claim_bindings", [])}, "binding_id",
         )
+        required_fact_changes: list[dict[str, Any]] = []
+        for binding_change in result["claim_bindings"]:
+            if binding_change["status"] == "unchanged":
+                continue
+            versions = (binding_change["before"], binding_change["after"])
+            facts_by_version: list[dict[str, dict[str, Any]]] = []
+            for binding in versions:
+                registry = binding.get("registry", {}) if isinstance(binding, dict) else {}
+                facts = registry.get("must_mention", []) if isinstance(registry, dict) else []
+                facts_by_version.append({item["id"]: item for item in facts if isinstance(item, dict) and isinstance(item.get("id"), str)})
+            old_facts, new_facts = facts_by_version
+            for fact_id in sorted(old_facts.keys() | new_facts.keys()):
+                old_fact, new_fact = old_facts.get(fact_id), new_facts.get(fact_id)
+                status = ("added" if old_fact is None else "removed" if new_fact is None else
+                          "unchanged" if encoded(old_fact) == encoded(new_fact) else "modified")
+                if status != "unchanged":
+                    required_fact_changes.append({
+                        "binding_id": binding_change["binding_id"], "fact_id": fact_id, "status": status,
+                        "before": old_fact, "after": new_fact,
+                    })
+        result["required_facts"] = required_fact_changes
         result["ontology"] = changes(before_rules["ontology"], after_rules["ontology"], "variable")
         result["rule_matching"] = "exact_rule_id_and_structural_fields"
         result["binding_matching"] = "exact_binding_id_and_structural_fields"
@@ -132,6 +153,9 @@ def compare_snapshots(
             for version in (item["before"], item["after"])
             if isinstance(version, dict) and isinstance(version.get("phrase"), str)
         }
+        changed_facts_by_binding: defaultdict[str, set[str]] = defaultdict(set)
+        for item in result.get("required_facts", []):
+            changed_facts_by_binding[item["binding_id"]].add(item["fact_id"])
         action_changed_rules: defaultdict[str, set[str]] = defaultdict(set)
         for item in result.get("rules", []):
             if item["status"] == "unchanged":
@@ -167,12 +191,14 @@ def compare_snapshots(
                 dependency_clauses, dependency_rules = record.get("clauses"), record.get("rules")
                 dependency_bindings = record.get("binding_ids", [])
                 dependency_binding_phrases = record.get("binding_phrases", [])
+                dependency_fact_ids = record.get("required_fact_ids", [])
                 if (not isinstance(claim_id, str) or not claim_id or
                     (action is not None and not isinstance(action, str)) or
                     not isinstance(dependency_clauses, list) or any(not isinstance(value, str) for value in dependency_clauses) or
                     not isinstance(dependency_rules, list) or any(not isinstance(value, str) for value in dependency_rules) or
                     not isinstance(dependency_bindings, list) or any(not isinstance(value, str) for value in dependency_bindings) or
                     not isinstance(dependency_binding_phrases, list) or any(not isinstance(value, str) for value in dependency_binding_phrases) or
+                    not isinstance(dependency_fact_ids, list) or any(not isinstance(value, str) for value in dependency_fact_ids) or
                     (dependency_method == "signed_phrase_diagnostic_dependencies" and
                      (not dependency_bindings or not dependency_binding_phrases))):
                     raise ValueError(f"Impact review {review_index} contains invalid dependency fields.")
@@ -193,8 +219,13 @@ def compare_snapshots(
                         )
                     }
                 )
+                direct_facts = sorted(
+                    fact_id for binding_id in dependency_bindings
+                    for fact_id in changed_facts_by_binding.get(binding_id, set())
+                    if fact_id in set(dependency_fact_ids) or binding_id in changed_bindings
+                )
                 action_rules = sorted(action_changed_rules.get(action, set()) - set(dependency_rules)) if action else []
-                if direct_clauses or direct_rules or direct_bindings or action_rules:
+                if direct_clauses or direct_rules or direct_bindings or direct_facts or action_rules:
                     impact = {
                         "review_index": review_index,
                         "claim_id": claim_id,
@@ -204,6 +235,8 @@ def compare_snapshots(
                         "changed_rules_for_action": action_rules,
                         "coverage_verified": False,
                     }
+                    if direct_facts:
+                        impact["changed_required_facts"] = direct_facts
                     if dependency_method == "signed_phrase_diagnostic_dependencies":
                         impact["changed_bindings"] = direct_bindings
                     potential_impacts.append(impact)

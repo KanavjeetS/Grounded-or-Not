@@ -31,7 +31,7 @@ type ModelObservation = { claim_id: string; status: string; reason?: string; sig
 type DeliveryDecision = { action: 'allow' | 'block' | 'handoff'; reason: string; provisional: true };
 type ActivePolicyReference = { tenant_id: string; resolved_at: string; snapshot_id: string; publication_hash: string };
 type ActivePolicyImpactClaim = {
-  claim_id: string; action: string | null; clauses: string[]; rules: string[];
+  claim_id: string; action: string | null; clauses: string[]; rules: string[]; required_fact_ids: string[];
   binding_ids: [string]; binding_phrases: [string];
 };
 type ActivePolicyImpactReview = {
@@ -169,6 +169,8 @@ function isActivePolicyImpactReview(value: unknown): value is ActivePolicyImpact
         (item.action === null || typeof item.action === 'string') &&
         Array.isArray(item.clauses) && item.clauses.every(id => typeof id === 'string') &&
         Array.isArray(item.rules) && item.rules.every(id => typeof id === 'string') &&
+        (item.required_fact_ids === undefined || (Array.isArray(item.required_fact_ids) &&
+          item.required_fact_ids.every(id => typeof id === 'string' && id.length > 0))) &&
         Array.isArray(item.binding_ids) && item.binding_ids.length === 1 &&
         item.binding_ids.every(id => typeof id === 'string' && id.length > 0) &&
         Array.isArray(item.binding_phrases) && item.binding_phrases.length === 1 &&

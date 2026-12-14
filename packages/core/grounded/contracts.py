@@ -434,6 +434,7 @@ class SignedPhraseDiagnosticDependencies(ContractModel):
     coverage_verified: Literal[False]
     binding_ids: list[str] = Field(min_length=1, max_length=1)
     binding_phrases: list[str] = Field(min_length=1, max_length=1)
+    required_fact_ids: list[str] = Field(default_factory=list, max_length=1000)
     rules: list[str] = Field(max_length=1000)
     clauses: list[str] = Field(max_length=1000)
 
@@ -448,6 +449,7 @@ class ActivePolicyImpactClaim(ContractModel):
     rules: list[str] = Field(max_length=1000)
     binding_ids: list[str] = Field(min_length=1, max_length=1)
     binding_phrases: list[str] = Field(min_length=1, max_length=1)
+    required_fact_ids: list[str] = Field(default_factory=list, max_length=1000)
 
 
 class ActivePolicyImpactDependencies(ContractModel):
