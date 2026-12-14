@@ -81,6 +81,36 @@ def test_exact_duration_conflict_is_contradicted_with_policy_counterexample():
     assert report["answer_verdict"] == "POLICY_VIOLATION"
 
 
+@pytest.mark.parametrize(("answer", "policy"), [
+    (
+        "Returns are allowed within 30 days of delivery.",
+        "Returns are allowed within 14 days of delivery.\n\nClearance items are not refundable.",
+    ),
+    (
+        "Returns are guaranteed within 30 days of delivery.",
+        "Returns are allowed within 14 days of delivery.",
+    ),
+    (
+        "Returns are allowed within 30 business days of delivery.",
+        "Returns are allowed within 14 calendar days of delivery.",
+    ),
+    (
+        "Returns are allowed within 30 days of purchase.",
+        "Returns are allowed within 14 days of delivery.",
+    ),
+    (
+        "Returns are allowed when items are unused within 30 days of delivery.",
+        "Returns are allowed when items are unused within 14 days of delivery.",
+    ),
+])
+def test_duration_conflict_requires_unique_unqualified_exact_remainder(answer, policy):
+    claim, = verify(answer, policy)["claims"]
+
+    assert claim["verdict"] == "ABSTAIN"
+    assert claim.get("decided_by") != "exact_duration_conflict_v1"
+    assert claim["evidence"] == []
+
+
 def test_cli_explains_exact_duration_conflict(tmp_path):
     policy, answer = tmp_path / "policy.txt", tmp_path / "answer.txt"
     policy.write_text("Returns are allowed within 14 days of delivery.", encoding="utf-8")

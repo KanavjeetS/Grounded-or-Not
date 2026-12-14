@@ -27,8 +27,13 @@ from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import extract_context_references, guard_segmentation
 from grounded.slot_validation import compare_durations
 
-PIPELINE_VERSION = "0.33.0-exact-duration-conflicts"
+PIPELINE_VERSION = "0.34.0-conditional-duration-guard"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
+_CONDITIONAL_CUE = re.compile(
+    r"\b(?:if|unless|when|whenever|provided\s+that|only\s+if|as\s+long\s+as|"
+    r"except(?:\s+(?:when|if))?|subject\s+to)\b",
+    re.IGNORECASE,
+)
 
 
 def _exact_policy_echo(claim: str, paragraphs: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -57,6 +62,10 @@ def _duration_subset_policy_match(
     paragraph = paragraphs[0]["text"]
     if (extract_condition_spans(claim) or extract_context_references(claim)
             or extract_condition_spans(paragraph) or extract_context_references(paragraph)):
+        return None
+    # The condition span extractor deliberately leaves undelimited clauses unresolved.
+    # Such clauses still block automatic duration conclusions even without an exact span.
+    if _CONDITIONAL_CUE.search(claim) or _CONDITIONAL_CUE.search(paragraph):
         return None
     claim_durations = extract_durations(claim)
     policy_durations = extract_durations(paragraph)
