@@ -26,3 +26,13 @@ test('submits archived candidate dependencies and labels drift results as incomp
   await expect(page.getByText(/CANDIDATE DRIFT IMPACT · NOT A COMPLETE SAFETY CHECK/)).toBeVisible();
   await expect(page.getByText(/No match does not establish that a review is unaffected/)).toBeVisible();
 });
+
+test('rejects malformed or duplicate claim dependencies before submission', async ({ page }) => {
+  await page.goto('/');
+  const invalid = { ...review, dependencies: { ...review.dependencies, claims: [
+    { claim_id: 'c1', clauses: [], rules: [] }, { claim_id: 'c1', clauses: [], rules: [] },
+  ] } };
+  await page.locator('#diff-impact-reviews').setInputFiles({ name: 'reviews.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify([invalid])) });
+  await expect(page.getByRole('alert')).toContainText('duplicate claim IDs');
+});

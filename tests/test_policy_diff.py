@@ -77,8 +77,22 @@ def test_candidate_impact_finds_changed_dependencies_and_preserves_unverified_sc
     with pytest.raises(ValueError, match="before snapshot"):
         compare_snapshots(before, after, impact_reviews=[{**review, "snapshot_id": after["snapshot_id"]}])
 
+    duplicate_claim = {**review, "dependencies": {**review["dependencies"],
+        "claims": [review["dependencies"]["claims"][0], review["dependencies"]["claims"][0]]}}
+    with pytest.raises(ValueError, match="duplicate claim IDs"):
+        compare_snapshots(before, after, impact_reviews=[duplicate_claim])
+    malformed = {**review, "dependencies": {**review["dependencies"], "coverage_verified": True}}
+    with pytest.raises(ValueError, match="malformed"):
+        compare_snapshots(before, after, impact_reviews=[malformed])
+    wrong_method = {**review, "diagnostics_truncated": False, "dependencies": {
+        **review["dependencies"], "method": "signed_phrase_diagnostic_dependencies",
+    }}
+    with pytest.raises(ValueError, match="malformed"):
+        compare_snapshots(before, after, impact_reviews=[wrong_method])
+
     payload = {"before": before, "after": after, "impact_reviews": [review]}
     assert TestClient(api).post("/v1/snapshot-diff", json=payload).json() == result
+    assert TestClient(api).post("/v1/snapshot-diff", json={**payload, "impact_reviews": [malformed]}).status_code == 422
     before_path, after_path, reviews_path = (tmp_path / name for name in ("impact-before.json", "impact-after.json", "reviews.json"))
     before_path.write_text(json.dumps(before), encoding="utf-8")
     after_path.write_text(json.dumps(after), encoding="utf-8")

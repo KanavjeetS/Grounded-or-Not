@@ -1,11 +1,36 @@
 """Compare source identity and document metadata in validated draft snapshots."""
 
 from collections import defaultdict
+from functools import lru_cache
+from importlib.resources import files
 import json
 from typing import Any
 
+from jsonschema import Draft202012Validator
+
 from grounded.claim_binding import normalize_bound_phrase
 from grounded.policy import validate_draft_snapshot, validate_rules
+
+
+@lru_cache(maxsize=1)
+def _impact_review_validator() -> Draft202012Validator:
+    schema = json.loads(files("grounded").joinpath("impact-review.schema.json").read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema)
+
+
+def _validate_impact_review(review: dict[str, Any], index: int, before_snapshot_id: str) -> None:
+    if review.get("snapshot_id") != before_snapshot_id:
+        raise ValueError(f"Impact review {index} must contain candidate dependencies for the before snapshot.")
+    errors = sorted(_impact_review_validator().iter_errors(review), key=lambda error: list(error.absolute_path))
+    if errors:
+        error = errors[0]
+        location = ".".join(str(part) for part in error.absolute_path) or "root"
+        raise ValueError(f"Impact review {index} is malformed at {location}: {error.message}")
+    records = review["dependencies"]["claims"]
+    claim_ids = [record["claim_id"] for record in records]
+    if len(claim_ids) != len(set(claim_ids)):
+        raise ValueError(f"Impact review {index} contains duplicate claim IDs.")
 
 
 def compare_snapshots(
@@ -168,40 +193,25 @@ def compare_snapshots(
         truncated_review_count = 0
         has_truncation_metadata = False
         for review_index, review in enumerate(impact_reviews):
-            if (not isinstance(review, dict) or review.get("snapshot_id") != before["snapshot_id"] or
-                not isinstance(review.get("dependencies"), dict)):
+            if not isinstance(review, dict):
                 raise ValueError(f"Impact review {review_index} must contain candidate dependencies for the before snapshot.")
+            _validate_impact_review(review, review_index, before["snapshot_id"])
             dependency_document = review["dependencies"]
             records = dependency_document.get("claims")
             dependency_method = dependency_document.get("method")
-            if (dependency_method not in {"candidate_evidence_closure", "signed_phrase_diagnostic_dependencies"} or
-                dependency_document.get("coverage_verified") is not False or not isinstance(records, list)):
-                raise ValueError(f"Impact review {review_index} has an unsupported or malformed dependency record.")
+            assert isinstance(records, list)
             if dependency_method == "signed_phrase_diagnostic_dependencies":
                 diagnostics_truncated = review.get("diagnostics_truncated")
-                if type(diagnostics_truncated) is not bool:
-                    raise ValueError(f"Impact review {review_index} must state whether signed diagnostics were truncated.")
+                assert type(diagnostics_truncated) is bool
                 has_truncation_metadata = True
                 if diagnostics_truncated:
                     truncated_review_count += 1
             for record in records:
-                if not isinstance(record, dict):
-                    raise ValueError(f"Impact review {review_index} contains a malformed claim dependency record.")
                 claim_id, action = record.get("claim_id"), record.get("action")
                 dependency_clauses, dependency_rules = record.get("clauses"), record.get("rules")
                 dependency_bindings = record.get("binding_ids", [])
                 dependency_binding_phrases = record.get("binding_phrases", [])
                 dependency_fact_ids = record.get("required_fact_ids", [])
-                if (not isinstance(claim_id, str) or not claim_id or
-                    (action is not None and not isinstance(action, str)) or
-                    not isinstance(dependency_clauses, list) or any(not isinstance(value, str) for value in dependency_clauses) or
-                    not isinstance(dependency_rules, list) or any(not isinstance(value, str) for value in dependency_rules) or
-                    not isinstance(dependency_bindings, list) or any(not isinstance(value, str) for value in dependency_bindings) or
-                    not isinstance(dependency_binding_phrases, list) or any(not isinstance(value, str) for value in dependency_binding_phrases) or
-                    not isinstance(dependency_fact_ids, list) or any(not isinstance(value, str) for value in dependency_fact_ids) or
-                    (dependency_method == "signed_phrase_diagnostic_dependencies" and
-                     (not dependency_bindings or not dependency_binding_phrases))):
-                    raise ValueError(f"Impact review {review_index} contains invalid dependency fields.")
                 direct_clauses = sorted(set(dependency_clauses) & changed_clauses)
                 direct_rules = sorted(set(dependency_rules) & changed_rules)
                 matching_binding_phrases = {

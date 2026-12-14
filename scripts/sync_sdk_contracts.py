@@ -18,6 +18,7 @@ COPIES = {
     ROOT / "schemas/policy-test-run.schema.json": ROOT / "packages/sdk-typescript/src/contracts/policy-test-run.schema.json",
     ROOT / "apps/dashboard/src/contracts/policy-tests-run-request.generated.ts": ROOT / "packages/sdk-typescript/src/contracts/policy-tests-run-request.generated.ts",
     ROOT / "schemas/policy-tests-run-request.schema.json": ROOT / "packages/sdk-typescript/src/contracts/policy-tests-run-request.schema.json",
+    ROOT / "schemas/impact-review.schema.json": ROOT / "packages/sdk-typescript/src/contracts/impact-review.schema.json",
     ROOT / "schemas/evaluation-response.schema.json": ROOT / "packages/sdk-typescript/src/contracts/evaluation-response.schema.json",
     ROOT / "apps/dashboard/src/contracts/evaluation-response.generated.ts": ROOT / "packages/sdk-typescript/src/contracts/evaluation-response.generated.ts",
 }
@@ -25,6 +26,7 @@ EXTRA_COPIES = {
     ROOT / "schemas/request.schema.json": ROOT / "packages/core/grounded/request.schema.json",
     ROOT / "schemas/report.schema.json": ROOT / "packages/core/grounded/report.schema.json",
     ROOT / "schemas/evaluation-response.schema.json": ROOT / "packages/core/grounded/evaluation-response.schema.json",
+    ROOT / "schemas/impact-review.schema.json": ROOT / "packages/core/grounded/impact-review.schema.json",
 }
 
 

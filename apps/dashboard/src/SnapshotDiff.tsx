@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { parseJsonStrict } from './contracts/json';
+import { parseImpactReviews } from './contracts/impactReview';
 import { apiFetch } from './api';
 
 type Clause = { clause: string; document: string; page?: number; source_path?: number[]; chars: [number, number]; text: string };
@@ -70,10 +71,8 @@ export default function SnapshotDiff() {
     if (!file) return;
     try {
       const parsed = parseJsonStrict(await file.text());
-      if (!Array.isArray(parsed) || parsed.some(item => typeof item !== 'object' || item === null || Array.isArray(item))) {
-        throw new Error('Impact reviews must be a JSON array of snapshot review objects.');
-      }
-      if (current === impactRead.current) setImpactReviews(parsed as object[]);
+      const reviews = parseImpactReviews(parsed);
+      if (current === impactRead.current) setImpactReviews(reviews);
     } catch (cause) {
       if (current === impactRead.current) setError(cause instanceof Error ? `${file.name}: ${cause.message}` : `Could not read ${file.name} as a JSON array.`);
     }

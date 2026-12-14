@@ -39,7 +39,7 @@ test('shows changed required facts matched to prior answer reviews', async ({ pa
     await page.locator(`#${id}`).setInputFiles({ name: `${id}.json`, mimeType: 'application/json', buffer: Buffer.from('{}') });
   }
   await page.locator('#diff-impact-reviews').setInputFiles({ name: 'reviews.json', mimeType: 'application/json',
-    buffer: Buffer.from('[{"snapshot_id":"sha256:before","dependencies":{"coverage_verified":false,"claims":[]}}]') });
+    buffer: Buffer.from('[{"snapshot_id":"sha256:before","dependencies":{"method":"candidate_evidence_closure","coverage_verified":false,"claims":[]}}]') });
   await page.getByRole('button', { name: 'Compare snapshots', exact: true }).click();
   await expect(page.getByText('REQUIRED FACT CHANGES')).toBeVisible();
   await expect(page.getByText('refunds/order-number · added', { exact: false })).toBeVisible();
