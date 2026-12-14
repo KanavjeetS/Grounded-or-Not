@@ -78,6 +78,38 @@
 {{- if and $oidcConfigured .Values.api.existingApiKeySecret.name -}}
 {{- fail "api.oidc cannot be combined with api.existingApiKeySecret" -}}
 {{- end -}}
+{{- $tenantKeysSecret := .Values.api.tenantKeys.existingSecret.name -}}
+{{- if and $tenantKeysSecret (or (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenantKeysSecret)) (empty .Values.api.tenantKeys.existingSecret.key)) -}}
+{{- fail "api.tenantKeys.existingSecret requires a DNS-label Secret name and nonempty key" -}}
+{{- end -}}
+{{- if and $tenantKeysSecret (or $oidcConfigured .Values.api.existingApiKeySecret.name) -}}
+{{- fail "api.tenantKeys.existingSecret.name cannot be combined with api.oidc or api.existingApiKeySecret" -}}
+{{- end -}}
+{{- $retentionSchedules := .Values.api.impactReviews.retention.tenants -}}
+{{- if and $retentionSchedules (empty $tenantKeysSecret) -}}
+{{- fail "api.tenantKeys.existingSecret.name is required for scheduled tenant retention" -}}
+{{- end -}}
+{{- if and $retentionSchedules (or $oidcConfigured .Values.api.existingApiKeySecret.name) -}}
+{{- fail "scheduled tenant retention requires the API tenant-key-file authentication mode" -}}
+{{- end -}}
+{{- $retentionTenantNames := dict -}}
+{{- range $retentionSchedules -}}
+{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .name)) (gt (len .name) 30) (empty .schedule) (empty .tokenSecretName) (gt (len .tokenSecretName) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .tokenSecretName)) -}}
+{{- fail "each api.impactReviews.retention.tenants entry requires a unique DNS-label name (max 30 chars), cron schedule, and tokenSecretName" -}}
+{{- end -}}
+{{- if and .tokenSecretKey (not (regexMatch "^[A-Za-z0-9._-]{1,253}$" .tokenSecretKey)) -}}{{- fail "retention tokenSecretKey must be a valid Kubernetes Secret key" -}}{{- end -}}
+{{- if hasKey $retentionTenantNames .name -}}{{- fail "api.impactReviews.retention.tenants names must be unique" -}}{{- end -}}
+{{- $_ := set $retentionTenantNames .name true -}}
+{{- $ageDays := 90 -}}
+{{- if hasKey . "maxAgeDays" -}}{{- $ageDays = int .maxAgeDays -}}{{- end -}}
+{{- if or (lt $ageDays 1) (gt $ageDays 36500) -}}{{- fail "retention maxAgeDays must be between 1 and 36500" -}}{{- end -}}
+{{- $pageLimit := 10000 -}}
+{{- if hasKey . "batchLimit" -}}{{- $pageLimit = int .batchLimit -}}{{- end -}}
+{{- if or (lt $pageLimit 1) (gt $pageLimit 10000) -}}{{- fail "retention batchLimit must be between 1 and 10000" -}}{{- end -}}
+{{- $pageCount := 11 -}}
+{{- if hasKey . "maxPagesPerRun" -}}{{- $pageCount = int .maxPagesPerRun -}}{{- end -}}
+{{- if or (lt $pageCount 1) (gt $pageCount 100) -}}{{- fail "retention maxPagesPerRun must be between 1 and 100" -}}{{- end -}}
+{{- end -}}
 {{- if and .Values.api.trustedPolicyKeyrings (not $oidcConfigured) -}}
 {{- fail "api.oidc must be configured when trusted active-policy keyrings are mounted" -}}
 {{- end -}}
@@ -313,6 +345,10 @@ spec:
                   key: {{ .Values.api.existingApiKeySecret.key | quote }}
                   optional: false
             {{- end }}
+            {{- if $tenantKeysSecret }}
+            - name: GROUNDED_API_TENANT_KEYS_FILE
+              value: /run/grounded-tenant-keys/{{ .Values.api.tenantKeys.existingSecret.key }}
+            {{- end }}
             {{- if $oidcConfigured }}
             - name: GROUNDED_OIDC_ISSUER
               value: {{ .Values.api.oidc.issuer | quote }}
@@ -360,6 +396,11 @@ spec:
           volumeMounts:
             - name: policy-store
               mountPath: /var/lib/grounded
+            {{- if $tenantKeysSecret }}
+            - name: tenant-keys
+              mountPath: /run/grounded-tenant-keys
+              readOnly: true
+            {{- end }}
             {{- if .Values.api.trustedPolicyKeyrings }}
             - name: trusted-policy-keyrings
               mountPath: /var/lib/grounded/keyrings
@@ -394,6 +435,16 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- if $tenantKeysSecret }}
+        - name: tenant-keys
+          secret:
+            secretName: {{ $tenantKeysSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.api.tenantKeys.existingSecret.key | quote }}
+                path: {{ .Values.api.tenantKeys.existingSecret.key | quote }}
+                mode: 0440
+        {{- end }}
         {{- if .Values.api.trustedPolicyKeyrings }}
         - name: trusted-policy-keyrings
           projected:

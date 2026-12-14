@@ -1,6 +1,6 @@
 # Grounded or Not Helm chart
 
-This chart installs a **single-tenant** API and dashboard, with optional stateless MCP and batch-worker services, into an existing Kubernetes cluster. The API and MCP service can validate OIDC bearer tokens and scope policy access by tenant claim. The API defaults to one replica; multiple replicas require a shared ReadWriteMany policy volume, and batch jobs additionally require PostgreSQL with the external worker enabled. Candidate impact reviews can use a separate PostgreSQL database with forced row-level security for multi-replica API access. The chart remains a deployment baseline, not the PRD's complete SaaS platform: signed policy history still uses a persistent filesystem store, and managed key custody and remote backup control are not provided.
+This chart installs the Grounded or Not API and dashboard, with optional stateless MCP, batch-worker services, and tenant-scoped API-key authentication, into an existing Kubernetes cluster. The API and MCP service can validate OIDC bearer tokens and scope policy access by tenant claim; the API also supports a mounted versioned tenant-key file for scoped API keys. The API defaults to one replica; multiple replicas require a shared ReadWriteMany policy volume, and batch jobs additionally require PostgreSQL with the external worker enabled. Candidate impact reviews can use a separate PostgreSQL database with forced row-level security for multi-replica API access. The chart remains a deployment baseline, not the PRD's complete SaaS platform: signed policy history still uses a persistent filesystem store, and managed key custody and remote backup control are not provided.
 
 ## Build and publish images
 
@@ -118,6 +118,32 @@ Durable batch jobs are optional. Enable `api.batchJobs.enabled` to use either te
 See the [PostgreSQL batch operations guide](../../../docs/operations/postgres-batch.md) for database role provisioning and the separate migration procedure.
 
 Candidate impact reviews can use PostgreSQL independently of batch storage. Enable `api.impactReviews.database.enabled`, set `api.impactReviews.database.existingSecret.name` to a Secret containing the restricted tenant-scoped runtime URL, and apply `python -m grounded.impact_store_postgres migrate` with a separate schema-owner credential before routing traffic. The optional Helm migration hook uses its own migration Secret and requires the distinct runtime role name. When disabled, the API uses tenant-separated SQLite files on the policy PVC. PostgreSQL stores only dependency projections; it does not add retention or audit export controls. See the [impact review PostgreSQL operations guide](../../../docs/operations/postgres-impact-reviews.md).
+
+## Scheduled impact-review retention
+
+Optional scheduled impact-review retention uses `api.tenantKeys.existingSecret` to mount the API's versioned tenant-key JSON file and one `api.impactReviews.retention.tenants` entry per tenant schedule. The file uses the [`tenant-api-keys.schema.json`](../../../schemas/tenant-api-keys.schema.json) format; grant each retention token `policy:prepare` only. Store each plaintext token in a separate Kubernetes Secret and list its name in that tenant's schedule. Do not put token values or digests in Helm values or `--set` arguments.
+
+Example protected values:
+
+```yaml
+api:
+  tenantKeys:
+    existingSecret:
+      name: grounded-tenant-api-keys
+      key: tenant-keys.json
+  impactReviews:
+    retention:
+      tenants:
+        - name: tenant-alpha
+          schedule: "0 3 * * *"
+          maxAgeDays: 90
+          batchLimit: 10000
+          maxPagesPerRun: 11
+          tokenSecretName: tenant-alpha-retention-token
+          tokenSecretKey: token
+```
+
+The chart rejects retention schedules when tenant-key-file authentication is absent or combined with OIDC/shared-key authentication. Each CronJob uses UTC scheduling, derives its UTC cutoff from `maxAgeDays`, deletes at most `batchLimit` rows per API request, and stops after `maxPagesPerRun`; if the last page is full, the Job fails because more records may remain. The next scheduled run retries the same cutoff policy idempotently. Set `schedule`, `maxAgeDays` (1–36500), `batchLimit` (1–10000), and `maxPagesPerRun` (1–100) independently per tenant. Use Kubernetes Secret rotation and rollout procedures to rotate the tenant key file and job token together. Retention audit metadata stays in the same impact-review store; this feature does not export it to an external immutable audit service or implement legal holds.
 
 An optional Helm pre-install/pre-upgrade hook can run the idempotent batch migration. Create a separate migration Secret containing the schema-owner URL under `migrationUrlKey`, set `api.batchJobs.database.migration.enabled: true` and `api.batchJobs.database.migration.existingSecretName`, then install or upgrade. The hook passes only the migration role names and migration URL to its short-lived Job; neither the API nor worker receives the schema-owner URL. Leave this disabled when migrations are managed by a separate deployment pipeline.
 

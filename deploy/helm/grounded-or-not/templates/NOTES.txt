@@ -1,4 +1,4 @@
-Grounded or Not is installed as a single-tenant release.
+Grounded or Not is installed as a self-hosted release. Tenant-scoped API keys or OIDC can authenticate tenant routes; configure the identity mode explicitly before exposing the API.
 
 The API service is cluster-internal. The API uses one replica because the local policy history is backed by a single-writer filesystem store.
 
@@ -7,8 +7,11 @@ To reach the dashboard for a private operator check:
 
 Open http://127.0.0.1:8080 after the dashboard pod is ready.
 
-{{- if not .Values.api.existingApiKeySecret.name }}
-No API key Secret was configured. Create a Kubernetes Secret and set api.existingApiKeySecret.name/key to require the shared API key.
+{{- if and (empty .Values.api.existingApiKeySecret.name) (empty .Values.api.tenantKeys.existingSecret.name) (empty .Values.api.oidc.issuer) }}
+No API authentication was configured. Set a shared API key, tenant-key Secret, or OIDC identity before exposing the API.
+{{- end }}
+{{- if .Values.api.tenantKeys.existingSecret.name }}
+Tenant-scoped API-key authentication is enabled from the configured tenant-key Secret.
 {{- end }}
 
-This chart does not provide user identity or tenant isolation. If you enable Ingress, it requires TLS and an external-auth URL; review the auth controller configuration before exposing the dashboard.
+The chart does not configure an identity provider or external dashboard authentication for you. If you enable Ingress, it requires TLS and an external-auth URL; review the auth controller configuration before exposing the dashboard.

@@ -171,6 +171,49 @@ jobs:
             echo 'Impact review migration must require PostgreSQL storage and a runtime Secret.' >&2
             exit 1
           fi
+      - name: Render tenant-scoped impact review retention schedules
+        run: |
+          set -euo pipefail
+          rendered="$(helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.tenantKeys.existingSecret.name=grounded-tenant-keys \
+            --set api.impactReviews.retention.tenants[0].name=tenant-alpha \
+            --set api.impactReviews.retention.tenants[0].schedule='0 2 * * *' \
+            --set api.impactReviews.retention.tenants[0].tokenSecretName=tenant-alpha-retention-token \
+            --set api.impactReviews.retention.tenants[0].maxAgeDays=90 \
+            --set api.impactReviews.retention.tenants[0].batchLimit=10000 \
+            --set api.impactReviews.retention.tenants[0].maxPagesPerRun=10 \
+            --set api.impactReviews.retention.tenants[1].name=tenant-beta \
+            --set api.impactReviews.retention.tenants[1].schedule='30 2 * * *' \
+            --set api.impactReviews.retention.tenants[1].tokenSecretName=tenant-beta-retention-token)"
+          test "$(grep -c '^kind: CronJob$' <<< "$rendered")" -eq 2
+          grep -Fq 'name: GROUNDED_API_TENANT_KEYS_FILE' <<< "$rendered"
+          grep -Fq 'name: GROUNDED_API_BEARER_TOKEN' <<< "$rendered"
+          grep -Fq 'grounded impact-review-prune' <<< "$rendered"
+          grep -Fq -- '--confirm' <<< "$rendered"
+          grep -Fq 'timeZone: Etc/UTC' <<< "$rendered"
+          grep -Fq 'backoffLimit: 0' <<< "$rendered"
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.tenantKeys.existingSecret.name=grounded-tenant-keys \
+            --set api.impactReviews.retention.tenants[0].name=tenant-alpha \
+            --set api.impactReviews.retention.tenants[0].schedule='0 2 * * *' \
+            --set api.impactReviews.retention.tenants[0].tokenSecretName=tenant-alpha-retention-token \
+            --set api.impactReviews.retention.tenants[0].maxAgeDays=0; then
+            echo 'Scheduled tenant retention must reject nonpositive ages.' >&2
+            exit 1
+          fi
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.impactReviews.retention.tenants[0].name=tenant-alpha \
+            --set api.impactReviews.retention.tenants[0].schedule='0 2 * * *' \
+            --set api.impactReviews.retention.tenants[0].tokenSecretName=tenant-alpha-retention-token; then
+            echo 'Scheduled tenant retention must require tenant-key-file authentication.' >&2
+            exit 1
+          fi
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.tenantKeys.existingSecret.name=grounded-tenant-keys \
+            --set api.existingApiKeySecret.name=grounded-shared-key; then
+            echo 'Tenant-key-file auth must not be combined with the shared API key.' >&2
+            exit 1
+          fi
       - name: Render external verification batch workers
         run: |
           set -euo pipefail
