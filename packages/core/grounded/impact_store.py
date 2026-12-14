@@ -56,6 +56,18 @@ def _initialize(connection: sqlite3.Connection) -> None:
             BEFORE DELETE ON impact_reviews BEGIN
             SELECT RAISE(ABORT, 'impact review records are append-only');
         END;
+        CREATE TABLE IF NOT EXISTS impact_store_meta (
+            singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+            review_count INTEGER NOT NULL CHECK(review_count >= 0),
+            payload_bytes INTEGER NOT NULL CHECK(payload_bytes >= 0)
+        );
+        INSERT OR IGNORE INTO impact_store_meta(singleton, review_count, payload_bytes)
+            SELECT 1, COUNT(*), COALESCE(SUM(length(payload)), 0) FROM impact_reviews;
+        CREATE TRIGGER IF NOT EXISTS impact_reviews_update_store_meta
+            AFTER INSERT ON impact_reviews BEGIN
+            UPDATE impact_store_meta SET review_count = review_count + 1,
+                payload_bytes = payload_bytes + length(NEW.payload) WHERE singleton = 1;
+        END;
         """
     )
     if version == 0:
@@ -90,7 +102,7 @@ def store_impact_review(database: Path, review: object) -> dict[str, Any]:
             if existing is not None:
                 return {"digest": digest, "snapshot_id": persisted["snapshot_id"], "inserted": False}
             count, stored_bytes = connection.execute(
-                "SELECT COUNT(*), COALESCE(SUM(length(payload)), 0) FROM impact_reviews"
+                "SELECT review_count, payload_bytes FROM impact_store_meta WHERE singleton = 1"
             ).fetchone()
             if count >= _MAX_STORED_REVIEWS:
                 raise RuntimeError("Impact review store reached its total record limit; refusing additional writes.")
