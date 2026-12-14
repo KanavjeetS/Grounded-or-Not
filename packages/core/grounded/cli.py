@@ -293,7 +293,8 @@ def verify_impact_review_audit(
         count = page.get("count")
         limit = page.get("limit")
         offset = page.get("offset")
-        if (page.get("schema_version") != "0.2" or audit_type not in {"hold", "retention"}
+        if (set(page) != {"schema_version", "audit_type", "offset", "limit", "tenant_id", "events", "count"}
+                or page.get("schema_version") != "0.2" or audit_type not in {"hold", "retention"}
                 or (remote_audit_type is not None and audit_type != remote_audit_type)
                 or not isinstance(tenant_id, str)
                 or fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", tenant_id) is None
@@ -304,17 +305,34 @@ def verify_impact_review_audit(
             raise ValueError("Impact-review audit page metadata does not match schema 0.2.")
         if expected_tenant_id is not None and tenant_id != expected_tenant_id:
             raise ValueError("Impact-review audit page tenant does not match --expected-tenant-id.")
+        def aware_timestamp(value: Any) -> bool:
+            if not isinstance(value, str):
+                return False
+            try:
+                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                return False
+            return parsed.tzinfo is not None and parsed.utcoffset() is not None
+
         for event in events:
-            if not isinstance(event, dict) or fullmatch(r"sha256:[0-9a-f]{64}", str(event.get("digest", ""))) is None:
+            expected_event_keys = ({"digest", "action", "reason", "actor", "occurred_at"}
+                                   if audit_type == "hold"
+                                   else {"digest", "snapshot_id", "recorded_at", "deleted_at"})
+            if (not isinstance(event, dict) or set(event) != expected_event_keys
+                    or fullmatch(r"sha256:[0-9a-f]{64}", str(event.get("digest", ""))) is None):
                 raise ValueError("Impact-review audit page contains an invalid digest entry.")
             if audit_type == "hold":
                 valid = (event.get("action") in {"placed", "released"}
-                         and isinstance(event.get("reason"), str) and isinstance(event.get("actor"), str)
-                         and isinstance(event.get("occurred_at"), str))
+                         and isinstance(event.get("reason"), str)
+                         and 1 <= len(event["reason"]) <= 500 and bool(event["reason"].strip())
+                         and isinstance(event.get("actor"), str)
+                         and 1 <= len(event["actor"]) <= 128
+                         and aware_timestamp(event.get("occurred_at")))
             else:
-                valid = (isinstance(event.get("snapshot_id"), str) and bool(event.get("snapshot_id"))
-                         and isinstance(event.get("recorded_at"), str)
-                         and isinstance(event.get("deleted_at"), str))
+                valid = (isinstance(event.get("snapshot_id"), str)
+                         and 1 <= len(event["snapshot_id"]) <= 200
+                         and aware_timestamp(event.get("recorded_at"))
+                         and aware_timestamp(event.get("deleted_at")))
             if not valid:
                 raise ValueError(f"Impact-review {audit_type} audit page contains an invalid event.")
         return {"schema_version": "0.1", "audit_type": audit_type, "tenant_id": tenant_id,
