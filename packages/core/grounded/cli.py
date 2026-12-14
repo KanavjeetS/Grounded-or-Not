@@ -15,7 +15,7 @@ from typing import Any, Literal
 from filelock import Timeout as LockTimeout
 import typer
 import yaml
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, FormatChecker
 
 from grounded.verifier import verify
 from grounded.atomic_io import create_new_file_atomic
@@ -287,54 +287,28 @@ def verify_impact_review_audit(
             raise ValueError("Impact-review audit page is not strict UTF-8 JSON.") from error
         if not isinstance(page, dict):
             raise ValueError("Impact-review audit page must be a JSON object.")
+        audit_schema = load_json(files("grounded").joinpath("impact-review-audit-page.schema.json").read_text(encoding="utf-8"))
+        errors = sorted(Draft202012Validator(audit_schema, format_checker=FormatChecker()).iter_errors(page),
+                        key=lambda error: list(map(str, error.absolute_path)))
+        if errors:
+            schema_error = errors[0]
+            location = ".".join(map(str, schema_error.absolute_path)) or "root"
+            raise ValueError(f"Impact-review audit page violates schema 0.2 at {location}: {schema_error.message}")
         audit_type = page.get("audit_type")
         tenant_id = page.get("tenant_id")
         events = page.get("events")
         count = page.get("count")
         limit = page.get("limit")
         offset = page.get("offset")
-        if (set(page) != {"schema_version", "audit_type", "offset", "limit", "tenant_id", "events", "count"}
-                or page.get("schema_version") != "0.2" or audit_type not in {"hold", "retention"}
-                or (remote_audit_type is not None and audit_type != remote_audit_type)
-                or not isinstance(tenant_id, str)
-                or fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", tenant_id) is None
-                or type(limit) is not int or not 1 <= limit <= 1000
-                or type(offset) is not int or not 0 <= offset <= 1_000_000
-                or type(count) is not int or not 0 <= count <= limit
-                or not isinstance(events, list) or len(events) != count):
-            raise ValueError("Impact-review audit page metadata does not match schema 0.2.")
+        if (not isinstance(events, list) or type(count) is not int or type(limit) is not int
+                or type(offset) is not int):
+            raise ValueError("Impact-review audit page is missing typed paging fields.")
+        if audit_type not in {"hold", "retention"} or (remote_audit_type is not None and audit_type != remote_audit_type):
+            raise ValueError("Impact-review audit page type does not match its S3 object key.")
+        if count != len(events) or count > limit:
+            raise ValueError("Impact-review audit page count does not match its event list.")
         if expected_tenant_id is not None and tenant_id != expected_tenant_id:
             raise ValueError("Impact-review audit page tenant does not match --expected-tenant-id.")
-        def aware_timestamp(value: Any) -> bool:
-            if not isinstance(value, str):
-                return False
-            try:
-                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            except ValueError:
-                return False
-            return parsed.tzinfo is not None and parsed.utcoffset() is not None
-
-        for event in events:
-            expected_event_keys = ({"digest", "action", "reason", "actor", "occurred_at"}
-                                   if audit_type == "hold"
-                                   else {"digest", "snapshot_id", "recorded_at", "deleted_at"})
-            if (not isinstance(event, dict) or set(event) != expected_event_keys
-                    or fullmatch(r"sha256:[0-9a-f]{64}", str(event.get("digest", ""))) is None):
-                raise ValueError("Impact-review audit page contains an invalid digest entry.")
-            if audit_type == "hold":
-                valid = (event.get("action") in {"placed", "released"}
-                         and isinstance(event.get("reason"), str)
-                         and 1 <= len(event["reason"]) <= 500 and bool(event["reason"].strip())
-                         and isinstance(event.get("actor"), str)
-                         and 1 <= len(event["actor"]) <= 128
-                         and aware_timestamp(event.get("occurred_at")))
-            else:
-                valid = (isinstance(event.get("snapshot_id"), str)
-                         and 1 <= len(event["snapshot_id"]) <= 200
-                         and aware_timestamp(event.get("recorded_at"))
-                         and aware_timestamp(event.get("deleted_at")))
-            if not valid:
-                raise ValueError(f"Impact-review {audit_type} audit page contains an invalid event.")
         return {"schema_version": "0.1", "audit_type": audit_type, "tenant_id": tenant_id,
                 "count": count, "offset": offset, "limit": limit,
                 "sha256": "sha256:" + sha256(payload).hexdigest(), "object_lock_verified": is_remote}
