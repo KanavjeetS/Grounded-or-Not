@@ -44,5 +44,15 @@
         ]
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"audit_type": {"const": "hold"}}, "required": ["audit_type"]},
+      "then": {"properties": {"events": {"items": {"required": ["action"]}}}}
+    },
+    {
+      "if": {"properties": {"audit_type": {"const": "retention"}}, "required": ["audit_type"]},
+      "then": {"properties": {"events": {"items": {"required": ["snapshot_id"]}}}}
+    }
+  ]
 }
