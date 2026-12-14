@@ -523,7 +523,7 @@ class ActivePolicyCoverageSummary(ContractModel):
     """Exact phrase counts and the all-claims signed-policy coverage gate."""
 
     model_config = ConfigDict(extra="forbid")
-    schema_version: Literal["0.1"]
+    schema_version: Literal["0.2"]
     answer_claim_count: int = Field(ge=0, strict=True)
     uniquely_bound_claim_count: int = Field(ge=0, strict=True)
     ambiguous_binding_claim_count: int = Field(ge=0, strict=True)

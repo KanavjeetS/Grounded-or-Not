@@ -26,7 +26,7 @@ function activeResponse(applied: boolean) {
     }],
     policy_diagnostics_truncated: false,
     policy_coverage: {
-      schema_version: '0.1', answer_claim_count: 1, uniquely_bound_claim_count: 1,
+      schema_version: '0.2', answer_claim_count: 1, uniquely_bound_claim_count: 1,
       ambiguous_binding_claim_count: 0, unbound_claim_count: 0, exact_phrase_matching_only: true,
       required_facts_registry_verified: true, active_required_fact_count: 0,
       policy_coverage_verified: applied,

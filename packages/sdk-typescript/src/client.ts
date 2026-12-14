@@ -162,7 +162,7 @@ export interface GroundedActivePolicyImpactReview {
 }
 
 export interface GroundedActivePolicyCoverage {
-  schema_version: '0.1'; answer_claim_count: number; uniquely_bound_claim_count: number;
+  schema_version: '0.2'; answer_claim_count: number; uniquely_bound_claim_count: number;
   ambiguous_binding_claim_count: number; unbound_claim_count: number;
   exact_phrase_matching_only: true; required_facts_registry_verified: boolean;
   active_required_fact_count: number; policy_coverage_verified: boolean;
@@ -1073,7 +1073,7 @@ function isActivePolicyCoverage(value: unknown): value is GroundedActivePolicyCo
   const summary = value as Record<string, unknown>;
   const counts = [summary.answer_claim_count, summary.uniquely_bound_claim_count,
     summary.ambiguous_binding_claim_count, summary.unbound_claim_count, summary.active_required_fact_count];
-  return summary.schema_version === '0.1' && counts.every(count => Number.isSafeInteger(count) && Number(count) >= 0) &&
+  return summary.schema_version === '0.2' && counts.every(count => Number.isSafeInteger(count) && Number(count) >= 0) &&
     Number(summary.uniquely_bound_claim_count) + Number(summary.ambiguous_binding_claim_count) +
       Number(summary.unbound_claim_count) === Number(summary.answer_claim_count) &&
     summary.exact_phrase_matching_only === true && typeof summary.required_facts_registry_verified === 'boolean' &&

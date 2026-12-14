@@ -125,7 +125,7 @@ def summarize_signed_binding_coverage(
         and required_registry_verified
     )
     return {
-        "schema_version": "0.1",
+        "schema_version": "0.2",
         "answer_claim_count": len(claims),
         "uniquely_bound_claim_count": counts["uniquely_bound"],
         "ambiguous_binding_claim_count": counts["ambiguous"],
