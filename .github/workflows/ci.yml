@@ -229,6 +229,7 @@ jobs:
           grep -Fq 'app.kubernetes.io/component: impact-review-audit-export' <<< "$rendered"
           grep -Fq 'grounded impact-review-hold-audit' <<< "$rendered"
           grep -Fq 'grounded impact-review-retention-audit' <<< "$rendered"
+          grep -Fq -- '--expected-tenant-id' <<< "$rendered"
           grep -Fq 'GROUNDED_BACKUP_S3_REQUIRE_OBJECT_LOCK' <<< "$rendered"
           grep -Fq 'timeZone: Etc/UTC' <<< "$rendered"
           if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
