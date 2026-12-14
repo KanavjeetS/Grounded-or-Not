@@ -6,7 +6,7 @@ import asyncio
 import base64
 import binascii
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from functools import lru_cache
 import json
 from importlib.resources import files
@@ -559,6 +559,33 @@ def _parse_impact_review_list(response: Any, snapshot_id: str) -> dict[str, Any]
     return {**result, "reviews": validated}
 
 
+def _impact_retention_params(before: datetime, limit: int) -> dict[str, Any]:
+    if not isinstance(before, datetime) or before.tzinfo is None or before.utcoffset() is None:
+        raise ValueError("before must be a timezone-aware datetime.")
+    if type(limit) is not int or not 1 <= limit <= 10_000:
+        raise ValueError("limit must be an integer from 1 to 10000.")
+    cutoff = before.astimezone(timezone.utc)
+    if cutoff >= datetime.now(timezone.utc):
+        raise ValueError("before must be in the past.")
+    return {"before": cutoff.isoformat(timespec="microseconds").replace("+00:00", "Z"), "limit": limit}
+
+
+def _parse_impact_review_delete(response: Any, before: datetime, limit: int) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/impact-reviews")
+    deleted = result.get("deleted")
+    if (result.get("schema_version") != "0.1" or type(deleted) is not int or not 0 <= deleted <= limit
+            or type(result.get("audit_recorded")) is not bool
+            or result["audit_recorded"] is not (deleted > 0) or not isinstance(result.get("cutoff"), str)):
+        raise GroundedProtocolError("Impact review retention response does not match its contract")
+    try:
+        cutoff = datetime.fromisoformat(result["cutoff"].replace("Z", "+00:00"))
+    except ValueError as error:
+        raise GroundedProtocolError("Impact review retention response has an invalid cutoff") from error
+    if cutoff.tzinfo is None or cutoff.astimezone(timezone.utc) != before.astimezone(timezone.utc):
+        raise GroundedProtocolError("Impact review retention response changed the cutoff")
+    return result
+
+
 def _idempotency_headers(value: str | None) -> dict[str, str]:
     if value is None:
         return {}
@@ -749,6 +776,15 @@ class GroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_impact_review_list(response, snapshot_id)
+
+    def delete_impact_reviews_before(self, before: datetime, *, limit: int = 1000) -> dict[str, Any]:
+        """Delete one bounded page of older tenant reviews and retain audit metadata."""
+        params = _impact_retention_params(before, limit)
+        try:
+            response = self._http.delete("v1/impact-reviews", params=params)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_review_delete(response, before, limit)
 
     def compare_reviews(self, left: Mapping[str, Any], right: Mapping[str, Any]) -> dict[str, Any]:
         """Compare two supplied reviewer artifacts; reviewer identity is not authenticated."""
@@ -1266,6 +1302,15 @@ class AsyncGroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_impact_review_list(response, snapshot_id)
+
+    async def delete_impact_reviews_before(self, before: datetime, *, limit: int = 1000) -> dict[str, Any]:
+        """Delete one bounded page of older tenant reviews and retain audit metadata."""
+        params = _impact_retention_params(before, limit)
+        try:
+            response = await self._http.delete("v1/impact-reviews", params=params)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_review_delete(response, before, limit)
 
     async def compare_reviews(self, left: Mapping[str, Any], right: Mapping[str, Any]) -> dict[str, Any]:
         """Compare two supplied reviewer artifacts; reviewer identity is not authenticated."""

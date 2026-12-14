@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Coroutine
 import asyncio
-from datetime import date, timezone
+from datetime import date, datetime, timezone
 import hashlib
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.routing import APIRoute
@@ -33,8 +33,9 @@ from grounded.policy_test_generation import generate_policy_test_candidates, run
 from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
-from grounded.impact_store import load_impact_reviews, store_impact_review
+from grounded.impact_store import delete_impact_reviews_before, load_impact_reviews, store_impact_review
 from grounded.impact_store_postgres import (
+    delete_impact_reviews_before as delete_postgres_impact_reviews_before,
     load_impact_reviews as load_postgres_impact_reviews,
     store_impact_review as store_postgres_impact_review,
 )
@@ -202,6 +203,14 @@ class ImpactReviewListResponse(BaseModel):
         if self.count != len(self.reviews):
             raise ValueError("Impact review count must match the returned review list.")
         return self
+
+
+class ImpactReviewDeleteResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    cutoff: AwareDatetime
+    deleted: int = Field(ge=0, le=10_000, strict=True)
+    audit_recorded: bool = Field(strict=True)
 
 
 class PublicationReadinessRequest(BaseModel):
@@ -1436,6 +1445,35 @@ def get_impact_reviews(
         raise HTTPException(status_code=422, detail=str(error)) from error
     except (OSError, RuntimeError) as error:
         raise HTTPException(status_code=503, detail="Unable to read impact reviews.") from error
+
+
+@app.delete("/v1/impact-reviews", response_model=ImpactReviewDeleteResponse)
+def delete_impact_reviews(
+    http_request: Request,
+    before: AwareDatetime = Query(..., description="Delete this tenant's reviews recorded at or before this UTC instant."),
+    limit: int = Query(default=1000, ge=1, le=10_000),
+) -> dict[str, Any]:
+    """Delete a bounded page of old reviews from only the authenticated tenant's store."""
+    cutoff = before.astimezone(timezone.utc)
+    if cutoff >= datetime.now(timezone.utc):
+        raise HTTPException(status_code=422, detail="Retention cutoff must be in the past.")
+    try:
+        if os.environ.get("GROUNDED_IMPACT_REVIEW_DATABASE_URL", "").strip():
+            tenant_id = getattr(http_request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing.")
+            deleted = delete_postgres_impact_reviews_before(tenant_id, cutoff, limit=limit)
+        else:
+            database = _impact_review_store_path(http_request)
+            deleted = delete_impact_reviews_before(database, cutoff, limit=limit)
+        return {"schema_version": "0.1", "cutoff": cutoff, "deleted": deleted,
+                "audit_recorded": deleted > 0}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise HTTPException(status_code=503, detail="Unable to apply impact-review retention.") from error
 
 
 @app.post("/v1/publication-readiness")

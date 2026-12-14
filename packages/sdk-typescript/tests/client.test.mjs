@@ -28,6 +28,26 @@ test('validates requests before making network calls', async () => {
   await assert.rejects(client.verify({ policy_set: 'A policy.' }), GroundedContractError);
 });
 
+test('deletes old tenant impact reviews through a bounded audited request', async () => {
+  const before = '2000-01-01T00:00:00Z';
+  let request;
+  const client = new GroundedClient({
+    baseUrl: 'https://example.test',
+    fetch: async (input, init) => {
+      request = { url: new URL(input), init };
+      return Response.json({ schema_version: '0.1', cutoff: '2000-01-01T00:00:00.000Z', deleted: 3, audit_recorded: true });
+    },
+  });
+  const result = await client.deleteImpactReviewsBefore(before, 3);
+  assert.equal(result.deleted, 3);
+  assert.equal(request.init.method, 'DELETE');
+  assert.equal(request.url.pathname, '/v1/impact-reviews');
+  assert.equal(request.url.searchParams.get('before'), '2000-01-01T00:00:00.000Z');
+  assert.equal(request.url.searchParams.get('limit'), '3');
+  await assert.rejects(client.deleteImpactReviewsBefore('2999-01-01T00:00:00Z'), GroundedContractError);
+  await assert.rejects(client.deleteImpactReviewsBefore('2000-01-01', 3), GroundedContractError);
+});
+
 test('preserves API status, detail, and request ID', async () => {
   const client = new GroundedClient({
     baseUrl: 'https://example.test',

@@ -1,6 +1,6 @@
 # PostgreSQL impact review operations
 
-Use this backend when API replicas need tenant-isolated candidate impact reviews without sharing a filesystem for those records. The signed policy store and indexes still need their separately configured shared storage for multi-replica deployments. The API verifies its schema on connection and then uses the authenticated tenant ID with forced row-level security. The database stores only validated dependency projections, not answer text, model evidence, or the full verification report. This store does not provide retention scheduling, external audit export, or legal hold management.
+Use this backend when API replicas need tenant-isolated candidate impact reviews without sharing a filesystem for those records. The signed policy store and indexes still need their separately configured shared storage for multi-replica deployments. The API verifies its schema on connection and then uses the authenticated tenant ID with forced row-level security. The database stores only validated dependency projections, not answer text, model evidence, or the full verification report. Tenant users can explicitly delete records at or before a UTC cutoff through the authenticated API; this store does not provide scheduled retention policies, external audit export, or legal hold management.
 
 ## Provision the database
 
@@ -20,7 +20,7 @@ Connect to `grounded_impact_reviews` as the database administrator and assign it
 ALTER SCHEMA public OWNER TO grounded_impact_migrator;
 ```
 
-The runtime role must be distinct from the migration role, must not own the tables, and must not be superuser or have `BYPASSRLS`. The migration creates two tables, applies `ENABLE` and `FORCE ROW LEVEL SECURITY`, installs tenant policies and append-only triggers, and grants the runtime role only the access required by the service. The runtime role cannot update or delete review records. The metadata trigger uses a fixed search path and table-qualified names.
+The runtime role must be distinct from the migration role, must not own the tables, and must not be superuser or have `BYPASSRLS`. The migration creates the review, quota, and retention-audit tables, applies `ENABLE` and `FORCE ROW LEVEL SECURITY`, installs tenant policies and append-only triggers, and grants the runtime role only the access required by the service. The runtime role cannot directly update or delete review records; it can call one bounded security-definer retention function that takes the authenticated tenant context from the database session and appends an audit row for each deleted record. The metadata and retention functions use fixed search paths and table-qualified names.
 
 ## Apply schema changes
 
@@ -40,8 +40,22 @@ For Docker Compose, place the runtime URL in the protected `.env` file and set `
 
 For Helm, create a Secret with the runtime URL under `api.impactReviews.database.existingSecret.runtimeUrlKey`; enable `api.impactReviews.database.enabled`. The optional `api.impactReviews.database.migration` hook requires a separate migration Secret and is disabled by default. Keep PostgreSQL TLS verification enabled for remote database services.
 
-The backend serializes same-tenant insert quota checks with transaction-scoped advisory locks. It caps each tenant at 100,000 records and 256 MB of dependency payload, individual artifacts at 2 MB, and a snapshot read at 8 MB/1,000 artifacts. Repeated identical content is deduplicated by tenant and SHA-256 digest. Store backups, retention, residency, recovery, and access monitoring are managed by the database operator. The signed policy store remains on its own persistent filesystem path.
+The backend serializes same-tenant insert and retention operations with transaction-scoped advisory locks. It caps each tenant at 100,000 records and 256 MB of dependency payload, individual artifacts at 2 MB, and a snapshot read at 8 MB/1,000 artifacts. Repeated identical content is deduplicated by tenant and SHA-256 digest. The append-only retention table records tenant, digest, snapshot, original timestamp, and deletion time; the runtime role cannot read or alter it. A delete request removes at most 10,000 rows. Continue with another authenticated request if more rows meet the cutoff. Configure database backups, retention schedules, residency, recovery, and external audit export through the database operator. The audit table is stored in the same database, so this is not an external immutable audit service. The signed policy store remains on its own persistent filesystem path.
+
+For an operator audit query, connect with the trusted database administration role and scope the transaction to the tenant before selecting events:
+
+```sql
+BEGIN;
+SELECT set_config('grounded.tenant_id', 'acme', true);
+SELECT digest, snapshot_id, recorded_at, deleted_at
+FROM grounded_impact_review_retention_audit
+WHERE tenant_id = 'acme'
+ORDER BY deleted_at, event_id;
+COMMIT;
+```
+
+Replace `acme` with the tenant ID under investigation. This table-level log is protected by database privileges and append-only triggers; exporting it to an independently managed audit service remains a separate deployment requirement.
 
 ## Verification and recovery
 
-After migration, deploy the API with the runtime URL and confirm `/health/ready` succeeds. The startup schema check verifies both tables have forced RLS and the expected policies and triggers. The PostgreSQL integration job runs the migration twice, checks tenant isolation and append-only permissions, and exercises deduplication and tenant quotas. Back up and restore this database using the platform's documented procedures, independently from the policy-store backup workflow.
+After migration, deploy the API with the runtime URL and confirm `/health/ready` succeeds. The startup schema check verifies all three tables have forced RLS and the expected policies, retention function privileges, and triggers. The PostgreSQL integration job runs the migration twice, checks tenant isolation and append-only permissions, and exercises deduplication, tenant quotas, and audited retention. Back up and restore this database using the platform's documented procedures, independently from the policy-store backup workflow.

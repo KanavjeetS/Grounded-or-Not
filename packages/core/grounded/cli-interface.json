@@ -360,6 +360,77 @@
       }
     },
     {
+      "name": "impact-review-prune",
+      "help": "Delete a bounded page of old candidate dependencies for the authenticated tenant.",
+      "parameters": [
+        {
+          "name": "before",
+          "kind": "option",
+          "flags": [
+            "--before"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Delete records at or before this timezone-aware timestamp.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "kind": "option",
+          "flags": [
+            "--limit"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Maximum records to delete in this request.",
+          "constraints": {
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "default": 1000
+        },
+        {
+          "name": "confirm",
+          "kind": "option",
+          "flags": [
+            "--confirm"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Confirm that the deleted dependency payloads cannot be restored.",
+          "default": false
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
       "name": "sample",
       "help": "Print the example clearance-item report as JSON.",
       "parameters": [],

@@ -7,6 +7,7 @@ import json
 import os
 import re
 import threading
+from datetime import datetime, timezone
 from typing import Any
 
 from grounded.impact_contract import validate_impact_review
@@ -41,23 +42,51 @@ _SCHEMA = (
         review_count BIGINT NOT NULL DEFAULT 0 CHECK(review_count >= 0),
         payload_bytes BIGINT NOT NULL DEFAULT 0 CHECK(payload_bytes >= 0)
     )""",
+    """CREATE TABLE IF NOT EXISTS grounded_impact_review_retention_audit (
+        event_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        tenant_id TEXT NOT NULL CHECK(length(tenant_id) BETWEEN 1 AND 64),
+        digest TEXT NOT NULL CHECK(digest ~ '^sha256:[0-9a-f]{64}$'),
+        snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) BETWEEN 1 AND 200),
+        recorded_at TIMESTAMPTZ NOT NULL,
+        deleted_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+    )""",
     "CREATE INDEX IF NOT EXISTS grounded_impact_reviews_snapshot_idx ON grounded_impact_reviews(tenant_id, snapshot_id, recorded_at, digest)",
     "ALTER TABLE grounded_impact_reviews ENABLE ROW LEVEL SECURITY",
     "ALTER TABLE grounded_impact_reviews FORCE ROW LEVEL SECURITY",
     "ALTER TABLE grounded_impact_review_meta ENABLE ROW LEVEL SECURITY",
     "ALTER TABLE grounded_impact_review_meta FORCE ROW LEVEL SECURITY",
+    "ALTER TABLE grounded_impact_review_retention_audit ENABLE ROW LEVEL SECURITY",
+    "ALTER TABLE grounded_impact_review_retention_audit FORCE ROW LEVEL SECURITY",
     "DROP POLICY IF EXISTS grounded_impact_reviews_tenant_policy ON grounded_impact_reviews",
     "CREATE POLICY grounded_impact_reviews_tenant_policy ON grounded_impact_reviews USING (tenant_id = NULLIF(current_setting('grounded.tenant_id', true), '')) WITH CHECK (tenant_id = NULLIF(current_setting('grounded.tenant_id', true), ''))",
     "DROP POLICY IF EXISTS grounded_impact_meta_tenant_policy ON grounded_impact_review_meta",
     "CREATE POLICY grounded_impact_meta_tenant_policy ON grounded_impact_review_meta USING (tenant_id = NULLIF(current_setting('grounded.tenant_id', true), '')) WITH CHECK (tenant_id = NULLIF(current_setting('grounded.tenant_id', true), ''))",
+    "DROP POLICY IF EXISTS grounded_impact_audit_tenant_policy ON grounded_impact_review_retention_audit",
+    "CREATE POLICY grounded_impact_audit_tenant_policy ON grounded_impact_review_retention_audit USING (tenant_id = NULLIF(current_setting('grounded.tenant_id', true), '')) WITH CHECK (tenant_id = NULLIF(current_setting('grounded.tenant_id', true), ''))",
+    """CREATE OR REPLACE FUNCTION grounded_guard_impact_retention_audit_mutation() RETURNS trigger
+        LANGUAGE plpgsql AS $$ BEGIN
+        RAISE EXCEPTION 'impact review retention audit is append-only';
+        END; $$""",
+    "DROP TRIGGER IF EXISTS grounded_impact_retention_audit_immutable ON grounded_impact_review_retention_audit",
+    "CREATE TRIGGER grounded_impact_retention_audit_immutable BEFORE UPDATE OR DELETE ON grounded_impact_review_retention_audit FOR EACH ROW EXECUTE FUNCTION grounded_guard_impact_retention_audit_mutation()",
     """CREATE OR REPLACE FUNCTION grounded_guard_impact_review_mutation() RETURNS trigger
         LANGUAGE plpgsql AS $$ BEGIN
+        IF TG_OP = 'DELETE' AND current_setting('grounded.impact_retention_enabled', true) = 'on' THEN
+            RETURN OLD;
+        END IF;
         RAISE EXCEPTION 'impact review records are append-only';
         END; $$""",
     "DROP TRIGGER IF EXISTS grounded_impact_reviews_immutable ON grounded_impact_reviews",
     "CREATE TRIGGER grounded_impact_reviews_immutable BEFORE UPDATE OR DELETE ON grounded_impact_reviews FOR EACH ROW EXECUTE FUNCTION grounded_guard_impact_review_mutation()",
     """CREATE OR REPLACE FUNCTION grounded_update_impact_review_meta() RETURNS trigger
         LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$ BEGIN
+        IF TG_OP = 'DELETE' THEN
+            UPDATE public.grounded_impact_review_meta SET
+                review_count = review_count - 1,
+                payload_bytes = payload_bytes - octet_length(OLD.payload)
+            WHERE tenant_id = OLD.tenant_id;
+            RETURN OLD;
+        END IF;
         INSERT INTO public.grounded_impact_review_meta(tenant_id, review_count, payload_bytes)
         VALUES (NEW.tenant_id, 1, octet_length(NEW.payload))
         ON CONFLICT (tenant_id) DO UPDATE SET
@@ -66,7 +95,39 @@ _SCHEMA = (
         RETURN NEW;
         END; $$""",
     "DROP TRIGGER IF EXISTS grounded_impact_reviews_count_insert ON grounded_impact_reviews",
+    "DROP TRIGGER IF EXISTS grounded_impact_reviews_count_delete ON grounded_impact_reviews",
     "CREATE TRIGGER grounded_impact_reviews_count_insert AFTER INSERT ON grounded_impact_reviews FOR EACH ROW EXECUTE FUNCTION grounded_update_impact_review_meta()",
+    "CREATE TRIGGER grounded_impact_reviews_count_delete AFTER DELETE ON grounded_impact_reviews FOR EACH ROW EXECUTE FUNCTION grounded_update_impact_review_meta()",
+    """CREATE OR REPLACE FUNCTION grounded_audit_impact_review_delete() RETURNS trigger
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$ BEGIN
+        INSERT INTO public.grounded_impact_review_retention_audit(tenant_id, digest, snapshot_id, recorded_at)
+        VALUES (OLD.tenant_id, OLD.digest, OLD.snapshot_id, OLD.recorded_at);
+        RETURN OLD;
+        END; $$""",
+    "DROP TRIGGER IF EXISTS grounded_impact_reviews_retention_audit ON grounded_impact_reviews",
+    "CREATE TRIGGER grounded_impact_reviews_retention_audit AFTER DELETE ON grounded_impact_reviews FOR EACH ROW EXECUTE FUNCTION grounded_audit_impact_review_delete()",
+    """CREATE OR REPLACE FUNCTION grounded_prune_impact_reviews(p_cutoff TIMESTAMPTZ, p_limit INTEGER)
+        RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+        DECLARE scoped_tenant TEXT := NULLIF(current_setting('grounded.tenant_id', true), '');
+        removed INTEGER;
+        BEGIN
+        IF scoped_tenant IS NULL OR p_cutoff IS NULL OR p_cutoff >= clock_timestamp()
+           OR p_limit IS NULL OR p_limit < 1 OR p_limit > 10000 THEN
+            RAISE EXCEPTION 'invalid tenant retention request';
+        END IF;
+        PERFORM pg_advisory_xact_lock(948201, hashtext(scoped_tenant));
+        PERFORM set_config('grounded.impact_retention_enabled', 'on', true);
+        DELETE FROM public.grounded_impact_reviews AS review
+        WHERE review.tenant_id = scoped_tenant AND review.recorded_at <= p_cutoff
+          AND review.digest IN (
+            SELECT candidate.digest FROM public.grounded_impact_reviews AS candidate
+            WHERE candidate.tenant_id = scoped_tenant AND candidate.recorded_at <= p_cutoff
+            ORDER BY candidate.recorded_at, candidate.digest LIMIT p_limit
+          );
+        GET DIAGNOSTICS removed = ROW_COUNT;
+        PERFORM set_config('grounded.impact_retention_enabled', 'off', true);
+        RETURN removed;
+        END; $$""",
 )
 
 
@@ -98,39 +159,57 @@ def _check_schema(dsn: str) -> None:
                 tables = connection.execute(
                     "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class "
                     "WHERE oid IN (to_regclass('public.grounded_impact_reviews'), "
-                    "to_regclass('public.grounded_impact_review_meta'))",
+                    "to_regclass('public.grounded_impact_review_meta'), "
+                    "to_regclass('public.grounded_impact_review_retention_audit'))",
                 ).fetchall()
-                if len(tables) != 2 or any(not row[1] or not row[2] for row in tables):
+                if len(tables) != 3 or any(not row[1] or not row[2] for row in tables):
                     raise RuntimeError("PostgreSQL impact review schema is missing or row security is not forced.")
                 triggers = connection.execute(
                     "SELECT tgname, tgenabled FROM pg_trigger WHERE NOT tgisinternal AND tgname IN "
-                    "('grounded_impact_reviews_immutable', 'grounded_impact_reviews_count_insert')",
+                    "('grounded_impact_reviews_immutable', 'grounded_impact_reviews_count_insert', "
+                    "'grounded_impact_reviews_count_delete', 'grounded_impact_reviews_retention_audit', "
+                    "'grounded_impact_retention_audit_immutable')",
                 ).fetchall()
-                if len(triggers) != 2 or any(row[1] != "O" for row in triggers):
-                    raise RuntimeError("PostgreSQL impact review append-only or quota triggers are missing.")
+                if len(triggers) != 5 or any(row[1] != "O" for row in triggers):
+                    raise RuntimeError("PostgreSQL impact review append-only, retention-audit, or quota triggers are missing.")
                 policies = connection.execute(
                     "SELECT tablename, policyname, cmd, qual, with_check FROM pg_policies WHERE schemaname = 'public' "
-                    "AND tablename IN ('grounded_impact_reviews', 'grounded_impact_review_meta')",
+                    "AND tablename IN ('grounded_impact_reviews', 'grounded_impact_review_meta', "
+                    "'grounded_impact_review_retention_audit')",
                 ).fetchall()
                 expected_policies = {
                     ("grounded_impact_reviews", "grounded_impact_reviews_tenant_policy"),
                     ("grounded_impact_review_meta", "grounded_impact_meta_tenant_policy"),
+                    ("grounded_impact_review_retention_audit", "grounded_impact_audit_tenant_policy"),
                 }
-                if (len(policies) != 2 or {(row[0], row[1]) for row in policies} != expected_policies
+                if (len(policies) != 3 or {(row[0], row[1]) for row in policies} != expected_policies
                         or any(row[2] != "ALL" or "grounded.tenant_id" not in (row[3] or "")
                                or "grounded.tenant_id" not in (row[4] or "") for row in policies)):
                     raise RuntimeError("PostgreSQL impact review tenant policies are incomplete.")
                 functions = connection.execute(
-                    "SELECT p.proname, p.prosecdef, COALESCE(array_to_string(p.proconfig, ','), '') "
+                    "SELECT p.proname, p.prosecdef, COALESCE(array_to_string(p.proconfig, ','), ''), "
+                    "r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb, r.rolname "
                     "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+                    "JOIN pg_roles r ON r.oid = p.proowner "
                     "WHERE n.nspname = 'public' AND p.proname IN "
-                    "('grounded_guard_impact_review_mutation', 'grounded_update_impact_review_meta')",
+                    "('grounded_guard_impact_review_mutation', 'grounded_guard_impact_retention_audit_mutation', "
+                    "'grounded_update_impact_review_meta', "
+                    "'grounded_audit_impact_review_delete', 'grounded_prune_impact_reviews')",
                 ).fetchall()
                 function_security = {row[0]: row[1:] for row in functions}
-                if (len(functions) != 2 or function_security.get("grounded_guard_impact_review_mutation", (True,))[0] is not False
+                secure_definers = ("grounded_update_impact_review_meta", "grounded_audit_impact_review_delete",
+                                   "grounded_prune_impact_reviews")
+                if (len(functions) != 5 or function_security.get("grounded_guard_impact_review_mutation", (True,))[0] is not False
+                        or function_security.get("grounded_guard_impact_retention_audit_mutation", (True,))[0] is not False
                         or function_security.get("grounded_update_impact_review_meta", (False, ""))[0] is not True
-                        or "search_path=pg_catalog, public" not in function_security["grounded_update_impact_review_meta"][1]):
+                        or any(function_security.get(name, (False, ""))[0] is not True
+                               or "search_path=pg_catalog, public" not in function_security[name][1]
+                               for name in secure_definers)):
                     raise RuntimeError("PostgreSQL impact review trigger functions are not configured safely.")
+                if (any(any(function_security[name][index] for index in (2, 3, 4, 5))
+                           for name in secure_definers)
+                        or len({function_security[name][6] for name in secure_definers}) != 1):
+                    raise RuntimeError("PostgreSQL impact review security-definer owners must share one non-elevated role.")
                 role = connection.execute(
                     "SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb FROM pg_roles WHERE rolname = current_user",
                 ).fetchone()
@@ -150,11 +229,17 @@ def _check_schema(dsn: str) -> None:
                     "has_table_privilege(current_user, 'public.grounded_impact_review_meta', 'SELECT'), "
                     "has_table_privilege(current_user, 'public.grounded_impact_review_meta', 'INSERT'), "
                     "has_table_privilege(current_user, 'public.grounded_impact_review_meta', 'UPDATE'), "
-                    "has_table_privilege(current_user, 'public.grounded_impact_review_meta', 'DELETE')",
+                    "has_table_privilege(current_user, 'public.grounded_impact_review_meta', 'DELETE'), "
+                    "has_table_privilege(current_user, 'public.grounded_impact_review_retention_audit', 'SELECT'), "
+                    "has_table_privilege(current_user, 'public.grounded_impact_review_retention_audit', 'INSERT'), "
+                    "has_table_privilege(current_user, 'public.grounded_impact_review_retention_audit', 'UPDATE'), "
+                    "has_table_privilege(current_user, 'public.grounded_impact_review_retention_audit', 'DELETE'), "
+                    "has_function_privilege(current_user, "
+                    "'public.grounded_prune_impact_reviews(timestamp with time zone, integer)', 'EXECUTE')",
                 ).fetchone()
                 if (permissions is None or permissions[0] is not True or permissions[1] is not True
-                        or any(permissions[index] is not False for index in (2, 3, 5, 6, 7))
-                        or permissions[4] is not True):
+                        or any(permissions[index] is not False for index in (2, 3, 5, 6, 7, 8, 9, 10, 11))
+                        or permissions[4] is not True or permissions[12] is not True):
                     raise RuntimeError("PostgreSQL impact review runtime table privileges are too broad or incomplete.")
         except psycopg.Error as error:
             raise RuntimeError("PostgreSQL impact review schema is not ready; run the impact review migration command.") from error
@@ -258,6 +343,32 @@ def load_impact_reviews(tenant_id: str, snapshot_id: str, *, limit: int = _MAX_R
     return reviews
 
 
+def delete_impact_reviews_before(tenant_id: str, cutoff: datetime, *, limit: int = 1000) -> int:
+    """Delete one bounded page for a tenant through the audited database function."""
+    import psycopg
+
+    tenant = _tenant_id(tenant_id)
+    if not isinstance(cutoff, datetime) or cutoff.tzinfo is None or cutoff.utcoffset() is None:
+        raise ValueError("Retention cutoff must be a timezone-aware datetime.")
+    cutoff_utc = cutoff.astimezone(timezone.utc)
+    if cutoff_utc >= datetime.now(timezone.utc):
+        raise ValueError("Retention cutoff must be in the past.")
+    if type(limit) is not int or not 1 <= limit <= 10_000:
+        raise ValueError("Retention deletion limit must be an integer from 1 to 10000.")
+    with _connect(tenant) as connection:
+        try:
+            with connection.transaction():
+                result = connection.execute(
+                    "SELECT public.grounded_prune_impact_reviews(%s, %s) AS deleted",
+                    (cutoff_utc, limit),
+                ).fetchone()
+                if result is None:
+                    raise RuntimeError("PostgreSQL retention function returned no result.")
+                return int(result["deleted"])
+        except psycopg.Error as error:
+            raise RuntimeError("Unable to apply PostgreSQL impact-review retention.") from error
+
+
 def reset_schema_cache_for_tests() -> None:
     """Clear process-local schema readiness state for integration test isolation."""
     global _SCHEMA_READY
@@ -280,6 +391,18 @@ def main() -> None:
     try:
         with psycopg.connect(migration_dsn) as connection:
             with connection.transaction():
+                migrator = connection.execute(
+                    "SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb FROM pg_roles "
+                    "WHERE rolname = current_user",
+                ).fetchone()
+                if migrator is None or any(migrator[index] for index in range(4)):
+                    raise RuntimeError("Impact review migrations must run as a dedicated non-elevated role.")
+                elevated_migrator_membership = connection.execute(
+                    "SELECT EXISTS (SELECT 1 FROM pg_roles elevated WHERE (elevated.rolsuper OR elevated.rolbypassrls) "
+                    "AND pg_has_role(current_user, elevated.rolname, 'MEMBER'))",
+                ).fetchone()
+                if elevated_migrator_membership is None or elevated_migrator_membership[0]:
+                    raise RuntimeError("Impact review migrator must not inherit or assume a superuser or RLS-bypass role.")
                 encoding = connection.execute(
                     "SELECT pg_encoding_to_char(encoding) FROM pg_database WHERE datname = current_database()",
                 ).fetchone()
@@ -304,13 +427,25 @@ def main() -> None:
                     raise RuntimeError("Impact review runtime role must not inherit or assume a superuser or RLS-bypass role.")
                 owners = connection.execute(
                     "SELECT tableowner FROM pg_tables WHERE schemaname = 'public' "
-                    "AND tablename IN ('grounded_impact_reviews', 'grounded_impact_review_meta')",
+                    "AND tablename IN ('grounded_impact_reviews', 'grounded_impact_review_meta', "
+                    "'grounded_impact_review_retention_audit')",
                 ).fetchall()
-                if len(owners) != 2 or any(owner[0] == runtime_role for owner in owners):
+                if len(owners) != 3 or any(owner[0] == runtime_role for owner in owners):
                     raise RuntimeError("Impact review runtime role must not own the impact review tables.")
-                connection.execute("REVOKE ALL ON grounded_impact_reviews, grounded_impact_review_meta FROM PUBLIC")
                 connection.execute(
-                    sql.SQL("REVOKE ALL ON grounded_impact_reviews, grounded_impact_review_meta FROM {}")
+                    "REVOKE ALL ON grounded_impact_reviews, grounded_impact_review_meta, "
+                    "grounded_impact_review_retention_audit FROM PUBLIC",
+                )
+                connection.execute(
+                    sql.SQL("REVOKE ALL ON grounded_impact_reviews, grounded_impact_review_meta, "
+                            "grounded_impact_review_retention_audit FROM {}")
+                    .format(sql.Identifier(runtime_role)),
+                )
+                connection.execute(
+                    "REVOKE ALL ON FUNCTION grounded_prune_impact_reviews(TIMESTAMPTZ, INTEGER) FROM PUBLIC",
+                )
+                connection.execute(
+                    sql.SQL("REVOKE ALL ON FUNCTION grounded_prune_impact_reviews(TIMESTAMPTZ, INTEGER) FROM {}")
                     .format(sql.Identifier(runtime_role)),
                 )
                 connection.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
@@ -324,6 +459,10 @@ def main() -> None:
                 )
                 connection.execute(
                     sql.SQL("GRANT SELECT ON grounded_impact_review_meta TO {}")
+                    .format(sql.Identifier(runtime_role)),
+                )
+                connection.execute(
+                    sql.SQL("GRANT EXECUTE ON FUNCTION grounded_prune_impact_reviews(TIMESTAMPTZ, INTEGER) TO {}")
                     .format(sql.Identifier(runtime_role)),
                 )
                 connection.execute(

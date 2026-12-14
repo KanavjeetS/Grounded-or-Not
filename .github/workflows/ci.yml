@@ -58,7 +58,7 @@ jobs:
       GROUNDED_BATCH_RUNTIME_DATABASE_ROLE: grounded_app
       GROUNDED_BATCH_WORKER_DATABASE_ROLE: grounded_worker
       GROUNDED_IMPACT_REVIEW_DATABASE_URL: postgresql://grounded_app:app-password@localhost:5432/grounded_impact_reviews
-      GROUNDED_IMPACT_REVIEW_MIGRATION_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/grounded_impact_reviews
+      GROUNDED_IMPACT_REVIEW_MIGRATION_DATABASE_URL: postgresql://grounded_impact_migrator:impact-migrator-password@localhost:5432/grounded_impact_reviews
       GROUNDED_IMPACT_REVIEW_RUNTIME_DATABASE_ROLE: grounded_app
     steps:
       - uses: actions/checkout@v7
@@ -76,9 +76,13 @@ jobs:
           with psycopg.connect(os.environ["GROUNDED_BATCH_MIGRATION_DATABASE_URL"], autocommit=True) as db:
               db.execute("CREATE ROLE grounded_app LOGIN PASSWORD 'app-password'")
               db.execute("CREATE ROLE grounded_worker LOGIN NOBYPASSRLS PASSWORD 'worker-password'")
-              db.execute("CREATE DATABASE grounded_impact_reviews OWNER postgres")
+              db.execute("CREATE ROLE grounded_impact_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD 'impact-migrator-password'")
+              db.execute("CREATE DATABASE grounded_impact_reviews OWNER grounded_impact_migrator")
               db.execute("REVOKE CONNECT ON DATABASE grounded_impact_reviews FROM PUBLIC")
               db.execute("GRANT CONNECT ON DATABASE grounded_impact_reviews TO grounded_app")
+          with psycopg.connect(os.environ["GROUNDED_IMPACT_REVIEW_MIGRATION_DATABASE_URL"].replace(
+              "grounded_impact_migrator:impact-migrator-password", "postgres:postgres"), autocommit=True) as db:
+              db.execute("ALTER SCHEMA public OWNER TO grounded_impact_migrator")
           PY
       - name: Apply the PostgreSQL batch schema
         run: uv run --locked --extra server python -m grounded.batch_postgres migrate

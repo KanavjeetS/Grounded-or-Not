@@ -24,6 +24,7 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "sample": {"success": 0},
     "doctor": {"ready": 0, "runtime_failure": 3},
     "interface": {"success": 0, "runtime_failure": 3},
+    "impact-review-prune": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
     "serve": {"success": 0, "runtime_failure": 3},
     "check": {**EXIT_CODES, "invalid_input": 2},
     "review-snapshot": {"needs_review": 30, "invalid_input": 2, "runtime_failure": 3},

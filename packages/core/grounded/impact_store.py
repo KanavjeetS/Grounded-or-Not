@@ -11,7 +11,7 @@ from typing import Any
 
 from grounded.impact_contract import validate_impact_review
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _MAX_REVIEWS = 1000
 _MAX_REVIEW_BYTES = 2_000_000
 _MAX_LOADED_BYTES = 8_000_000
@@ -36,7 +36,7 @@ def _dependency_artifact(review: dict[str, Any]) -> dict[str, Any]:
 
 def _initialize(connection: sqlite3.Connection) -> None:
     version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-    if version not in {0, _SCHEMA_VERSION}:
+    if version not in {0, 1, _SCHEMA_VERSION}:
         raise RuntimeError("Impact review store uses an unsupported schema version.")
     connection.executescript(
         """
@@ -52,9 +52,36 @@ def _initialize(connection: sqlite3.Connection) -> None:
             BEFORE UPDATE ON impact_reviews BEGIN
             SELECT RAISE(ABORT, 'impact review records are append-only');
         END;
-        CREATE TRIGGER IF NOT EXISTS impact_reviews_no_delete
-            BEFORE DELETE ON impact_reviews BEGIN
+        DROP TRIGGER IF EXISTS impact_reviews_no_delete;
+        CREATE TRIGGER impact_reviews_no_delete
+            BEFORE DELETE ON impact_reviews
+            WHEN COALESCE(impact_retention_enabled(), 0) != 1 BEGIN
             SELECT RAISE(ABORT, 'impact review records are append-only');
+        END;
+        CREATE TABLE IF NOT EXISTS impact_review_retention_audit (
+            event_id INTEGER PRIMARY KEY,
+            digest TEXT NOT NULL,
+            snapshot_id TEXT NOT NULL,
+            recorded_at TEXT NOT NULL,
+            deleted_at TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS impact_reviews_retention_audit
+            AFTER DELETE ON impact_reviews BEGIN
+            INSERT INTO impact_review_retention_audit(digest, snapshot_id, recorded_at, deleted_at)
+                VALUES(OLD.digest, OLD.snapshot_id, OLD.recorded_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        END;
+        CREATE TRIGGER IF NOT EXISTS impact_review_retention_audit_no_update
+            BEFORE UPDATE ON impact_review_retention_audit BEGIN
+            SELECT RAISE(ABORT, 'retention audit records are append-only');
+        END;
+        CREATE TRIGGER IF NOT EXISTS impact_review_retention_audit_guard_insert
+            BEFORE INSERT ON impact_review_retention_audit
+            WHEN COALESCE(impact_retention_enabled(), 0) != 1 BEGIN
+            SELECT RAISE(ABORT, 'retention audit records are written only by retention');
+        END;
+        CREATE TRIGGER IF NOT EXISTS impact_review_retention_audit_no_delete
+            BEFORE DELETE ON impact_review_retention_audit BEGIN
+            SELECT RAISE(ABORT, 'retention audit records are append-only');
         END;
         CREATE TABLE IF NOT EXISTS impact_store_meta (
             singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
@@ -68,10 +95,48 @@ def _initialize(connection: sqlite3.Connection) -> None:
             UPDATE impact_store_meta SET review_count = review_count + 1,
                 payload_bytes = payload_bytes + length(NEW.payload) WHERE singleton = 1;
         END;
+        CREATE TRIGGER IF NOT EXISTS impact_reviews_delete_store_meta
+            AFTER DELETE ON impact_reviews BEGIN
+            UPDATE impact_store_meta SET review_count = review_count - 1,
+                payload_bytes = payload_bytes - length(OLD.payload) WHERE singleton = 1;
+        END;
         """
     )
-    if version == 0:
+    if version != _SCHEMA_VERSION:
         connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+
+
+def delete_impact_reviews_before(database: Path, cutoff: datetime, *, limit: int = 10_000) -> int:
+    """Delete one bounded page of tenant-local reviews, leaving immutable audit events."""
+    if not isinstance(cutoff, datetime) or cutoff.tzinfo is None or cutoff.utcoffset() is None:
+        raise ValueError("Retention cutoff must be a timezone-aware datetime.")
+    cutoff_utc = cutoff.astimezone(timezone.utc)
+    if cutoff_utc >= datetime.now(timezone.utc):
+        raise ValueError("Retention cutoff must be in the past.")
+    if type(limit) is not int or not 1 <= limit <= 10_000:
+        raise ValueError("Retention deletion limit must be an integer from 1 to 10000.")
+    cutoff_text = cutoff_utc.isoformat(timespec="microseconds").replace("+00:00", "Z")
+    path = database.expanduser().resolve()
+    if not path.is_file():
+        return 0
+    if os.name == "posix" and stat.S_IMODE(path.stat().st_mode) & 0o077:
+        raise ValueError("Impact review store must not be accessible by group or other users.")
+    try:
+        with sqlite3.connect(path, timeout=30) as connection:
+            connection.execute("PRAGMA busy_timeout = 30000")
+            connection.create_function("impact_retention_enabled", 0, lambda: 1, deterministic=True)
+            _initialize(connection)
+            connection.execute("BEGIN IMMEDIATE")
+            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            if version != _SCHEMA_VERSION:
+                raise ValueError("Impact review store has an unsupported schema version.")
+            return connection.execute(
+                "DELETE FROM impact_reviews WHERE digest IN ("
+                "SELECT digest FROM impact_reviews WHERE recorded_at <= ? ORDER BY recorded_at, digest LIMIT ?) ",
+                (cutoff_text, limit),
+            ).rowcount
+    except sqlite3.Error as error:
+        raise RuntimeError("Unable to apply retention to the local impact review store.") from error
 
 
 def store_impact_review(database: Path, review: object) -> dict[str, Any]:
@@ -133,7 +198,7 @@ def load_impact_reviews(database: Path, snapshot_id: str, *, limit: int = _MAX_R
         with sqlite3.connect(uri, uri=True, timeout=30) as connection:
             connection.execute("PRAGMA busy_timeout = 30000")
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            if version != _SCHEMA_VERSION:
+            if version not in {1, _SCHEMA_VERSION}:
                 raise ValueError("Impact review store has an unsupported schema version.")
             payload_bytes = int(connection.execute(
                 "SELECT COALESCE(SUM(length(payload)), 0) FROM impact_reviews WHERE snapshot_id = ?",

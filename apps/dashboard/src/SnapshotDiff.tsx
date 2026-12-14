@@ -24,6 +24,10 @@ export default function SnapshotDiff() {
   const [loadSavedReviews, setLoadSavedReviews] = useState(false);
   const [result, setResult] = useState<Diff | null>(null);
   const [busy, setBusy] = useState(false);
+  const [retentionBefore, setRetentionBefore] = useState('');
+  const [retentionConfirmation, setRetentionConfirmation] = useState('');
+  const [retentionBusy, setRetentionBusy] = useState(false);
+  const [retentionStatus, setRetentionStatus] = useState('');
   const [error, setError] = useState('');
   const beforeRead = useRef(0);
   const afterRead = useRef(0);
@@ -94,6 +98,40 @@ export default function SnapshotDiff() {
     }
   }
 
+  async function pruneTenantReviews(event: React.FormEvent) {
+    event.preventDefault();
+    if (!retentionBefore || retentionConfirmation !== 'DELETE') return;
+    const cutoffDate = new Date(retentionBefore);
+    if (!Number.isFinite(cutoffDate.getTime()) || cutoffDate.getTime() >= Date.now()) {
+      setRetentionStatus('Choose a cutoff time in the past.');
+      return;
+    }
+    const cutoff = cutoffDate.toISOString();
+    setRetentionBusy(true); setRetentionStatus('');
+    try {
+      const response = await apiFetch(`/v1/impact-reviews?before=${encodeURIComponent(cutoff)}&limit=10000`, { method: 'DELETE' });
+      const body: unknown = await response.json();
+      if (!response.ok) throw new Error(apiErrorMessage(body, 'Could not apply retention.'));
+      if (typeof body !== 'object' || body === null || !('schema_version' in body) || body.schema_version !== '0.1' ||
+          !('cutoff' in body) || typeof body.cutoff !== 'string' || Date.parse(body.cutoff) !== cutoffDate.getTime() ||
+          !('deleted' in body) || typeof body.deleted !== 'number' || !Number.isInteger(body.deleted) ||
+          body.deleted < 0 || body.deleted > 10000 || !('audit_recorded' in body) ||
+          typeof body.audit_recorded !== 'boolean' || body.audit_recorded !== (body.deleted > 0)) {
+        throw new Error('The API returned an invalid retention result.');
+      }
+      setRetentionStatus(body.deleted === 0
+        ? 'No eligible records were found; no audit entry was needed.'
+        : body.deleted === 10000
+          ? 'Removed 10,000 records. Run again to process another bounded page; the deletion audit was recorded.'
+          : `Removed ${body.deleted} records. The deletion audit was recorded.`);
+      setRetentionConfirmation('');
+    } catch (cause) {
+      setRetentionStatus(cause instanceof Error ? cause.message : 'Unable to apply retention.');
+    } finally {
+      setRetentionBusy(false);
+    }
+  }
+
   return <section className="card explorer"><p className="eyebrow">POLICY STUDIO · DRAFT</p><h2>Compare snapshots</h2>
     <p className="sub">Compare document identity, source metadata, and extracted paragraph text in two draft snapshots.</p>
     <div className="explorer-grid"><form onSubmit={compare}>
@@ -120,6 +158,21 @@ export default function SnapshotDiff() {
       {result.ontology && <><p className="label">ONTOLOGY CHANGES</p>{result.ontology.map(item => <details key={item.variable}><summary>{item.variable} · {item.status}{item.changed_fields.length > 0 && ` · ${item.changed_fields.join(', ')}`}</summary><pre>{JSON.stringify({ before: item.before, after: item.after }, null, 2)}</pre></details>)}</>}
       {result.impact_analysis && <section className="evidence"><span>CANDIDATE DRIFT IMPACT · NOT A COMPLETE SAFETY CHECK</span><p>{result.impact_analysis.potentially_impacted_claims} candidate dependency matches across {result.impact_analysis.review_count} supplied reviews.</p>{(result.impact_analysis.truncated_review_count ?? 0) > 0 && <p className="sub">{result.impact_analysis.truncated_review_count} signed-policy review file(s) contain only the first 25 diagnostics. Impact results are incomplete.</p>}{result.impact_analysis.results.map(item => <p className="sub" key={`${item.review_index}-${item.claim_id}`}>Review {item.review_index + 1} · {item.claim_id}{item.changed_clauses.length > 0 && ` · clauses: ${item.changed_clauses.join(', ')}`}{item.changed_rules.length > 0 && ` · rules: ${item.changed_rules.join(', ')}`}{item.changed_rules_for_action.length > 0 && ` · same-action rules: ${item.changed_rules_for_action.join(', ')}`}{item.changed_bindings?.length ? ` · phrase bindings: ${item.changed_bindings.join(', ')}` : ''}{item.changed_required_facts?.length ? ` · required facts: ${item.changed_required_facts.join(', ')}` : ''}</p>)}<p className="sub">Dependency coverage remains unverified. No match does not establish that a review is unaffected.</p></section>}
     </> : <p className="sub">Document and clause changes will appear here.</p>}</div></div>
+    <form className="evidence" onSubmit={pruneTenantReviews}>
+      <span>TENANT RETENTION</span>
+      <p>Remove candidate dependency records from this tenant's store when recorded on or before the selected time. Each deletion writes an append-only database audit event; removed payloads cannot be restored.</p>
+      <label htmlFor="impact-retention-before">DELETE RECORDS RECORDED BEFORE (LOCAL TIME)</label>
+      <input id="impact-retention-before" type="datetime-local" value={retentionBefore}
+        onChange={event => setRetentionBefore(event.target.value)} required />
+      <label htmlFor="impact-retention-confirm">TYPE DELETE TO CONFIRM</label>
+      <input id="impact-retention-confirm" value={retentionConfirmation}
+        onChange={event => setRetentionConfirmation(event.target.value)} autoComplete="off" required />
+      <button type="submit" disabled={retentionBusy || !retentionBefore || retentionConfirmation !== 'DELETE'}>
+        {retentionBusy ? 'Applying retention…' : 'Delete old candidate records'}
+      </button>
+      {retentionStatus && <p aria-live="polite" role="status">{retentionStatus}</p>}
+      <p className="sub">Requires tenant credentials with <code>policy:prepare</code>. Each request removes at most 10,000 records. Audit events remain in the database; configure protected backups and external audit export separately.</p>
+    </form>
     <p className="disclaimer">Edited text appears as an addition and a removal. Candidate impact checks compare captured clause, rule, and signed phrase binding dependencies; coverage and semantic equivalence remain unverified.</p>
   </section>;
 }

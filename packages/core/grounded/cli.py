@@ -1,7 +1,7 @@
 """Command line access to the sample report."""
 
 import json
-from datetime import date
+from datetime import date, datetime
 from ipaddress import ip_address
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version as package_version
@@ -161,6 +161,30 @@ def delete_batch(
             client.delete_batch(batch_id, idempotency_key=idempotency_key)
     _batch_output(delete)
     typer.echo("Batch deleted.")
+
+
+@app.command("impact-review-prune")
+def prune_impact_reviews(
+    before: str = typer.Option(..., help="Delete records at or before this timezone-aware timestamp."),
+    limit: int = typer.Option(1000, min=1, max=10_000, help="Maximum records to delete in this request."),
+    confirm: bool = typer.Option(False, "--confirm", help="Confirm that the deleted dependency payloads cannot be restored."),
+    base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
+) -> None:
+    """Delete a bounded page of old candidate dependencies for the authenticated tenant."""
+    if not confirm:
+        raise typer.BadParameter("pass --confirm after reviewing the cutoff and deletion scope")
+    try:
+        cutoff = datetime.fromisoformat(before.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise typer.BadParameter("before must be an ISO 8601 timestamp with a UTC offset") from error
+    if cutoff.tzinfo is None or cutoff.utcoffset() is None:
+        raise typer.BadParameter("before must include a timezone offset")
+
+    def prune() -> dict[str, Any]:
+        with _batch_client(base_url) as client:
+            return client.delete_impact_reviews_before(cutoff, limit=limit)
+
+    _batch_output(prune)
 
 
 @app.callback()

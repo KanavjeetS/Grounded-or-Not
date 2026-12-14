@@ -40,6 +40,13 @@ export interface GroundedImpactReviewList {
   coverage_verified: false;
 }
 
+export interface GroundedImpactReviewDelete {
+  schema_version: '0.1';
+  cutoff: string;
+  deleted: number;
+  audit_recorded: boolean;
+}
+
 export class GroundedAPIError extends Error {
   readonly statusCode: number;
   readonly detail: unknown;
@@ -465,6 +472,28 @@ export class GroundedClient {
       return projected;
     });
     return { ...body, reviews } as unknown as GroundedImpactReviewList;
+  }
+
+  async deleteImpactReviewsBefore(
+    before: string, limit = 1000, options: RequestOptions = {},
+  ): Promise<GroundedImpactReviewDelete> {
+    const cutoff = Date.parse(before);
+    if (!Number.isFinite(cutoff) || !/(?:Z|\+00:00)$/.test(before) || cutoff >= Date.now()) {
+      throw new GroundedContractError('before must be a past UTC timestamp');
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > 10_000) {
+      throw new GroundedContractError('limit must be an integer from 1 to 10000');
+    }
+    const query = new URLSearchParams({ before: new Date(cutoff).toISOString(), limit: String(limit) });
+    const body = asRecord(await this.send(`/v1/impact-reviews?${query}`, undefined, options, 'DELETE'),
+      'Impact review retention response');
+    const responseCutoff = typeof body.cutoff === 'string' ? Date.parse(body.cutoff) : Number.NaN;
+    if (body.schema_version !== '0.1' || responseCutoff !== cutoff || typeof body.deleted !== 'number' ||
+      !Number.isInteger(body.deleted) || body.deleted < 0 || body.deleted > limit ||
+      typeof body.audit_recorded !== 'boolean' || body.audit_recorded !== (body.deleted > 0)) {
+      throw new GroundedProtocolError('Impact review retention response does not match its contract');
+    }
+    return body as unknown as GroundedImpactReviewDelete;
   }
 
   async compareReviews(
