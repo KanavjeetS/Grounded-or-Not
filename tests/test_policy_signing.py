@@ -310,6 +310,96 @@ def test_complete_signed_policy_coverage_applies_replayable_answer_verdict(signe
     assert cli_report["provenance"]["report_hash"] == result["report"]["provenance"]["report_hash"]
 
 
+def test_signed_required_facts_are_reported_with_their_source(signed_policy_case, tmp_path):
+    _, rules, keyring, _, private_keys = signed_policy_case
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    source_dir = tmp_path / "policies"
+    source_dir.mkdir()
+    obligation_text = "A return request requires the order number and a photo of the item."
+    original = (base / "policies/refunds.txt").read_bytes().rstrip(b"\r\n")
+    (source_dir / "refunds.txt").write_bytes(
+        original + b"\r\n\r\n" + obligation_text.encode("utf-8") + b"\r\n",
+    )
+    snapshot = compile_text_policies(source_dir)
+    obligation_clause = snapshot["clauses"][2]
+    reviewers = ["reviewer-a", "reviewer-b"]
+    rules["rules"].append({
+        "rule_id": "refunds/R-4.4", "kind": "OBLIGATION", "subject": "customer",
+        "action": "submit_return_request", "object": "return_request", "applies_to": {},
+        "conditions": [], "exceptions": [], "overridden_by": [], "materiality": "procedure",
+        "source": [{"clause": obligation_clause["clause_id"], "chars": obligation_clause["chars"]}],
+        "review": {"status": "approved", "by": reviewers},
+    })
+    binding = json.loads((base / "answer-30-bindings.json").read_text(encoding="utf-8"))[0]
+    registry = binding["registry"] | {"must_mention": [
+        {"id": "refunds/return-request-details", "rule_id": "refunds/R-4.4",
+         "fact": "Include the order number and a photo of the item.",
+         "phrases": ["order number", "order ID", "photo of the item"]},
+    ]}
+    rules["claim_bindings"] = [{
+        "binding_id": "refunds/return-window-30-days-v1",
+        "phrase": (base / "answer-30-days.txt").read_text(encoding="utf-8"),
+        "claim": binding["claim"], "registry": registry,
+        "review": {"status": "approved", "by": reviewers},
+    }]
+    rules["source_coverage_reviews"] = []
+    for clause in snapshot["clauses"]:
+        cited_rule_ids = [rule["rule_id"] for rule in rules["rules"]
+                          if any(source["clause"] == clause["clause_id"] for source in rule["source"])]
+        rules["source_coverage_reviews"].append({
+            "clause_id": clause["clause_id"], "disposition": "GOVERNING",
+            "rule_ids": cited_rule_ids, "rationale": "Reviewed source clause.",
+            "review": {"status": "approved", "by": reviewers},
+        })
+    prepared = prepare_approval(snapshot, rules, require_source_coverage_review=True)
+    message = b64decode(prepared["message_base64"], validate=True)
+    approvals = {
+        "schema_version": "0.1", "bundle_hash": prepared["bundle_hash"],
+        "merkle_root": prepared["merkle_root"],
+        "approvals": [
+            {"reviewer_id": reviewer_id, "signature": b64encode(key.sign(message)).decode("ascii")}
+            for reviewer_id, key in private_keys.items()
+        ],
+    }
+    publication = create_publication(
+        snapshot, rules, approvals, keyring, require_source_coverage_review=True,
+    )
+    store = tmp_path / "required-facts-policy-store"
+    install_publication(store, publication, keyring)
+
+    answer = (base / "answer-30-days.txt").read_text(encoding="utf-8")
+    context = json.loads((base / "clearance-context.json").read_text(encoding="utf-8"))
+    result = verify_active_publication(
+        store, keyring, answer, customer_context=context, resolved_at="2099-12-31T23:59:59Z",
+    )
+
+    assert result["policy_coverage"]["policy_coverage_verified"] is True
+    assert result["policy_coverage"]["required_facts_registry_verified"] is True
+    assert result["policy_coverage"]["active_required_fact_count"] == 1
+    assert result["report"]["missing_required_facts"] == [{
+        "fact": "Include the order number and a photo of the item.",
+        "clause": obligation_clause["clause_id"], "materiality": "procedure",
+    }]
+    assert result["report"]["answer_verdict"] == "POLICY_VIOLATION"
+    assert result["report"]["provenance"]["report_hash"] == report_hash(result["report"])
+
+    answer_path = tmp_path / "required-facts-answer.txt"
+    keyring_path = tmp_path / "required-facts-keyring.json"
+    context_path = tmp_path / "required-facts-context.json"
+    answer_path.write_text(answer, encoding="utf-8")
+    keyring_path.write_text(json.dumps(keyring), encoding="utf-8")
+    context_path.write_text(json.dumps(context), encoding="utf-8")
+    cli_result = CliRunner().invoke(cli_app, [
+        "check", "--answer", str(answer_path), "--active-policy-store", str(store),
+        "--keyring", str(keyring_path), "--context", str(context_path),
+        "--resolved-at", "2099-12-31T23:59:59Z",
+    ])
+    assert cli_result.exit_code == 30, cli_result.output
+    cli_report = json.loads(cli_result.stdout)["report"]
+    assert cli_report["missing_required_facts"] == result["report"]["missing_required_facts"]
+    assert cli_report["provenance"]["report_hash"] == result["report"]["provenance"]["report_hash"]
+
+
 def test_phrase_binding_requires_every_publication_signer(signed_policy_case):
     snapshot, rules, keyring, _, private_keys = signed_policy_case
     base = Path(__file__).resolve().parents[1] / "examples/refunds"

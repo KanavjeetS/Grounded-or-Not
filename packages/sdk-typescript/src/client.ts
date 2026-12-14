@@ -164,7 +164,8 @@ export interface GroundedActivePolicyImpactReview {
 export interface GroundedActivePolicyCoverage {
   schema_version: '0.1'; answer_claim_count: number; uniquely_bound_claim_count: number;
   ambiguous_binding_claim_count: number; unbound_claim_count: number;
-  exact_phrase_matching_only: true; policy_coverage_verified: boolean;
+  exact_phrase_matching_only: true; required_facts_registry_verified: boolean;
+  active_required_fact_count: number; policy_coverage_verified: boolean;
   source_review: GroundedSignedSourceCoverage;
 }
 
@@ -1071,15 +1072,17 @@ function isActivePolicyCoverage(value: unknown): value is GroundedActivePolicyCo
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const summary = value as Record<string, unknown>;
   const counts = [summary.answer_claim_count, summary.uniquely_bound_claim_count,
-    summary.ambiguous_binding_claim_count, summary.unbound_claim_count];
+    summary.ambiguous_binding_claim_count, summary.unbound_claim_count, summary.active_required_fact_count];
   return summary.schema_version === '0.1' && counts.every(count => Number.isSafeInteger(count) && Number(count) >= 0) &&
     Number(summary.uniquely_bound_claim_count) + Number(summary.ambiguous_binding_claim_count) +
       Number(summary.unbound_claim_count) === Number(summary.answer_claim_count) &&
-    summary.exact_phrase_matching_only === true && typeof summary.policy_coverage_verified === 'boolean' &&
+    summary.exact_phrase_matching_only === true && typeof summary.required_facts_registry_verified === 'boolean' &&
+    typeof summary.policy_coverage_verified === 'boolean' &&
     isSignedSourceCoverage(summary.source_review) && (!summary.policy_coverage_verified ||
       (Number(summary.answer_claim_count) > 0 && summary.source_review.complete === true &&
         Number(summary.uniquely_bound_claim_count) === Number(summary.answer_claim_count) &&
-        summary.ambiguous_binding_claim_count === 0 && summary.unbound_claim_count === 0));
+        summary.ambiguous_binding_claim_count === 0 && summary.unbound_claim_count === 0 &&
+        summary.required_facts_registry_verified));
 }
 
 function isSignedSourceCoverage(value: unknown): value is GroundedSignedSourceCoverage {

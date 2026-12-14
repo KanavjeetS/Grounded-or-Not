@@ -28,6 +28,7 @@ function activeResponse(applied: boolean) {
     policy_coverage: {
       schema_version: '0.1', answer_claim_count: 1, uniquely_bound_claim_count: 1,
       ambiguous_binding_claim_count: 0, unbound_claim_count: 0, exact_phrase_matching_only: true,
+      required_facts_registry_verified: true, active_required_fact_count: 0,
       policy_coverage_verified: applied,
       source_review: {
         schema_version: '0.1', complete: true, source_clause_count: 1, reviewed_clause_count: 1,
@@ -50,6 +51,23 @@ test('renders a decisive signed active-policy verdict and keeps delivery provisi
   await expect(page.getByText('SIGNED POLICY VERDICT', { exact: true })).toBeVisible();
   await expect(page.getByText(/Signed policy verdict applied: contradicted\. Answer verdict: policy violation\./)).toBeVisible();
   await expect(page.getByText('PROVISIONAL DELIVERY DECISION · BLOCK', { exact: true })).toBeVisible();
+});
+
+test('shows missing required facts with the governing source clause', async ({ page }) => {
+  const body = activeResponse(true);
+  body.report.missing_required_facts = [{
+    fact: 'Include the order number and a photo of the item.',
+    clause: 'refunds.txt/3#required-facts', materiality: 'procedure',
+  }];
+  await page.route('**/v1/guardrail/active', async route => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.goto('/');
+  await page.getByLabel("Verify against the tenant's signed active policy").check();
+  await page.getByRole('button', { name: 'Check answer' }).click();
+  await expect(page.getByText('MISSING REQUIRED FACTS', { exact: true })).toBeVisible();
+  await expect(page.getByText('Include the order number and a photo of the item.', { exact: false })).toBeVisible();
+  await expect(page.getByText('refunds.txt/3#required-facts')).toBeVisible();
 });
 
 test('rejects an applied diagnostic when whole-answer coverage is incomplete', async ({ page }) => {

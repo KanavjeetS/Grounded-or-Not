@@ -8,6 +8,20 @@
     "conditions": {"$ref": "#/$defs/conditionReferences"},
     "segments": {"$ref": "#/$defs/segmentReferences"},
     "exception_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "must_mention": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "rule_id", "fact", "phrases"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "rule_id": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "fact": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "phrases": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "pattern": "\\S"}}
+        },
+        "additionalProperties": false
+      }
+    },
     "should_mention": {
       "type": "object",
       "properties": {

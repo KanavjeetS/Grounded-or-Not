@@ -14,6 +14,7 @@ from grounded.serialization import load_json
 from grounded.policy import text_paragraphs
 from grounded.replay import report_hash
 from grounded.source_citation_review import summarize_source_coverage_reviews
+from grounded.symbolic import is_effective, parse_as_of, source_metadata
 from grounded.verifier import verify
 from grounded.telemetry import pipeline_stage
 
@@ -103,6 +104,7 @@ def summarize_signed_binding_coverage(
         matches = by_phrase.get(normalize_bound_phrase("".join(answer_chars[span[0]:span[1]])), 0)
         counts["uniquely_bound" if matches == 1 else "ambiguous" if matches > 1 else "unbound"] += 1
     source_review = summarize_signed_source_coverage(resolved)
+    required_mentions, required_registry_verified = _resolved_required_mentions(resolved, diagnostics)
     claim_ids = [claim.get("claim_id") for claim in claims if isinstance(claim, dict)]
     diagnostics_by_claim = {
         item.get("claim_id"): item for item in diagnostics if isinstance(item, dict)
@@ -120,6 +122,7 @@ def summarize_signed_binding_coverage(
         and counts["ambiguous"] == 0 and counts["unbound"] == 0
         and diagnostics_complete
         and all(_diagnostic_has_evidence(item["claim_diagnostic"]) for item in diagnostics_by_claim.values())
+        and required_registry_verified
     )
     return {
         "schema_version": "0.1",
@@ -128,6 +131,8 @@ def summarize_signed_binding_coverage(
         "ambiguous_binding_claim_count": counts["ambiguous"],
         "unbound_claim_count": counts["unbound"],
         "exact_phrase_matching_only": True,
+        "required_facts_registry_verified": required_registry_verified,
+        "active_required_fact_count": len(required_mentions),
         "policy_coverage_verified": verified,
         "source_review": source_review,
     }
@@ -208,11 +213,102 @@ def _diagnostic_has_evidence(diagnostic: dict[str, Any]) -> bool:
     return False
 
 
+def _contains_required_phrase(answer: str, phrase: str) -> bool:
+    normalized_answer = normalize_bound_phrase(answer)
+    normalized_phrase = normalize_bound_phrase(phrase)
+    if not normalized_answer or not normalized_phrase:
+        return False
+    return re.search(rf"(?<!\w){re.escape(normalized_phrase)}(?!\w)", normalized_answer) is not None
+
+
+def _resolved_required_mentions(
+    resolved: dict[str, Any], diagnostics: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], bool]:
+    """Resolve signed must-mention registrations to active unconditional obligations."""
+    publication = resolved.get("publication")
+    if not isinstance(publication, dict):
+        return [], False
+    snapshot, rule_set = publication.get("snapshot"), publication.get("rules")
+    approvals = publication.get("approvals")
+    if not isinstance(snapshot, dict) or not isinstance(rule_set, dict) or not isinstance(approvals, list):
+        return [], False
+    rules = rule_set.get("rules")
+    bindings = rule_set.get("claim_bindings")
+    coverage_reviews = rule_set.get("source_coverage_reviews", [])
+    resolved_at = resolved.get("resolved_at")
+    if (not isinstance(rules, list) or not isinstance(bindings, list) or not isinstance(coverage_reviews, list)
+            or not isinstance(resolved_at, str) or len(resolved_at) < 10):
+        return [], False
+    signers = {item.get("reviewer_id") for item in approvals if isinstance(item, dict)}
+    if len(signers) < 2 or any(not isinstance(item, str) for item in signers):
+        return [], False
+    rules_by_id = {rule.get("rule_id"): rule for rule in rules if isinstance(rule, dict)}
+    bindings_by_id = {binding.get("binding_id"): binding for binding in bindings if isinstance(binding, dict)}
+    reviews_by_clause = {
+        item.get("clause_id"): item for item in coverage_reviews if isinstance(item, dict)
+    }
+    try:
+        when = parse_as_of(rules, resolved_at[:10])
+    except ValueError:
+        return [], False
+
+    definitions: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+    for record in diagnostics:
+        binding_info = record.get("binding")
+        binding_id = binding_info.get("binding_id") if isinstance(binding_info, dict) else None
+        binding = bindings_by_id.get(binding_id)
+        registry = binding.get("registry") if isinstance(binding, dict) else None
+        if not isinstance(registry, dict):
+            return [], False
+        for mention in registry.get("must_mention", []):
+            if not isinstance(mention, dict):
+                return [], False
+            rule = rules_by_id.get(mention.get("rule_id"))
+            if (not isinstance(rule, dict) or rule.get("kind") != "OBLIGATION" or rule.get("conditions")
+                    or rule.get("applies_to", {}) or rule.get("exceptions") or rule.get("overridden_by")
+                    or not isinstance(rule.get("source"), list) or len(rule["source"]) != 1):
+                return [], False
+            rule_review = rule.get("review")
+            if (not isinstance(rule_review, dict) or rule_review.get("status") != "approved"
+                    or not signers.issubset(set(rule_review.get("by", [])))):
+                return [], False
+            source = rule["source"][0]
+            clause_id = source.get("clause") if isinstance(source, dict) else None
+            source_review = reviews_by_clause.get(clause_id)
+            if (not isinstance(source_review, dict) or source_review.get("disposition") != "GOVERNING"
+                    or rule["rule_id"] not in source_review.get("rule_ids", [])):
+                return [], False
+            review_signers = set(source_review.get("review", {}).get("by", []))
+            if not signers.issubset(review_signers):
+                return [], False
+            try:
+                active = is_effective(rule, when)
+                metadata = source_metadata(rule, snapshot, when)
+            except (KeyError, TypeError, ValueError):
+                return [], False
+            if not active or (metadata is not None and metadata.get("status") == "OUTSIDE_EFFECTIVE_PERIOD"):
+                continue
+            if metadata is not None and metadata.get("status") != "ACTIVE":
+                return [], False
+            mention_id = mention.get("id")
+            if not isinstance(mention_id, str):
+                return [], False
+            value = (mention, rule)
+            previous = definitions.get(mention_id)
+            if previous is not None and previous[0] != mention:
+                return [], False
+            definitions[mention_id] = value
+    return [definitions[key][0] | {"_rule": definitions[key][1]} for key in sorted(definitions)], True
+
+
 def _apply_signed_policy_diagnostics(
     resolved: dict[str, Any], report: dict[str, Any], diagnostics: list[dict[str, Any]], coverage: dict[str, Any],
 ) -> dict[str, Any]:
     """Apply deterministic claim results only after signed completeness and evidence gates pass."""
     if not coverage["policy_coverage_verified"]:
+        return report
+    required_mentions, mentions_verified = _resolved_required_mentions(resolved, diagnostics)
+    if not mentions_verified:
         return report
     by_claim = {item["claim_id"]: item for item in diagnostics}
     publication = resolved["publication"]
@@ -250,6 +346,15 @@ def _apply_signed_policy_diagnostics(
         diagnostic_record["policy_coverage_verified"] = True
         diagnostic["coverage_verified"] = True
         diagnostic["registry_review_verified"] = True
+    report["missing_required_facts"] = [
+        {
+            "fact": mention["fact"],
+            "clause": mention["_rule"]["source"][0]["clause"],
+            "materiality": mention["_rule"]["materiality"],
+        }
+        for mention in required_mentions
+        if not any(_contains_required_phrase(report["answer"], phrase) for phrase in mention["phrases"])
+    ]
     report["answer_verdict"] = aggregate_answer(decision_claims, report["missing_required_facts"])
     for item in diagnostics:
         item["answer_verdict"] = report["answer_verdict"]

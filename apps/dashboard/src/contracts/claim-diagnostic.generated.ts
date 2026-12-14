@@ -18,6 +18,15 @@ export interface StructuredClaimDiagnosticRegistry {
   conditions: ConditionReferences;
   segments?: SegmentReferences;
   exception_ids: string[];
+  must_mention?: {
+    id: string;
+    rule_id: string;
+    fact: string;
+    /**
+     * @minItems 1
+     */
+    phrases: [string, ...string[]];
+  }[];
   should_mention?: {
     conditions?: ConditionReferences;
     segments?: SegmentReferences;

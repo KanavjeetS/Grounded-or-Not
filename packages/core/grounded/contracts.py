@@ -529,6 +529,8 @@ class ActivePolicyCoverageSummary(ContractModel):
     ambiguous_binding_claim_count: int = Field(ge=0, strict=True)
     unbound_claim_count: int = Field(ge=0, strict=True)
     exact_phrase_matching_only: Literal[True]
+    required_facts_registry_verified: bool
+    active_required_fact_count: int = Field(ge=0, strict=True)
     policy_coverage_verified: bool
     source_review: SignedSourceCoverageSummary
 
@@ -540,7 +542,8 @@ class ActivePolicyCoverageSummary(ContractModel):
         if (self.policy_coverage_verified and (
                 not self.source_review.complete or self.answer_claim_count == 0
                 or self.uniquely_bound_claim_count != self.answer_claim_count
-                or self.ambiguous_binding_claim_count != 0 or self.unbound_claim_count != 0)):
+                or self.ambiguous_binding_claim_count != 0 or self.unbound_claim_count != 0
+                or not self.required_facts_registry_verified)):
             raise ValueError("Verified policy coverage requires complete source review and one exact binding per claim.")
         return self
 
