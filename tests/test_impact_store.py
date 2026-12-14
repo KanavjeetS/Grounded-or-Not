@@ -182,9 +182,12 @@ def test_impact_review_delete_api_is_tenant_scoped_and_requires_prepare_scope(tm
     from hashlib import sha256
     import json
 
+    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from grounded.api import app
+    from grounded.api import (ImpactReviewDeleteResponse, ImpactReviewListResponse, ImpactReviewStoreResponse,
+                              delete_impact_reviews, get_impact_reviews, save_impact_review)
+    from grounded.request_auth import APIKeyAuthMiddleware
 
     token_a = "impact-retention-tenant-a-" + "a" * 40
     token_b = "impact-retention-tenant-b-" + "b" * 40
@@ -204,6 +207,15 @@ def test_impact_review_delete_api_is_tenant_scoped_and_requires_prepare_scope(tm
     monkeypatch.setenv("GROUNDED_API_TENANT_KEYS_FILE", str(config))
     monkeypatch.setenv("GROUNDED_IMPACT_REVIEW_STORE_DIR", str(tmp_path / "stores"))
     monkeypatch.delenv("GROUNDED_IMPACT_REVIEW_DATABASE_URL", raising=False)
+
+    app = FastAPI()
+    app.add_api_route("/v1/impact-reviews", save_impact_review, methods=["POST"],
+                      response_model=ImpactReviewStoreResponse)
+    app.add_api_route("/v1/impact-reviews", get_impact_reviews, methods=["GET"],
+                      response_model=ImpactReviewListResponse)
+    app.add_api_route("/v1/impact-reviews", delete_impact_reviews, methods=["DELETE"],
+                      response_model=ImpactReviewDeleteResponse)
+    app.add_middleware(APIKeyAuthMiddleware)
 
     with TestClient(app) as client:
         headers_a = {"authorization": f"Bearer {token_a}"}
