@@ -33,10 +33,16 @@ from grounded.policy_test_generation import generate_policy_test_candidates, run
 from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
-from grounded.impact_store import delete_impact_reviews_before, load_impact_reviews, store_impact_review
+from grounded.impact_store import (
+    delete_impact_reviews_before, list_impact_review_holds, load_impact_reviews,
+    place_impact_review_hold, release_impact_review_hold, store_impact_review,
+)
 from grounded.impact_store_postgres import (
     delete_impact_reviews_before as delete_postgres_impact_reviews_before,
+    list_impact_review_holds as list_postgres_impact_review_holds,
     load_impact_reviews as load_postgres_impact_reviews,
+    place_impact_review_hold as place_postgres_impact_review_hold,
+    release_impact_review_hold as release_postgres_impact_review_hold,
     store_impact_review as store_postgres_impact_review,
 )
 from grounded.grounding_diagnostic import LocalGroundingService, ModelUnavailable
@@ -211,6 +217,35 @@ class ImpactReviewDeleteResponse(BaseModel):
     cutoff: AwareDatetime
     deleted: int = Field(ge=0, le=10_000, strict=True)
     audit_recorded: bool = Field(strict=True)
+
+
+class ImpactReviewHoldRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ImpactReviewHoldReleaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ImpactReviewHoldReceipt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    held: bool
+    reason: str
+    actor: str
+    occurred_at: AwareDatetime
+    changed: bool
+
+
+class ImpactReviewHoldListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    holds: list[ImpactReviewHoldReceipt] = Field(max_length=1000)
+    count: int = Field(ge=0, le=1000)
 
 
 class PublicationReadinessRequest(BaseModel):
@@ -1474,6 +1509,79 @@ def delete_impact_reviews(
         raise HTTPException(status_code=422, detail=str(error)) from error
     except (OSError, RuntimeError) as error:
         raise HTTPException(status_code=503, detail="Unable to apply impact-review retention.") from error
+
+
+@app.get("/v1/impact-reviews/holds", response_model=ImpactReviewHoldListResponse)
+def get_impact_review_holds(
+    http_request: Request,
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+) -> dict[str, Any]:
+    """List active legal holds for the authenticated tenant."""
+    try:
+        if os.environ.get("GROUNDED_IMPACT_REVIEW_DATABASE_URL", "").strip():
+            tenant_id = getattr(http_request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing.")
+            holds = list_postgres_impact_review_holds(tenant_id, limit=limit, offset=offset)
+        else:
+            holds = list_impact_review_holds(_impact_review_store_path(http_request), limit=limit, offset=offset)
+        entries = [{"schema_version": "0.1", "changed": False, **hold} for hold in holds]
+        return {"schema_version": "0.1", "holds": entries, "count": len(entries)}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise HTTPException(status_code=503, detail="Unable to list impact review holds.") from error
+
+
+@app.post("/v1/impact-reviews/holds", response_model=ImpactReviewHoldReceipt)
+def place_impact_review_legal_hold(request: ImpactReviewHoldRequest, http_request: Request) -> dict[str, Any]:
+    """Place a legal hold on one tenant review and record the authenticated credential ID."""
+    actor = getattr(http_request.state, "api_key_id", None)
+    if not isinstance(actor, str) or not actor:
+        raise HTTPException(status_code=401, detail="Authenticated credential identity is missing.")
+    try:
+        if os.environ.get("GROUNDED_IMPACT_REVIEW_DATABASE_URL", "").strip():
+            tenant_id = getattr(http_request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing.")
+            saved = place_postgres_impact_review_hold(tenant_id, request.digest, request.reason, actor)
+        else:
+            saved = place_impact_review_hold(_impact_review_store_path(http_request), request.digest, request.reason, actor)
+        return {"schema_version": "0.1", **saved}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise HTTPException(status_code=503, detail="Unable to place the impact review hold.") from error
+
+
+@app.post("/v1/impact-reviews/holds/{digest}/release", response_model=ImpactReviewHoldReceipt)
+def release_impact_review_legal_hold(
+    digest: str, request: ImpactReviewHoldReleaseRequest, http_request: Request,
+) -> dict[str, Any]:
+    """Release a tenant review hold and append an audit record."""
+    actor = getattr(http_request.state, "api_key_id", None)
+    if not isinstance(actor, str) or not actor:
+        raise HTTPException(status_code=401, detail="Authenticated credential identity is missing.")
+    try:
+        if os.environ.get("GROUNDED_IMPACT_REVIEW_DATABASE_URL", "").strip():
+            tenant_id = getattr(http_request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing.")
+            saved = release_postgres_impact_review_hold(tenant_id, digest, request.reason, actor)
+        else:
+            saved = release_impact_review_hold(_impact_review_store_path(http_request), digest, request.reason, actor)
+        return {"schema_version": "0.1", **saved}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise HTTPException(status_code=503, detail="Unable to release the impact review hold.") from error
 
 
 @app.post("/v1/publication-readiness")

@@ -187,6 +187,51 @@ def prune_impact_reviews(
     _batch_output(prune)
 
 
+@app.command("impact-review-holds")
+def list_impact_review_holds(
+    limit: int = typer.Option(100, min=1, max=1000),
+    offset: int = typer.Option(0, min=0, max=1_000_000),
+    base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
+) -> None:
+    """List active tenant legal holds for candidate impact-review records."""
+    def list_holds() -> dict[str, Any]:
+        with _batch_client(base_url) as client:
+            return client.list_impact_review_holds(limit=limit, offset=offset)
+    _batch_output(list_holds)
+
+
+@app.command("impact-review-hold")
+def place_impact_review_hold(
+    digest: str = typer.Argument(..., help="The sha256 digest returned when the review was stored."),
+    reason: str = typer.Option(..., "--reason", help="Required audit reason for placing the hold."),
+    confirm: bool = typer.Option(False, "--confirm", help="Confirm legal retention of this review record."),
+    base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
+) -> None:
+    """Place a tenant-scoped legal hold on one stored review."""
+    if not confirm:
+        raise typer.BadParameter("pass --confirm after reviewing the digest and reason")
+    def place() -> dict[str, Any]:
+        with _batch_client(base_url) as client:
+            return client.place_impact_review_hold(digest, reason)
+    _batch_output(place)
+
+
+@app.command("impact-review-hold-release")
+def release_impact_review_hold(
+    digest: str = typer.Argument(..., help="The sha256 digest whose legal hold should be released."),
+    reason: str = typer.Option(..., "--reason", help="Required audit reason for releasing the hold."),
+    confirm: bool = typer.Option(False, "--confirm", help="Confirm that retention may remove this review."),
+    base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
+) -> None:
+    """Release a tenant-scoped legal hold with an audit event."""
+    if not confirm:
+        raise typer.BadParameter("pass --confirm after reviewing the digest and reason")
+    def release() -> dict[str, Any]:
+        with _batch_client(base_url) as client:
+            return client.release_impact_review_hold(digest, reason)
+    _batch_output(release)
+
+
 @app.callback()
 def main(
     version: bool = typer.Option(

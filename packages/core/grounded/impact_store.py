@@ -11,7 +11,7 @@ from typing import Any
 
 from grounded.impact_contract import validate_impact_review
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 _MAX_REVIEWS = 1000
 _MAX_REVIEW_BYTES = 2_000_000
 _MAX_LOADED_BYTES = 8_000_000
@@ -36,7 +36,7 @@ def _dependency_artifact(review: dict[str, Any]) -> dict[str, Any]:
 
 def _initialize(connection: sqlite3.Connection) -> None:
     version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-    if version not in {0, 1, _SCHEMA_VERSION}:
+    if version not in {0, 1, 2, _SCHEMA_VERSION}:
         raise RuntimeError("Impact review store uses an unsupported schema version.")
     connection.executescript(
         """
@@ -83,6 +83,47 @@ def _initialize(connection: sqlite3.Connection) -> None:
             BEFORE DELETE ON impact_review_retention_audit BEGIN
             SELECT RAISE(ABORT, 'retention audit records are append-only');
         END;
+        CREATE TABLE IF NOT EXISTS impact_review_holds (
+            digest TEXT PRIMARY KEY REFERENCES impact_reviews(digest),
+            reason TEXT NOT NULL CHECK(length(reason) BETWEEN 1 AND 500),
+            placed_by TEXT NOT NULL CHECK(length(placed_by) BETWEEN 1 AND 128),
+            placed_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS impact_review_hold_audit (
+            event_id INTEGER PRIMARY KEY,
+            digest TEXT NOT NULL,
+            action TEXT NOT NULL CHECK(action IN ('placed', 'released')),
+            reason TEXT NOT NULL CHECK(length(reason) BETWEEN 1 AND 500),
+            actor TEXT NOT NULL CHECK(length(actor) BETWEEN 1 AND 128),
+            occurred_at TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS impact_review_holds_guard_insert
+            BEFORE INSERT ON impact_review_holds
+            WHEN COALESCE(impact_hold_mutation_enabled(), 0) != 1 BEGIN
+            SELECT RAISE(ABORT, 'legal holds are written only by hold operations');
+        END;
+        CREATE TRIGGER IF NOT EXISTS impact_review_holds_guard_delete
+            BEFORE DELETE ON impact_review_holds
+            WHEN COALESCE(impact_hold_mutation_enabled(), 0) != 1 BEGIN
+            SELECT RAISE(ABORT, 'legal holds are removed only by hold operations');
+        END;
+        CREATE TRIGGER IF NOT EXISTS impact_review_holds_no_update
+            BEFORE UPDATE ON impact_review_holds BEGIN
+            SELECT RAISE(ABORT, 'legal holds are replaced through release and placement');
+        END;
+        CREATE TRIGGER IF NOT EXISTS impact_review_hold_audit_guard_insert
+            BEFORE INSERT ON impact_review_hold_audit
+            WHEN COALESCE(impact_hold_mutation_enabled(), 0) != 1 BEGIN
+            SELECT RAISE(ABORT, 'hold audit records are written only by hold operations');
+        END;
+        CREATE TRIGGER IF NOT EXISTS impact_review_hold_audit_no_update
+            BEFORE UPDATE ON impact_review_hold_audit BEGIN
+            SELECT RAISE(ABORT, 'hold audit records are append-only');
+        END;
+        CREATE TRIGGER IF NOT EXISTS impact_review_hold_audit_no_delete
+            BEFORE DELETE ON impact_review_hold_audit BEGIN
+            SELECT RAISE(ABORT, 'hold audit records are append-only');
+        END;
         CREATE TABLE IF NOT EXISTS impact_store_meta (
             singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
             review_count INTEGER NOT NULL CHECK(review_count >= 0),
@@ -125,6 +166,7 @@ def delete_impact_reviews_before(database: Path, cutoff: datetime, *, limit: int
         with sqlite3.connect(path, timeout=30) as connection:
             connection.execute("PRAGMA busy_timeout = 30000")
             connection.create_function("impact_retention_enabled", 0, lambda: 1, deterministic=True)
+            connection.create_function("impact_hold_mutation_enabled", 0, lambda: 0, deterministic=True)
             _initialize(connection)
             connection.execute("BEGIN IMMEDIATE")
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
@@ -132,11 +174,119 @@ def delete_impact_reviews_before(database: Path, cutoff: datetime, *, limit: int
                 raise ValueError("Impact review store has an unsupported schema version.")
             return connection.execute(
                 "DELETE FROM impact_reviews WHERE digest IN ("
-                "SELECT digest FROM impact_reviews WHERE recorded_at <= ? ORDER BY recorded_at, digest LIMIT ?) ",
+                "SELECT review.digest FROM impact_reviews AS review WHERE review.recorded_at <= ? "
+                "AND NOT EXISTS (SELECT 1 FROM impact_review_holds AS hold WHERE hold.digest = review.digest) "
+                "ORDER BY review.recorded_at, review.digest LIMIT ?) ",
                 (cutoff_text, limit),
             ).rowcount
     except sqlite3.Error as error:
         raise RuntimeError("Unable to apply retention to the local impact review store.") from error
+
+
+def _hold_reason(reason: str) -> str:
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500:
+        raise ValueError("Hold reason must contain 1 to 500 non-whitespace characters.")
+    return reason.strip()
+
+
+def _hold_actor(actor: str) -> str:
+    if not isinstance(actor, str) or not actor.strip() or len(actor.strip()) > 128:
+        raise ValueError("Hold actor must contain 1 to 128 non-whitespace characters.")
+    return actor.strip()
+
+
+def _hold_digest(digest: str) -> str:
+    if not isinstance(digest, str) or len(digest) != 71 or not digest.startswith("sha256:"):
+        raise ValueError("Impact review digest is invalid.")
+    try:
+        int(digest[7:], 16)
+    except ValueError as error:
+        raise ValueError("Impact review digest is invalid.") from error
+    return digest
+
+
+def place_impact_review_hold(database: Path, digest: str, reason: str, actor: str) -> dict[str, Any]:
+    """Place an audited tenant-local hold on an existing review; repeated placement is idempotent."""
+    digest, reason, actor = _hold_digest(digest), _hold_reason(reason), _hold_actor(actor)
+    path = database.expanduser().resolve()
+    if not path.is_file():
+        raise ValueError("Impact review store does not exist or is not a file.")
+    try:
+        with sqlite3.connect(path, timeout=30) as connection:
+            connection.execute("PRAGMA busy_timeout = 30000")
+            connection.create_function("impact_retention_enabled", 0, lambda: 0, deterministic=True)
+            connection.create_function("impact_hold_mutation_enabled", 0, lambda: 1, deterministic=True)
+            _initialize(connection)
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT reason, placed_by, placed_at FROM impact_review_holds WHERE digest = ?", (digest,)
+            ).fetchone()
+            if row is not None:
+                return {"digest": digest, "held": True, "reason": row[0], "actor": row[1], "occurred_at": row[2], "changed": False}
+            if connection.execute("SELECT 1 FROM impact_reviews WHERE digest = ?", (digest,)).fetchone() is None:
+                raise ValueError("Impact review digest does not exist in this tenant store.")
+            occurred_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+            connection.execute(
+                "INSERT INTO impact_review_holds(digest, reason, placed_by, placed_at) VALUES(?, ?, ?, ?)",
+                (digest, reason, actor, occurred_at),
+            )
+            connection.execute(
+                "INSERT INTO impact_review_hold_audit(digest, action, reason, actor, occurred_at) VALUES(?, 'placed', ?, ?, ?)",
+                (digest, reason, actor, occurred_at),
+            )
+            return {"digest": digest, "held": True, "reason": reason, "actor": actor, "occurred_at": occurred_at, "changed": True}
+    except sqlite3.Error as error:
+        raise RuntimeError("Unable to place the impact review legal hold.") from error
+
+
+def release_impact_review_hold(database: Path, digest: str, reason: str, actor: str) -> dict[str, Any]:
+    """Release an active hold with a durable append-only audit event."""
+    digest, reason, actor = _hold_digest(digest), _hold_reason(reason), _hold_actor(actor)
+    path = database.expanduser().resolve()
+    if not path.is_file():
+        raise ValueError("Impact review store does not exist or is not a file.")
+    try:
+        with sqlite3.connect(path, timeout=30) as connection:
+            connection.execute("PRAGMA busy_timeout = 30000")
+            connection.create_function("impact_retention_enabled", 0, lambda: 0, deterministic=True)
+            connection.create_function("impact_hold_mutation_enabled", 0, lambda: 1, deterministic=True)
+            _initialize(connection)
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT 1 FROM impact_review_holds WHERE digest = ?", (digest,)).fetchone()
+            if row is None:
+                raise ValueError("Impact review digest has no active legal hold.")
+            occurred_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+            connection.execute(
+                "INSERT INTO impact_review_hold_audit(digest, action, reason, actor, occurred_at) VALUES(?, 'released', ?, ?, ?)",
+                (digest, reason, actor, occurred_at),
+            )
+            connection.execute("DELETE FROM impact_review_holds WHERE digest = ?", (digest,))
+            return {"digest": digest, "held": False, "reason": reason, "actor": actor, "occurred_at": occurred_at, "changed": True}
+    except sqlite3.Error as error:
+        raise RuntimeError("Unable to release the impact review legal hold.") from error
+
+
+def list_impact_review_holds(database: Path, *, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
+    """Return a bounded, stable page of active legal holds."""
+    if type(limit) is not int or not 1 <= limit <= 1000 or type(offset) is not int or not 0 <= offset <= 1_000_000:
+        raise ValueError("Hold listing limit or offset is outside the supported range.")
+    path = database.expanduser().resolve()
+    if not path.is_file():
+        return []
+    try:
+        with sqlite3.connect(path, timeout=30) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA busy_timeout = 30000")
+            connection.create_function("impact_retention_enabled", 0, lambda: 0, deterministic=True)
+            connection.create_function("impact_hold_mutation_enabled", 0, lambda: 0, deterministic=True)
+            _initialize(connection)
+            rows = connection.execute(
+                "SELECT digest, reason, placed_by AS actor, placed_at AS occurred_at FROM impact_review_holds "
+                "ORDER BY placed_at, digest LIMIT ? OFFSET ?", (limit, offset),
+            ).fetchall()
+            return [dict(row) | {"held": True} for row in rows]
+    except sqlite3.Error as error:
+        raise RuntimeError("Unable to list impact review legal holds.") from error
 
 
 def store_impact_review(database: Path, review: object) -> dict[str, Any]:
@@ -198,7 +348,7 @@ def load_impact_reviews(database: Path, snapshot_id: str, *, limit: int = _MAX_R
         with sqlite3.connect(uri, uri=True, timeout=30) as connection:
             connection.execute("PRAGMA busy_timeout = 30000")
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            if version not in {1, _SCHEMA_VERSION}:
+            if version not in {1, 2, _SCHEMA_VERSION}:
                 raise ValueError("Impact review store has an unsupported schema version.")
             payload_bytes = int(connection.execute(
                 "SELECT COALESCE(SUM(length(payload)), 0) FROM impact_reviews WHERE snapshot_id = ?",

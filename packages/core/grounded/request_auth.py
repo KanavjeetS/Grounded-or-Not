@@ -41,6 +41,9 @@ _ROUTE_SCOPES: dict[tuple[str, str], tuple[str, ...]] = {
     ("GET", "/v1/impact-reviews"): ("policy:read",),
     ("POST", "/v1/impact-reviews"): ("policy:prepare",),
     ("DELETE", "/v1/impact-reviews"): ("policy:prepare",),
+    ("GET", "/v1/impact-reviews/holds"): ("policy:retention",),
+    ("POST", "/v1/impact-reviews/holds"): ("policy:retention",),
+    ("POST", "/v1/impact-reviews/holds/{digest}/release"): ("policy:retention",),
     ("POST", "/v1/publication-readiness"): ("policy:prepare",),
     ("POST", "/v1/approval-message"): ("policy:prepare",),
     ("POST", "/v1/policy-publication"): ("policy:publish",),
@@ -219,6 +222,9 @@ def _required_scopes(method: str, path: str) -> tuple[str, ...]:
         return ("api:discover",)
     if path.startswith("/v1/batches/") and method.upper() in {"GET", "POST", "DELETE"}:
         return ("verification:run",)
+    if (path.startswith("/v1/impact-reviews/holds/") and path.endswith("/release")
+            and method.upper() == "POST"):
+        return ("policy:retention",)
     if path == "/v1/batches" and method.upper() == "GET":
         return ("verification:run",)
     return _ROUTE_SCOPES.get((method.upper(), path), ("api:admin",))

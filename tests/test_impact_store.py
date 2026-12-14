@@ -8,7 +8,10 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import grounded.impact_store as impact_store
-from grounded.impact_store import delete_impact_reviews_before, load_impact_reviews, store_impact_review
+from grounded.impact_store import (
+    delete_impact_reviews_before, list_impact_review_holds, load_impact_reviews,
+    place_impact_review_hold, release_impact_review_hold, store_impact_review,
+)
 
 
 def candidate_review(snapshot_id: str = "snapshot-a") -> dict[str, object]:
@@ -98,6 +101,44 @@ def test_impact_retention_deletes_bounded_pages_and_keeps_append_only_audit(tmp_
         delete_impact_reviews_before(database, cutoff, limit=0)
 
 
+def test_legal_hold_excludes_review_from_retention_until_audited_release(tmp_path):
+    database = tmp_path / "impact-reviews.sqlite3"
+    stored = store_impact_review(database, candidate_review())
+    with sqlite3.connect(database) as connection:
+        connection.execute("DROP TRIGGER impact_reviews_no_update")
+        connection.execute("UPDATE impact_reviews SET recorded_at = '1999-01-01T00:00:00Z'")
+        connection.execute(
+            "CREATE TRIGGER impact_reviews_no_update BEFORE UPDATE ON impact_reviews BEGIN "
+            "SELECT RAISE(ABORT, 'impact review records are append-only'); END"
+        )
+
+    placed = place_impact_review_hold(database, stored["digest"], "Preserve for investigation", "tenant-admin")
+    assert placed["held"] is True and placed["changed"] is True
+    assert placed["actor"] == "tenant-admin"
+    assert list_impact_review_holds(database) == [{
+        "digest": stored["digest"], "reason": "Preserve for investigation", "actor": "tenant-admin",
+        "occurred_at": placed["occurred_at"], "held": True,
+    }]
+    cutoff = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    assert delete_impact_reviews_before(database, cutoff) == 0
+    repeated = place_impact_review_hold(database, stored["digest"], "ignored duplicate reason", "another-key")
+    assert repeated["changed"] is False
+    assert repeated["reason"] == "Preserve for investigation"
+
+    released = release_impact_review_hold(database, stored["digest"], "Investigation closed", "tenant-admin")
+    assert released["held"] is False and released["changed"] is True
+    assert list_impact_review_holds(database) == []
+    assert delete_impact_reviews_before(database, cutoff) == 1
+    with sqlite3.connect(database) as connection:
+        events = connection.execute(
+            "SELECT action, reason, actor FROM impact_review_hold_audit ORDER BY event_id"
+        ).fetchall()
+    assert events == [
+        ("placed", "Preserve for investigation", "tenant-admin"),
+        ("released", "Investigation closed", "tenant-admin"),
+    ]
+
+
 def test_impact_retention_migrates_existing_sqlite_store_without_losing_reviews(tmp_path):
     database = tmp_path / "impact-reviews.sqlite3"
     review = candidate_review()
@@ -118,7 +159,7 @@ def test_impact_retention_migrates_existing_sqlite_store_without_losing_reviews(
     assert delete_impact_reviews_before(database, cutoff) == 1
     assert load_impact_reviews(database, "snapshot-a") == []
     with sqlite3.connect(database) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
         assert connection.execute("SELECT COUNT(*) FROM impact_review_retention_audit").fetchone()[0] == 1
 
 
@@ -186,8 +227,12 @@ def test_impact_review_delete_api_is_tenant_scoped_and_requires_prepare_scope(tm
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from grounded.api import (ImpactReviewDeleteResponse, ImpactReviewListResponse, ImpactReviewStoreResponse,
-                              delete_impact_reviews, get_impact_reviews, save_impact_review)
+    from grounded.api import (
+        ImpactReviewDeleteResponse, ImpactReviewHoldListResponse, ImpactReviewHoldReceipt,
+        ImpactReviewListResponse, ImpactReviewStoreResponse, delete_impact_reviews,
+        get_impact_review_holds, get_impact_reviews, place_impact_review_legal_hold,
+        release_impact_review_legal_hold, save_impact_review,
+    )
     from grounded.request_auth import APIKeyAuthMiddleware
 
     token_a = "impact-retention-tenant-a-" + "a" * 40
@@ -197,10 +242,10 @@ def test_impact_review_delete_api_is_tenant_scoped_and_requires_prepare_scope(tm
     config.write_text(json.dumps({"schema_version": "1", "keys": [
         {"key_id": "retention-a", "tenant_id": "retention-a",
          "token_sha256": sha256(token_a.encode("ascii")).hexdigest(),
-         "scopes": ["policy:prepare", "policy:read"]},
+         "scopes": ["policy:prepare", "policy:read", "policy:retention"]},
         {"key_id": "retention-b", "tenant_id": "retention-b",
          "token_sha256": sha256(token_b.encode("ascii")).hexdigest(),
-         "scopes": ["policy:prepare", "policy:read"]},
+         "scopes": ["policy:prepare", "policy:read", "policy:retention"]},
         {"key_id": "retention-c", "tenant_id": "retention-c",
          "token_sha256": sha256(token_c.encode("ascii")).hexdigest(),
          "scopes": ["policy:read"]},
@@ -216,6 +261,12 @@ def test_impact_review_delete_api_is_tenant_scoped_and_requires_prepare_scope(tm
                       response_model=ImpactReviewListResponse)
     app.add_api_route("/v1/impact-reviews", delete_impact_reviews, methods=["DELETE"],
                       response_model=ImpactReviewDeleteResponse)
+    app.add_api_route("/v1/impact-reviews/holds", get_impact_review_holds, methods=["GET"],
+                      response_model=ImpactReviewHoldListResponse)
+    app.add_api_route("/v1/impact-reviews/holds", place_impact_review_legal_hold, methods=["POST"],
+                      response_model=ImpactReviewHoldReceipt)
+    app.add_api_route("/v1/impact-reviews/holds/{digest}/release", release_impact_review_legal_hold,
+                      methods=["POST"], response_model=ImpactReviewHoldReceipt)
     app.add_middleware(APIKeyAuthMiddleware)
 
     with TestClient(app) as client:
@@ -224,6 +275,11 @@ def test_impact_review_delete_api_is_tenant_scoped_and_requires_prepare_scope(tm
         saved_a = client.post("/v1/impact-reviews", headers=headers_a, json={"review": candidate_review()})
         saved_b = client.post("/v1/impact-reviews", headers=headers_b, json={"review": candidate_review()})
         assert saved_a.status_code == saved_b.status_code == 200, (saved_a.text, saved_b.text)
+        digest_a = saved_a.json()["digest"]
+        held = client.post("/v1/impact-reviews/holds", headers=headers_a,
+                           json={"digest": digest_a, "reason": "Preserve for audit"})
+        foreign_holds = client.get("/v1/impact-reviews/holds", headers=headers_b)
+        denied_hold = client.get("/v1/impact-reviews/holds", headers={"authorization": f"Bearer {token_c}"})
         denied = client.delete("/v1/impact-reviews?before=2000-01-01T00:00:00Z",
                                headers={"authorization": f"Bearer {token_c}"})
         future = client.delete("/v1/impact-reviews?before=2999-01-01T00:00:00Z", headers=headers_a)
@@ -233,13 +289,21 @@ def test_impact_review_delete_api_is_tenant_scoped_and_requires_prepare_scope(tm
             connection.execute("UPDATE impact_reviews SET recorded_at = '1999-01-01T00:00:00Z'")
             connection.execute("CREATE TRIGGER impact_reviews_no_update BEFORE UPDATE ON impact_reviews BEGIN "
                                "SELECT RAISE(ABORT, 'impact review records are append-only'); END")
+        held_prune = client.delete("/v1/impact-reviews?before=2000-01-01T00:00:00Z", headers=headers_a)
+        released = client.post(f"/v1/impact-reviews/holds/{digest_a}/release", headers=headers_a,
+                               json={"reason": "Audit finished"})
         result = client.delete("/v1/impact-reviews?before=2000-01-01T00:00:00Z", headers=headers_a)
         own_after_prune = client.get("/v1/impact-reviews?snapshot_id=snapshot-a", headers=headers_a)
         other = client.get("/v1/impact-reviews?snapshot_id=snapshot-a", headers=headers_b)
 
     assert saved_a.status_code == saved_b.status_code == 200
     assert denied.status_code == 403
+    assert held.status_code == 200 and held.json()["actor"] == "retention-a"
+    assert foreign_holds.status_code == 200 and foreign_holds.json()["count"] == 0
+    assert denied_hold.status_code == 403
     assert future.status_code == 422
+    assert held_prune.status_code == 200 and held_prune.json()["deleted"] == 0
+    assert released.status_code == 200 and released.json()["held"] is False
     assert result.status_code == 200 and result.json()["deleted"] == 1
     assert own_after_prune.status_code == 200 and own_after_prune.json()["count"] == 0
     assert other.status_code == 200 and other.json()["count"] == 1

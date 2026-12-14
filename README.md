@@ -1,5 +1,9 @@
 # Grounded or Not
 
+### Tenant legal holds for impact reviews
+
+Place a hold with `grounded impact-review-hold sha256:<digest> --reason "..." --confirm`, list active holds with `grounded impact-review-holds`, and release a hold with `grounded impact-review-hold-release sha256:<digest> --reason "..." --confirm`. The dashboard offers the same controls. Hold routes require the dedicated `policy:retention` tenant scope. Active holds are scoped to the authenticated tenant and excluded from manual and scheduled retention. Placement and release record the review digest, reason, and authenticated credential ID in append-only audit events. Configure external audit export and backup retention through the deployment operator; the in-store audit log is not an independent audit service.
+
 Grounded or Not is a policy verification project for customer support AI. This repository contains an early CLI, local API, dashboard, draft-policy tools, and experimental model diagnostics. The live verifier routes factual claims to review; only exact standalone greetings, empathy, and procedural phrases from a small allowlist are currently marked non-checkworthy. Repository and CLI code is licensed under Apache-2.0; optional model artifacts retain their documented upstream licenses. The production roadmap and release gates are in [BUILD_PLAN.md](BUILD_PLAN.md).
 
 ## Review the project in five minutes

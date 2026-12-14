@@ -28,6 +28,11 @@ export default function SnapshotDiff() {
   const [retentionConfirmation, setRetentionConfirmation] = useState('');
   const [retentionBusy, setRetentionBusy] = useState(false);
   const [retentionStatus, setRetentionStatus] = useState('');
+  const [holdDigest, setHoldDigest] = useState('');
+  const [holdReason, setHoldReason] = useState('');
+  const [holds, setHolds] = useState<Array<{ digest: string; reason: string; actor: string; occurred_at: string }>>([]);
+  const [holdBusy, setHoldBusy] = useState(false);
+  const [holdStatus, setHoldStatus] = useState('');
   const [error, setError] = useState('');
   const beforeRead = useRef(0);
   const afterRead = useRef(0);
@@ -132,6 +137,54 @@ export default function SnapshotDiff() {
     }
   }
 
+  async function refreshHolds() {
+    setHoldBusy(true); setHoldStatus('');
+    try {
+      const response = await apiFetch('/v1/impact-reviews/holds?limit=1000');
+      const body: unknown = await response.json();
+      if (!response.ok) throw new Error(apiErrorMessage(body, 'Could not load legal holds.'));
+      if (typeof body !== 'object' || body === null || !('holds' in body) || !Array.isArray(body.holds) ||
+          !('count' in body) || body.count !== body.holds.length || body.holds.length > 1000) {
+        throw new Error('The API returned an invalid legal hold list.');
+      }
+      const parsed = body.holds.map((item: unknown) => {
+        if (typeof item !== 'object' || item === null || !('digest' in item) || typeof item.digest !== 'string' ||
+            !/^sha256:[0-9a-f]{64}$/.test(item.digest) || !('reason' in item) || typeof item.reason !== 'string' ||
+            !('actor' in item) || typeof item.actor !== 'string' || !('occurred_at' in item) || typeof item.occurred_at !== 'string' ||
+            !('held' in item) || item.held !== true) throw new Error('The API returned an invalid legal hold.');
+        return { digest: item.digest, reason: item.reason, actor: item.actor, occurred_at: item.occurred_at };
+      });
+      setHolds(parsed);
+    } catch (cause) {
+      setHoldStatus(cause instanceof Error ? cause.message : 'Unable to load legal holds.');
+    } finally { setHoldBusy(false); }
+  }
+
+  async function mutateHold(event?: React.FormEvent, release = false) {
+    event?.preventDefault();
+    if (!/^sha256:[0-9a-f]{64}$/.test(holdDigest) || !holdReason.trim()) return;
+    setHoldBusy(true); setHoldStatus('');
+    try {
+      const response = await apiFetch(release
+        ? `/v1/impact-reviews/holds/${encodeURIComponent(holdDigest)}/release`
+        : '/v1/impact-reviews/holds', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(release ? { reason: holdReason } : { digest: holdDigest, reason: holdReason }),
+      });
+      const body: unknown = await response.json();
+      if (!response.ok) throw new Error(apiErrorMessage(body, 'Could not update the legal hold.'));
+      if (typeof body !== 'object' || body === null || !('digest' in body) || body.digest !== holdDigest ||
+          !('held' in body) || body.held !== !release || !('changed' in body) || typeof body.changed !== 'boolean') {
+        throw new Error('The API returned an invalid legal hold receipt.');
+      }
+      setHoldStatus(release ? 'Legal hold released and audited.' : 'Legal hold placed and audited.');
+      setHoldReason('');
+      await refreshHolds();
+    } catch (cause) {
+      setHoldStatus(cause instanceof Error ? cause.message : 'Unable to update the legal hold.');
+    } finally { setHoldBusy(false); }
+  }
+
   return <section className="card explorer"><p className="eyebrow">POLICY STUDIO · DRAFT</p><h2>Compare snapshots</h2>
     <p className="sub">Compare document identity, source metadata, and extracted paragraph text in two draft snapshots.</p>
     <div className="explorer-grid"><form onSubmit={compare}>
@@ -173,6 +226,22 @@ export default function SnapshotDiff() {
       {retentionStatus && <p aria-live="polite" role="status">{retentionStatus}</p>}
       <p className="sub">Requires tenant credentials with <code>policy:prepare</code>. Each request removes at most 10,000 records. Audit events remain in the database; configure protected backups and external audit export separately.</p>
     </form>
+    <section className="evidence" aria-labelledby="impact-holds-title">
+      <span id="impact-holds-title">TENANT LEGAL HOLDS</span>
+      <p>Place a hold to exclude a candidate dependency record from manual and scheduled retention. Placement and release record the authenticated credential ID and reason in an append only audit log.</p>
+      <form onSubmit={event => mutateHold(event)}>
+        <label htmlFor="impact-hold-digest">REVIEW SHA-256 DIGEST</label>
+        <input id="impact-hold-digest" value={holdDigest} onChange={event => setHoldDigest(event.target.value)} pattern="sha256:[0-9a-f]{64}" required />
+        <label htmlFor="impact-hold-reason">REASON</label>
+        <input id="impact-hold-reason" value={holdReason} onChange={event => setHoldReason(event.target.value)} maxLength={500} required />
+        <button type="submit" disabled={holdBusy || !/^sha256:[0-9a-f]{64}$/.test(holdDigest) || !holdReason.trim()}>Place legal hold</button>
+        <button type="button" disabled={holdBusy || !/^sha256:[0-9a-f]{64}$/.test(holdDigest) || !holdReason.trim()} onClick={() => void mutateHold(undefined, true)}>Release legal hold</button>
+      </form>
+      <button type="button" disabled={holdBusy} onClick={() => void refreshHolds()}>{holdBusy ? 'Loading…' : 'Refresh active holds'}</button>
+      {holdStatus && <p aria-live="polite" role="status">{holdStatus}</p>}
+      {holds.map(hold => <details key={hold.digest}><summary>{hold.digest} · {hold.actor}</summary><p>{hold.reason}</p><p className="sub">Placed {hold.occurred_at}</p></details>)}
+      <p className="sub">Requires tenant credentials with <code>policy:retention</code>.</p>
+    </section>
     <p className="disclaimer">Edited text appears as an addition and a removal. Candidate impact checks compare captured clause, rule, and signed phrase binding dependencies; coverage and semantic equivalence remain unverified.</p>
   </section>;
 }

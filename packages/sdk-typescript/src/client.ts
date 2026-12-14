@@ -47,6 +47,30 @@ export interface GroundedImpactReviewDelete {
   audit_recorded: boolean;
 }
 
+export interface GroundedImpactReviewHold {
+  digest: `sha256:${string}`;
+  held: true;
+  reason: string;
+  actor: string;
+  occurred_at: string;
+}
+
+export interface GroundedImpactReviewHoldReceipt {
+  schema_version: '0.1';
+  digest: `sha256:${string}`;
+  held: boolean;
+  reason: string;
+  actor: string;
+  occurred_at: string;
+  changed: boolean;
+}
+
+export interface GroundedImpactReviewHoldList {
+  schema_version: '0.1';
+  holds: GroundedImpactReviewHold[];
+  count: number;
+}
+
 export class GroundedAPIError extends Error {
   readonly statusCode: number;
   readonly detail: unknown;
@@ -494,6 +518,62 @@ export class GroundedClient {
       throw new GroundedProtocolError('Impact review retention response does not match its contract');
     }
     return body as unknown as GroundedImpactReviewDelete;
+  }
+
+  async listImpactReviewHolds(
+    limit = 100, offset = 0, options: RequestOptions = {},
+  ): Promise<GroundedImpactReviewHoldList> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000 || !Number.isInteger(offset) || offset < 0 || offset > 1_000_000) {
+      throw new GroundedContractError('limit or offset is outside the supported range');
+    }
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    const body = asRecord(await this.send(`/v1/impact-reviews/holds?${query}`, undefined, options), 'Impact review hold list');
+    if (body.schema_version !== '0.1' || !Array.isArray(body.holds) || body.holds.length > limit ||
+      typeof body.count !== 'number' || !Number.isInteger(body.count) || body.count !== body.holds.length) {
+      throw new GroundedProtocolError('Impact review hold list does not match its contract');
+    }
+    const holds = body.holds.map((value: unknown) => {
+      const item = asRecord(value, 'Impact review hold');
+      if (typeof item.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(item.digest) || item.held !== true ||
+        typeof item.reason !== 'string' || item.reason.length < 1 || item.reason.length > 500 ||
+        typeof item.actor !== 'string' || item.actor.length < 1 || item.actor.length > 128 || typeof item.occurred_at !== 'string') {
+        throw new GroundedProtocolError('Impact review hold does not match its contract');
+      }
+      return item as unknown as GroundedImpactReviewHold;
+    });
+    return { schema_version: '0.1', holds, count: holds.length };
+  }
+
+  async placeImpactReviewHold(
+    digest: string, reason: string, options: RequestOptions = {},
+  ): Promise<GroundedImpactReviewHoldReceipt> {
+    return this.mutateImpactReviewHold(digest, reason, false, options);
+  }
+
+  async releaseImpactReviewHold(
+    digest: string, reason: string, options: RequestOptions = {},
+  ): Promise<GroundedImpactReviewHoldReceipt> {
+    return this.mutateImpactReviewHold(digest, reason, true, options);
+  }
+
+  private async mutateImpactReviewHold(
+    digest: string, reason: string, release: boolean, options: RequestOptions,
+  ): Promise<GroundedImpactReviewHoldReceipt> {
+    if (typeof digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(digest)) {
+      throw new GroundedContractError('digest must be a lowercase SHA-256 digest');
+    }
+    if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 500) {
+      throw new GroundedContractError('reason must contain 1–500 non-whitespace characters');
+    }
+    const path = release ? `/v1/impact-reviews/holds/${encodeURIComponent(digest)}/release` : '/v1/impact-reviews/holds';
+    const body = asRecord(await this.send(path, release ? { reason: reason.trim() } : { digest, reason: reason.trim() }, options),
+      'Impact review hold receipt');
+    if (body.schema_version !== '0.1' || body.digest !== digest || body.held !== !release ||
+      typeof body.reason !== 'string' || typeof body.actor !== 'string' || typeof body.occurred_at !== 'string' ||
+      typeof body.changed !== 'boolean') {
+      throw new GroundedProtocolError('Impact review hold receipt does not match its contract');
+    }
+    return body as unknown as GroundedImpactReviewHoldReceipt;
   }
 
   async compareReviews(

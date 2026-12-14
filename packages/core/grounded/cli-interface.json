@@ -431,6 +431,201 @@
       }
     },
     {
+      "name": "impact-review-holds",
+      "help": "List active tenant legal holds for candidate impact-review records.",
+      "parameters": [
+        {
+          "name": "limit",
+          "kind": "option",
+          "flags": [
+            "--limit"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "default": 100
+        },
+        {
+          "name": "offset",
+          "kind": "option",
+          "flags": [
+            "--offset"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "default": 0
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "impact-review-hold",
+      "help": "Place a tenant-scoped legal hold on one stored review.",
+      "parameters": [
+        {
+          "name": "digest",
+          "kind": "argument",
+          "flags": [
+            "digest"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "The sha256 digest returned when the review was stored.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "kind": "option",
+          "flags": [
+            "--reason"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Required audit reason for placing the hold.",
+          "default": null
+        },
+        {
+          "name": "confirm",
+          "kind": "option",
+          "flags": [
+            "--confirm"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Confirm legal retention of this review record.",
+          "default": false
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "impact-review-hold-release",
+      "help": "Release a tenant-scoped legal hold with an audit event.",
+      "parameters": [
+        {
+          "name": "digest",
+          "kind": "argument",
+          "flags": [
+            "digest"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "The sha256 digest whose legal hold should be released.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "kind": "option",
+          "flags": [
+            "--reason"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Required audit reason for releasing the hold.",
+          "default": null
+        },
+        {
+          "name": "confirm",
+          "kind": "option",
+          "flags": [
+            "--confirm"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Confirm that retention may remove this review.",
+          "default": false
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
       "name": "sample",
       "help": "Print the example clearance-item report as JSON.",
       "parameters": [],
