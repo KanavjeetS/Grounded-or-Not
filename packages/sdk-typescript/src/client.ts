@@ -8,12 +8,14 @@ import actionAnalysisResponseSchema from './contracts/action-analysis-response.s
 import policyTestRunSchema from './contracts/policy-test-run.schema.json' with { type: 'json' };
 import policyTestsRunRequestSchema from './contracts/policy-tests-run-request.schema.json' with { type: 'json' };
 import evaluationResponseSchema from './contracts/evaluation-response.schema.json' with { type: 'json' };
+import impactReviewSchema from './contracts/impact-review.schema.json' with { type: 'json' };
 import type { GroundedVerificationRequest } from './contracts/request.generated.js';
 import type { GroundedVerificationReport } from './contracts/report.generated.js';
 import type { GroundedDraftActionAnalysisRequest } from './contracts/action-analysis-request.generated.js';
 import type { GroundedDraftActionAnalysisResponse as ActionAnalysisResponse } from './contracts/action-analysis-response.generated.js';
 import type { ReviewedStructuredPolicyTestRun } from './contracts/policy-test-run.generated.js';
 import type { GroundedOrNotEvaluationResponse } from './contracts/evaluation-response.generated.js';
+import type { CandidatePolicyImpactDependencies } from './contracts/impact-review.generated.js';
 
 export type { GroundedVerificationRequest } from './contracts/request.generated.js';
 export type { GroundedVerificationReport } from './contracts/report.generated.js';
@@ -21,6 +23,22 @@ export type GroundedActionAnalysisRequest = GroundedDraftActionAnalysisRequest;
 export type GroundedActionAnalysisResponse = ActionAnalysisResponse;
 export type GroundedPolicyTestRun = ReviewedStructuredPolicyTestRun;
 export type { GroundedOrNotEvaluationResponse } from './contracts/evaluation-response.generated.js';
+export type { CandidatePolicyImpactDependencies } from './contracts/impact-review.generated.js';
+
+export interface GroundedImpactReviewReceipt {
+  schema_version: '0.1';
+  snapshot_id: string;
+  digest: `sha256:${string}`;
+  inserted: boolean;
+}
+
+export interface GroundedImpactReviewList {
+  schema_version: '0.1';
+  snapshot_id: string;
+  reviews: CandidatePolicyImpactDependencies[];
+  count: number;
+  coverage_verified: false;
+}
 
 export class GroundedAPIError extends Error {
   readonly statusCode: number;
@@ -239,6 +257,7 @@ const validateActionAnalysisResponse: ValidateFunction = ajv.compile(actionAnaly
 const validatePolicyTestRun: ValidateFunction = ajv.compile(policyTestRunSchema);
 const validatePolicyTestsRunRequest: ValidateFunction = ajv.compile(policyTestsRunRequestSchema);
 const validateEvaluationResponse: ValidateFunction = ajv.compile(evaluationResponseSchema);
+const validateImpactReview: ValidateFunction = ajv.compile(impactReviewSchema);
 
 function contractError(label: string, validate: ValidateFunction): GroundedContractError {
   const first = validate.errors?.[0];
@@ -410,6 +429,42 @@ export class GroundedClient {
       ...(options.asOf === undefined ? {} : { as_of: options.asOf }),
     };
     return asRecord(await this.send('/v1/snapshot-review', body, options), 'Snapshot review response');
+  }
+
+  async saveImpactReview(
+    review: CandidatePolicyImpactDependencies,
+    options: RequestOptions = {},
+  ): Promise<GroundedImpactReviewReceipt> {
+    if (!validateImpactReview(review)) throw contractError('Impact review', validateImpactReview);
+    if (!hasUniqueImpactReviewClaimIds(review)) throw new GroundedContractError('Impact review contains duplicate claim IDs');
+    const projected = projectImpactReview(review);
+    const body = asRecord(await this.send('/v1/impact-reviews', { review: projected }, options), 'Impact review receipt');
+    if (body.schema_version !== '0.1' || body.snapshot_id !== review.snapshot_id ||
+      typeof body.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(body.digest) || typeof body.inserted !== 'boolean') {
+      throw new GroundedProtocolError('Impact review receipt does not match its contract');
+    }
+    return body as unknown as GroundedImpactReviewReceipt;
+  }
+
+  async listImpactReviews(snapshotId: string, options: RequestOptions = {}): Promise<GroundedImpactReviewList> {
+    if (typeof snapshotId !== 'string' || snapshotId.length < 1 || snapshotId.length > 200) {
+      throw new GroundedContractError('snapshotId must contain 1–200 characters');
+    }
+    const body = asRecord(await this.send(`/v1/impact-reviews?snapshot_id=${encodeURIComponent(snapshotId)}`, undefined, options),
+      'Impact review list');
+    if (body.schema_version !== '0.1' || body.snapshot_id !== snapshotId || body.coverage_verified !== false ||
+      !Array.isArray(body.reviews) || typeof body.count !== 'number' || !Number.isInteger(body.count) ||
+      body.count !== body.reviews.length || body.reviews.length > 1000) {
+      throw new GroundedProtocolError('Impact review list does not match its contract');
+    }
+    const reviews = body.reviews.map((item: unknown, index: number) => {
+      if (!validateImpactReview(item)) throw contractError(`Impact review ${index}`, validateImpactReview);
+      if (!hasUniqueImpactReviewClaimIds(item)) throw new GroundedProtocolError(`Impact review ${index} contains duplicate claim IDs`);
+      const projected = projectImpactReview(item as CandidatePolicyImpactDependencies);
+      if (projected.snapshot_id !== snapshotId) throw new GroundedProtocolError('Impact review list contains a different snapshot identity');
+      return projected;
+    });
+    return { ...body, reviews } as unknown as GroundedImpactReviewList;
   }
 
   async compareReviews(
@@ -973,6 +1028,21 @@ function asRecord(value: unknown, label: string): Record<string, unknown> {
     throw new GroundedProtocolError(`${label} must be a JSON object`);
   }
   return value as Record<string, unknown>;
+}
+
+function projectImpactReview(value: CandidatePolicyImpactDependencies): CandidatePolicyImpactDependencies {
+  return {
+    ...(value.schema_version === undefined ? {} : { schema_version: value.schema_version }),
+    snapshot_id: value.snapshot_id,
+    ...(value.diagnostics_truncated === undefined ? {} : { diagnostics_truncated: value.diagnostics_truncated }),
+    dependencies: value.dependencies,
+  };
+}
+
+function hasUniqueImpactReviewClaimIds(value: unknown): boolean {
+  const review = value as CandidatePolicyImpactDependencies;
+  const claimIds = review.dependencies.claims.map(item => (item as { claim_id: string }).claim_id);
+  return new Set(claimIds).size === claimIds.length;
 }
 
 function validateBatchId(batchId: string): string {

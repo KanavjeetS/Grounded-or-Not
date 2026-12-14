@@ -27,6 +27,7 @@ from .contracts import (
     validate_action_analysis_response,
     validate_report,
 )
+from .impact_contract import validate_impact_review
 
 
 @lru_cache(maxsize=1)
@@ -524,6 +525,40 @@ def _policy_store_object(value: Mapping[str, Any], name: str) -> dict[str, Any]:
     return dict(value)
 
 
+def _impact_review_projection(value: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate a candidate artifact and retain only fields accepted by the store."""
+    review = validate_impact_review(dict(value))
+    return {key: review[key] for key in ("schema_version", "snapshot_id", "diagnostics_truncated", "dependencies")
+            if key in review}
+
+
+def _parse_impact_review_receipt(response: Any, snapshot_id: str) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/impact-reviews")
+    if (result.get("schema_version") != "0.1" or result.get("snapshot_id") != snapshot_id
+            or not isinstance(result.get("digest"), str)
+            or fullmatch(r"sha256:[0-9a-f]{64}", result["digest"]) is None
+            or type(result.get("inserted")) is not bool):
+        raise GroundedProtocolError("Impact review receipt does not match its contract")
+    return result
+
+
+def _parse_impact_review_list(response: Any, snapshot_id: str) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/impact-reviews")
+    reviews = result.get("reviews")
+    if (result.get("schema_version") != "0.1" or result.get("snapshot_id") != snapshot_id
+            or type(result.get("count")) is not int or not isinstance(reviews, list)
+            or result["count"] != len(reviews) or len(reviews) > 1000
+            or result.get("coverage_verified") is not False):
+        raise GroundedProtocolError("Impact review list does not match its contract")
+    try:
+        validated = [_impact_review_projection(review) for review in reviews]
+    except (ValueError, TypeError) as error:
+        raise GroundedProtocolError("Impact review list contains an invalid artifact") from error
+    if any(review["snapshot_id"] != snapshot_id for review in validated):
+        raise GroundedProtocolError("Impact review list contains a different snapshot identity")
+    return {**result, "reviews": validated}
+
+
 def _idempotency_headers(value: str | None) -> dict[str, str]:
     if value is None:
         return {}
@@ -695,6 +730,25 @@ class GroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/snapshot-review")
+
+    def save_impact_review(self, review: Mapping[str, Any]) -> dict[str, Any]:
+        """Persist candidate-only dependencies for later diffs in this API tenant."""
+        payload = _impact_review_projection(review)
+        try:
+            response = self._http.post("v1/impact-reviews", json={"review": payload})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_review_receipt(response, payload["snapshot_id"])
+
+    def list_impact_reviews(self, snapshot_id: str) -> dict[str, Any]:
+        """Load tenant-scoped candidate dependencies for one snapshot identity."""
+        if not isinstance(snapshot_id, str) or not 1 <= len(snapshot_id) <= 200:
+            raise ValueError("snapshot_id must contain 1–200 characters.")
+        try:
+            response = self._http.get("v1/impact-reviews", params={"snapshot_id": snapshot_id})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_review_list(response, snapshot_id)
 
     def compare_reviews(self, left: Mapping[str, Any], right: Mapping[str, Any]) -> dict[str, Any]:
         """Compare two supplied reviewer artifacts; reviewer identity is not authenticated."""
@@ -1193,6 +1247,25 @@ class AsyncGroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/snapshot-review")
+
+    async def save_impact_review(self, review: Mapping[str, Any]) -> dict[str, Any]:
+        """Persist candidate-only dependencies for later diffs in this API tenant."""
+        payload = _impact_review_projection(review)
+        try:
+            response = await self._http.post("v1/impact-reviews", json={"review": payload})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_review_receipt(response, payload["snapshot_id"])
+
+    async def list_impact_reviews(self, snapshot_id: str) -> dict[str, Any]:
+        """Load tenant-scoped candidate dependencies for one snapshot identity."""
+        if not isinstance(snapshot_id, str) or not 1 <= len(snapshot_id) <= 200:
+            raise ValueError("snapshot_id must contain 1–200 characters.")
+        try:
+            response = await self._http.get("v1/impact-reviews", params={"snapshot_id": snapshot_id})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_review_list(response, snapshot_id)
 
     async def compare_reviews(self, left: Mapping[str, Any], right: Mapping[str, Any]) -> dict[str, Any]:
         """Compare two supplied reviewer artifacts; reviewer identity is not authenticated."""
