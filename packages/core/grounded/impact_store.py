@@ -15,6 +15,8 @@ _SCHEMA_VERSION = 1
 _MAX_REVIEWS = 1000
 _MAX_REVIEW_BYTES = 2_000_000
 _MAX_LOADED_BYTES = 8_000_000
+_MAX_STORED_REVIEWS = 100_000
+_MAX_STORED_BYTES = 256_000_000
 
 
 def _canonical_review(review: dict[str, Any]) -> tuple[str, str]:
@@ -83,6 +85,17 @@ def store_impact_review(database: Path, review: object) -> dict[str, Any]:
         with sqlite3.connect(path, timeout=30) as connection:
             connection.execute("PRAGMA busy_timeout = 30000")
             _initialize(connection)
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute("SELECT 1 FROM impact_reviews WHERE digest = ?", (digest,)).fetchone()
+            if existing is not None:
+                return {"digest": digest, "snapshot_id": persisted["snapshot_id"], "inserted": False}
+            count, stored_bytes = connection.execute(
+                "SELECT COUNT(*), COALESCE(SUM(length(payload)), 0) FROM impact_reviews"
+            ).fetchone()
+            if count >= _MAX_STORED_REVIEWS:
+                raise RuntimeError("Impact review store reached its total record limit; refusing additional writes.")
+            if stored_bytes + len(payload.encode("utf-8")) > _MAX_STORED_BYTES:
+                raise RuntimeError("Impact review store reached its total payload limit; refusing additional writes.")
             inserted = connection.execute(
                 "INSERT OR IGNORE INTO impact_reviews(digest, snapshot_id, recorded_at, payload) VALUES(?, ?, ?, ?)",
                 (digest, persisted["snapshot_id"], recorded_at, payload),
