@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import stat
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -272,6 +273,7 @@ def test_cli_impact_review_prune_requires_confirmation_and_calls_bounded_api(mon
     invalid = runner.invoke(cli_module.app, ["impact-review-prune", "--before", "not-a-date", "--confirm"],
                             color=False)
 
-    assert denied.exit_code == 2 and "--confirm" in denied.output
+    plain_denied = re.sub(r"\x1b\[[0-9;]*m", "", denied.output)
+    assert denied.exit_code == 2 and "--confirm" in plain_denied
     assert result.exit_code == 0 and '"deleted": 2' in result.output
     assert invalid.exit_code == 2 and "ISO 8601" in invalid.output
