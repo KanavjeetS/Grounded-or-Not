@@ -56,8 +56,8 @@ spec:
                     page=0
                     while [ "$page" -lt "$MAX_PAGES" ]; do
                       case "$audit_kind" in
-                        hold) report="$(grounded impact-review-hold-audit --limit "$PAGE_LIMIT" --offset "$offset" --s3-prefix "${S3_PREFIX%/}/hold" --base-url "$GROUNDED_API_URL")" ;;
-                        retention) report="$(grounded impact-review-retention-audit --limit "$PAGE_LIMIT" --offset "$offset" --s3-prefix "${S3_PREFIX%/}/retention" --base-url "$GROUNDED_API_URL")" ;;
+                        hold) report="$(grounded impact-review-hold-audit --limit "$PAGE_LIMIT" --offset "$offset" --expected-tenant-id "$EXPECTED_TENANT_ID" --s3-prefix "${S3_PREFIX%/}/hold" --base-url "$GROUNDED_API_URL")" ;;
+                        retention) report="$(grounded impact-review-retention-audit --limit "$PAGE_LIMIT" --offset "$offset" --expected-tenant-id "$EXPECTED_TENANT_ID" --s3-prefix "${S3_PREFIX%/}/retention" --base-url "$GROUNDED_API_URL")" ;;
                         *) echo "Unknown audit kind" >&2; return 2 ;;
                       esac
                       count="$(printf '%s' "$report" | python -c 'import json,sys; print(json.load(sys.stdin)["count"])')"
@@ -90,6 +90,8 @@ spec:
                   value: {{ default $root.Values.api.impactReviews.auditExport.maxPagesPerRun .maxPagesPerRun | quote }}
                 - name: S3_PREFIX
                   value: {{ .s3Prefix | quote }}
+                - name: EXPECTED_TENANT_ID
+                  value: {{ .tenantId | quote }}
                 - name: PYTHONDONTWRITEBYTECODE
                   value: "1"
                 - name: PYTHONUNBUFFERED

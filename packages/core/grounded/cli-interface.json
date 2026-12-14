@@ -1,5 +1,5 @@
 {
-  "spec_version": "1.12.0",
+  "spec_version": "1.13.0",
   "program": "grounded",
   "global_parameters": [
     {
@@ -532,6 +532,20 @@
           "default": 0
         },
         {
+          "name": "expected_tenant_id",
+          "kind": "option",
+          "flags": [
+            "--expected-tenant-id"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Fail if the credential belongs to another tenant.",
+          "default": null
+        },
+        {
           "name": "out",
           "kind": "option",
           "flags": [
@@ -628,6 +642,20 @@
             "maximum": 1000000
           },
           "default": 0
+        },
+        {
+          "name": "expected_tenant_id",
+          "kind": "option",
+          "flags": [
+            "--expected-tenant-id"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Fail if the credential belongs to another tenant.",
+          "default": null
         },
         {
           "name": "out",

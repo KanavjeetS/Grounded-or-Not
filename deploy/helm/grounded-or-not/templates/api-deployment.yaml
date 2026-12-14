@@ -125,7 +125,7 @@
 {{- $auditTenantNames := dict -}}
 {{- $chartRoot := . -}}
 {{- range $auditExportTenants -}}
-{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .name)) (gt (len .name) 30) (empty .schedule) (empty .tokenSecretName) (gt (len .tokenSecretName) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .tokenSecretName)) (empty .s3Prefix) -}}{{- fail "each api.impactReviews.auditExport.tenants entry requires a unique DNS-label name (max 30 chars), cron schedule, tokenSecretName, and s3Prefix" -}}{{- end -}}
+{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .name)) (gt (len .name) 30) (empty .schedule) (empty .tokenSecretName) (gt (len .tokenSecretName) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .tokenSecretName)) (empty .tenantId) (not (regexMatch "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" .tenantId)) (empty .s3Prefix) -}}{{- fail "each api.impactReviews.auditExport.tenants entry requires a unique DNS-label name (max 30 chars), tenantId, cron schedule, tokenSecretName, and s3Prefix" -}}{{- end -}}
 {{- if and .tokenSecretKey (not (regexMatch "^[A-Za-z0-9._-]{1,253}$" .tokenSecretKey)) -}}{{- fail "audit export tokenSecretKey must be a valid Kubernetes Secret key" -}}{{- end -}}
 {{- if hasKey $auditTenantNames .name -}}{{- fail "api.impactReviews.auditExport.tenants names must be unique" -}}{{- end -}}
 {{- $_ := set $auditTenantNames .name true -}}

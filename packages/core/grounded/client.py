@@ -680,6 +680,24 @@ class GroundedClient:
             transport=transport,
         )
 
+    def get_auth_identity(self) -> dict[str, Any]:
+        """Return the authenticated API identity for routing and audit attribution."""
+        try:
+            response = self._http.get("v1/auth/identity")
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        result = _parse_object_response(response, "/v1/auth/identity")
+        if (result.get("schema_version") != "0.1" or not isinstance(result.get("tenant_id"), str)
+                or fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", result["tenant_id"]) is None
+                or type(result.get("tenant_scoped")) is not bool
+                or result.get("auth_mode") not in {"local", "shared_key", "tenant_key", "oidc"}
+                or not isinstance(result.get("key_id"), str) or not isinstance(result.get("scopes"), list)
+                or any(not isinstance(scope, str) for scope in result["scopes"])
+                or (result.get("expires_at") is not None and not isinstance(result.get("expires_at"), str))
+                or type(result.get("idempotency_enabled")) is not bool):
+            raise GroundedProtocolError("Authenticated API identity does not match its contract")
+        return result
+
     def verify(
         self, request: GroundedVerificationRequest | Mapping[str, Any]
     ) -> GroundedVerificationReport:
@@ -1320,6 +1338,24 @@ class AsyncGroundedClient:
             headers=dict(headers or {}),
             transport=transport,
         )
+
+    async def get_auth_identity(self) -> dict[str, Any]:
+        """Return the authenticated API identity for routing and audit attribution."""
+        try:
+            response = await self._http.get("v1/auth/identity")
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        result = _parse_object_response(response, "/v1/auth/identity")
+        if (result.get("schema_version") != "0.1" or not isinstance(result.get("tenant_id"), str)
+                or fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", result["tenant_id"]) is None
+                or type(result.get("tenant_scoped")) is not bool
+                or result.get("auth_mode") not in {"local", "shared_key", "tenant_key", "oidc"}
+                or not isinstance(result.get("key_id"), str) or not isinstance(result.get("scopes"), list)
+                or any(not isinstance(scope, str) for scope in result["scopes"])
+                or (result.get("expires_at") is not None and not isinstance(result.get("expires_at"), str))
+                or type(result.get("idempotency_enabled")) is not bool):
+            raise GroundedProtocolError("Authenticated API identity does not match its contract")
+        return result
 
     async def verify(
         self, request: GroundedVerificationRequest | Mapping[str, Any]

@@ -222,6 +222,7 @@ jobs:
             --set api.impactReviews.auditExport.s3.enabled=true \
             --set api.impactReviews.auditExport.s3.existingCredentialsSecret.name=audit-s3-credentials \
             --set api.impactReviews.auditExport.tenants[0].name=tenant-alpha \
+            --set api.impactReviews.auditExport.tenants[0].tenantId=tenant-alpha \
             --set api.impactReviews.auditExport.tenants[0].schedule='15 2 * * *' \
             --set api.impactReviews.auditExport.tenants[0].tokenSecretName=tenant-alpha-retention-token \
             --set api.impactReviews.auditExport.tenants[0].s3Prefix=s3://audit-bucket/tenant-alpha)"
@@ -233,6 +234,7 @@ jobs:
           if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
             --set api.tenantKeys.existingSecret.name=grounded-tenant-keys \
             --set api.impactReviews.auditExport.tenants[0].name=tenant-alpha \
+            --set api.impactReviews.auditExport.tenants[0].tenantId=tenant-alpha \
             --set api.impactReviews.auditExport.tenants[0].schedule='15 2 * * *' \
             --set api.impactReviews.auditExport.tenants[0].tokenSecretName=tenant-alpha-retention-token \
             --set api.impactReviews.auditExport.tenants[0].s3Prefix=s3://audit-bucket/tenant-alpha; then

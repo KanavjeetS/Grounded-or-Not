@@ -204,6 +204,7 @@ def list_impact_review_holds(
 def list_impact_review_hold_audit(
     limit: int = typer.Option(100, min=1, max=1000),
     offset: int = typer.Option(0, min=0, max=1_000_000),
+    expected_tenant_id: str | None = typer.Option(None, "--expected-tenant-id", help="Fail if the credential belongs to another tenant."),
     out: Path | None = typer.Option(None, "--out", help="Write this bounded event page to a new local JSON file."),
     s3_prefix: str | None = typer.Option(None, "--s3-prefix", help="Also export to an Object-Locked S3 prefix."),
     base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
@@ -211,9 +212,12 @@ def list_impact_review_hold_audit(
     """Inspect hold events or export a bounded page to local JSON and Object-Locked S3."""
     def list_events() -> dict[str, Any]:
         with _batch_client(base_url) as client:
+            identity = client.get_auth_identity()
+            if expected_tenant_id is not None and identity["tenant_id"] != expected_tenant_id:
+                raise ValueError("Authenticated tenant does not match --expected-tenant-id.")
             result = client.list_impact_review_hold_audit(limit=limit, offset=offset)
-        export = {"schema_version": "0.1", "offset": offset, "limit": limit,
-                  "events": result["events"], "count": result["count"]}
+        export = {"schema_version": "0.2", "offset": offset, "limit": limit,
+                  "tenant_id": identity["tenant_id"], "events": result["events"], "count": result["count"]}
         payload = (json.dumps(export, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
         remote_uri = None
         if out is not None:
@@ -229,6 +233,7 @@ def list_impact_review_hold_audit(
 def list_impact_review_retention_audit(
     limit: int = typer.Option(100, min=1, max=1000),
     offset: int = typer.Option(0, min=0, max=1_000_000),
+    expected_tenant_id: str | None = typer.Option(None, "--expected-tenant-id", help="Fail if the credential belongs to another tenant."),
     out: Path | None = typer.Option(None, "--out", help="Write this bounded deletion page to a new local JSON file."),
     s3_prefix: str | None = typer.Option(None, "--s3-prefix", help="Also export to an Object-Locked S3 prefix."),
     base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
@@ -236,9 +241,12 @@ def list_impact_review_retention_audit(
     """Inspect or export a bounded page of tenant impact-review deletion events."""
     def list_events() -> dict[str, Any]:
         with _batch_client(base_url) as client:
+            identity = client.get_auth_identity()
+            if expected_tenant_id is not None and identity["tenant_id"] != expected_tenant_id:
+                raise ValueError("Authenticated tenant does not match --expected-tenant-id.")
             result = client.list_impact_review_retention_audit(limit=limit, offset=offset)
-        export = {"schema_version": "0.1", "offset": offset, "limit": limit,
-                  "events": result["events"], "count": result["count"]}
+        export = {"schema_version": "0.2", "offset": offset, "limit": limit,
+                  "tenant_id": identity["tenant_id"], "events": result["events"], "count": result["count"]}
         payload = (json.dumps(export, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
         remote_uri = None
         if out is not None:
