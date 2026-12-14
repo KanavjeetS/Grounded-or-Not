@@ -258,9 +258,31 @@ def _resolved_required_mentions(
         binding_id = binding_info.get("binding_id") if isinstance(binding_info, dict) else None
         binding = bindings_by_id.get(binding_id)
         registry = binding.get("registry") if isinstance(binding, dict) else None
-        if not isinstance(registry, dict):
+        claim = binding.get("claim") if isinstance(binding, dict) else None
+        if not isinstance(registry, dict) or not isinstance(claim, dict):
             return [], False
-        for mention in registry.get("must_mention", []):
+        mentions = registry.get("must_mention", [])
+        if not isinstance(mentions, list):
+            return [], False
+        registered_rule_ids = {mention.get("rule_id") for mention in mentions if isinstance(mention, dict)}
+        scope = (claim.get("subject"), claim.get("action"), claim.get("object"))
+        for rule in rules:
+            if (not isinstance(rule, dict) or rule.get("kind") != "OBLIGATION"
+                    or (rule.get("subject"), rule.get("action"), rule.get("object")) != scope):
+                continue
+            try:
+                active = is_effective(rule, when)
+                metadata = source_metadata(rule, snapshot, when)
+            except (KeyError, TypeError, ValueError):
+                return [], False
+            if not active or (metadata is not None and metadata.get("status") == "OUTSIDE_EFFECTIVE_PERIOD"):
+                continue
+            if (rule.get("conditions") or rule.get("applies_to", {}) or rule.get("exceptions")
+                    or rule.get("overridden_by") or not isinstance(rule.get("source"), list)
+                    or len(rule["source"]) != 1 or rule.get("rule_id") not in registered_rule_ids
+                    or (metadata is not None and metadata.get("status") != "ACTIVE")):
+                return [], False
+        for mention in mentions:
             if not isinstance(mention, dict):
                 return [], False
             rule = rules_by_id.get(mention.get("rule_id"))

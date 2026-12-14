@@ -20,7 +20,8 @@ from grounded.policy_store import (
     activate_publication, export_policy_store, install_publication, inspect_policy_store,
     resolve_publication_at, restore_policy_store, verify_policy_store_backup,
 )
-from grounded.active_policy import replay_resolved_publication, verify_active_publication
+from grounded.active_policy import _resolved_required_mentions, replay_resolved_publication, verify_active_publication
+from grounded.claim_binding import validate_claim_binding_references
 from grounded.contracts import ActiveGuardrailResponse
 from grounded.guardrail import decide_delivery
 from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
@@ -398,6 +399,73 @@ def test_signed_required_facts_are_reported_with_their_source(signed_policy_case
     cli_report = json.loads(cli_result.stdout)["report"]
     assert cli_report["missing_required_facts"] == result["report"]["missing_required_facts"]
     assert cli_report["provenance"]["report_hash"] == result["report"]["provenance"]["report_hash"]
+
+
+def test_claim_binding_requires_same_scope_unconditional_obligations(signed_policy_case):
+    snapshot, rules, _, _, _ = signed_policy_case
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    binding = json.loads((base / "answer-30-bindings.json").read_text(encoding="utf-8"))[0]
+    rules["claim_bindings"] = [{
+        "binding_id": "refunds/return-window-30-days-v1",
+        "phrase": (base / "answer-30-days.txt").read_text(encoding="utf-8"),
+        "claim": binding["claim"], "registry": binding["registry"],
+        "review": {"status": "approved", "by": ["reviewer-a", "reviewer-b"]},
+    }]
+    rules["rules"].append({
+        "rule_id": "refunds/R-4.4", "kind": "OBLIGATION", "subject": "customer",
+        "action": "receive_refund", "object": "item", "applies_to": {}, "conditions": [],
+        "exceptions": [], "overridden_by": [], "materiality": "procedure",
+        "source": [{"clause": snapshot["clauses"][0]["clause_id"], "chars": snapshot["clauses"][0]["chars"]}],
+        "review": {"status": "approved", "by": ["reviewer-a", "reviewer-b"]},
+    })
+
+    errors = validate_claim_binding_references(rules)
+
+    assert any("unconditional obligation 'refunds/R-4.4'" in error and "must be registered" in error
+               for error in errors)
+
+
+def test_legacy_or_conditional_required_obligations_keep_registry_unverified():
+    reviewers = ["reviewer-a", "reviewer-b"]
+    rule = {
+        "rule_id": "refunds/R-4.4", "kind": "OBLIGATION", "subject": "customer",
+        "action": "receive_refund", "object": "item", "conditions": [], "applies_to": {},
+        "exceptions": [], "overridden_by": [], "source": [{"clause": "clause-1", "chars": [0, 10]}],
+        "materiality": "procedure", "review": {"status": "approved", "by": reviewers},
+    }
+    binding = {
+        "binding_id": "binding-1", "claim": {"subject": "customer", "action": "receive_refund", "object": "item"},
+        "registry": {"conditions": [], "exception_ids": []},
+    }
+    resolved = {
+        "resolved_at": "2099-12-31T23:59:59Z",
+        "publication": {
+            "snapshot": {
+                "clauses": [{"clause_id": "clause-1", "document_id": "refunds.txt"}],
+                "documents": [{"document_id": "refunds.txt"}],
+            },
+            "rules": {
+                "rules": [rule], "claim_bindings": [binding],
+                "source_coverage_reviews": [{
+                    "clause_id": "clause-1", "disposition": "GOVERNING", "rule_ids": [rule["rule_id"]],
+                    "review": {"status": "approved", "by": reviewers},
+                }],
+            },
+            "approvals": [{"reviewer_id": reviewer} for reviewer in reviewers],
+        },
+    }
+    diagnostics = [{"binding": {"binding_id": binding["binding_id"]}}]
+
+    assert _resolved_required_mentions(resolved, diagnostics) == ([], False)
+
+    binding["registry"]["must_mention"] = [{
+        "id": "return-details", "rule_id": rule["rule_id"], "fact": "Return details",
+        "phrases": ["return details"],
+    }]
+    assert _resolved_required_mentions(resolved, diagnostics)[1] is True
+
+    rule["conditions"] = [{"var": "days_since_delivery", "op": "<=", "value": 14}]
+    assert _resolved_required_mentions(resolved, diagnostics) == ([], False)
 
 
 def test_phrase_binding_requires_every_publication_signer(signed_policy_case):

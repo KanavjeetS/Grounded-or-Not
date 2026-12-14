@@ -109,6 +109,16 @@ def validate_claim_binding_references(rule_set: dict[str, Any]) -> list[str]:
                 errors.append(f"{location}: required mention ID {mention_id!r} has inconsistent definitions across bindings.")
             mention_definitions[mention_id] = definition
 
+        registered_rule_ids = {mention["rule_id"] for mention in registry.get("must_mention", [])}
+        for rule_id, rule in relevant.items():
+            if (rule["kind"] == "OBLIGATION" and not rule["conditions"]
+                    and not rule.get("applies_to", {}) and not rule["exceptions"]
+                    and not rule["overridden_by"] and len(rule["source"]) == 1
+                    and rule_id not in registered_rule_ids):
+                errors.append(
+                    f"{location}: unconditional obligation {rule_id!r} in the claim scope must be registered in must_mention."
+                )
+
         for alternative in registry.get("alternatives", []):
             if not alternative.get("conditions") and not alternative.get("segments"):
                 errors.append(f"{location}: each required-fact alternative must contain a condition or segment reference.")
