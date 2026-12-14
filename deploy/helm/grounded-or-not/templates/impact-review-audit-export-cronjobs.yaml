@@ -1,0 +1,146 @@
+{{- $root := . -}}
+{{- range .Values.api.impactReviews.auditExport.tenants }}
+{{- $suffix := printf "%s/%s/audit-export" $root.Release.Name .name | sha256sum | trunc 8 -}}
+{{- $jobName := printf "%s-ira-%s" (include "grounded-or-not.fullname" $root | trunc 47 | trimSuffix "-") $suffix -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $jobName }}
+  labels:
+    {{- include "grounded-or-not.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: impact-review-audit-export
+    grounded-or-not/audit-schedule: {{ .name | quote }}
+spec:
+  schedule: {{ .schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            {{- include "grounded-or-not.selectorLabels" $root | nindent 12 }}
+            app.kubernetes.io/component: impact-review-audit-export
+            grounded-or-not/audit-schedule: {{ .name | quote }}
+        spec:
+          automountServiceAccountToken: {{ and $root.Values.api.impactReviews.auditExport.s3.enabled (not (empty $root.Values.api.impactReviews.auditExport.s3.serviceAccountName)) }}
+          serviceAccountName: {{ default "default" $root.Values.api.impactReviews.auditExport.s3.serviceAccountName | quote }}
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ $root.Values.api.securityContext.runAsUser }}
+            runAsGroup: {{ $root.Values.api.securityContext.runAsGroup }}
+            fsGroup: {{ $root.Values.api.securityContext.runAsGroup }}
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          {{- with $root.Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: export
+              image: {{ include "grounded-or-not.image" $root.Values.api.image | quote }}
+              imagePullPolicy: {{ $root.Values.api.image.pullPolicy }}
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  export_page() {
+                    audit_kind="$1"
+                    offset=0
+                    page=0
+                    while [ "$page" -lt "$MAX_PAGES" ]; do
+                      case "$audit_kind" in
+                        hold) report="$(grounded impact-review-hold-audit --limit "$PAGE_LIMIT" --offset "$offset" --s3-prefix "${S3_PREFIX%/}/hold" --base-url "$GROUNDED_API_URL")" ;;
+                        retention) report="$(grounded impact-review-retention-audit --limit "$PAGE_LIMIT" --offset "$offset" --s3-prefix "${S3_PREFIX%/}/retention" --base-url "$GROUNDED_API_URL")" ;;
+                        *) echo "Unknown audit kind" >&2; return 2 ;;
+                      esac
+                      count="$(printf '%s' "$report" | python -c 'import json,sys; print(json.load(sys.stdin)["count"])')"
+                      printf 'Exported %s audit page offset=%s count=%s\n' "$audit_kind" "$offset" "$count"
+                      [ "$count" -lt "$PAGE_LIMIT" ] && return 0
+                      offset=$((offset + count))
+                      page=$((page + 1))
+                    done
+                    echo "Audit export reached its page budget; more events may remain for the next run." >&2
+                    return 1
+                  }
+                  export_page hold
+                  export_page retention
+              env:
+                - name: GROUNDED_API_URL
+                  value: {{ printf "http://%s-api:%v/" (include "grounded-or-not.fullname" $root) $root.Values.api.port | quote }}
+                - name: GROUNDED_API_BEARER_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .tokenSecretName | quote }}
+                      key: {{ default "token" .tokenSecretKey | quote }}
+                      optional: false
+                - name: GROUNDED_BACKUP_S3_URI_PREFIX
+                  value: {{ .s3Prefix | quote }}
+                - name: GROUNDED_BACKUP_S3_REQUIRE_OBJECT_LOCK
+                  value: "true"
+                - name: PAGE_LIMIT
+                  value: {{ default $root.Values.api.impactReviews.auditExport.pageLimit .pageLimit | quote }}
+                - name: MAX_PAGES
+                  value: {{ default $root.Values.api.impactReviews.auditExport.maxPagesPerRun .maxPagesPerRun | quote }}
+                - name: S3_PREFIX
+                  value: {{ .s3Prefix | quote }}
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1"
+                - name: PYTHONUNBUFFERED
+                  value: "1"
+                - name: TMPDIR
+                  value: /tmp
+                {{- with $root.Values.api.impactReviews.auditExport.s3.endpointUrl }}
+                - name: GROUNDED_BACKUP_S3_ENDPOINT_URL
+                  value: {{ . | quote }}
+                {{- end }}
+                {{- with $root.Values.api.impactReviews.auditExport.s3.region }}
+                - name: GROUNDED_BACKUP_S3_REGION
+                  value: {{ . | quote }}
+                {{- end }}
+                {{- with $root.Values.api.impactReviews.auditExport.s3.existingCredentialsSecret.name }}
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ . | quote }}
+                      key: AWS_ACCESS_KEY_ID
+                      optional: false
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ . | quote }}
+                      key: AWS_SECRET_ACCESS_KEY
+                      optional: false
+                - name: AWS_SESSION_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ . | quote }}
+                      key: AWS_SESSION_TOKEN
+                      optional: true
+                {{- end }}
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: {{ $root.Values.api.securityContext.runAsUser }}
+                runAsGroup: {{ $root.Values.api.securityContext.runAsGroup }}
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                {{- toYaml $root.Values.api.impactReviews.auditExport.resources | nindent 16 }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                medium: Memory
+                sizeLimit: 64Mi
+---
+{{- end }}
