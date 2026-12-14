@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { parseJsonStrict } from './contracts/json';
 import { parseImpactReviews } from './contracts/impactReview';
-import { apiFetch } from './api';
+import { apiErrorMessage, apiFetch } from './api';
 
 type Clause = { clause: string; document: string; page?: number; source_path?: number[]; chars: [number, number]; text: string };
 type Diff = { documents: { document: string; status: string; before_metadata?: unknown; after_metadata?: unknown }[];
@@ -21,6 +21,7 @@ export default function SnapshotDiff() {
   const [beforeRules, setBeforeRules] = useState<object | null>(null);
   const [afterRules, setAfterRules] = useState<object | null>(null);
   const [impactReviews, setImpactReviews] = useState<object[] | null>(null);
+  const [loadSavedReviews, setLoadSavedReviews] = useState(false);
   const [result, setResult] = useState<Diff | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -51,9 +52,24 @@ export default function SnapshotDiff() {
     const current = ++requestId.current;
     setBusy(true); setError(''); setResult(null);
     try {
+      let reviews = impactReviews ?? [];
+      if (loadSavedReviews) {
+        const snapshotId = (before as { snapshot_id?: unknown }).snapshot_id;
+        if (typeof snapshotId !== 'string' || snapshotId.length === 0) throw new Error('The before snapshot must include a snapshot_id to load saved reviews.');
+        const savedResponse = await apiFetch(`/v1/impact-reviews?snapshot_id=${encodeURIComponent(snapshotId)}`);
+        const savedBody: unknown = await savedResponse.json();
+        if (!savedResponse.ok) throw new Error(apiErrorMessage(savedBody, 'Could not load saved candidate dependencies.'));
+        if (typeof savedBody !== 'object' || savedBody === null || !('reviews' in savedBody) ||
+            !Array.isArray(savedBody.reviews) || !('snapshot_id' in savedBody) || savedBody.snapshot_id !== snapshotId ||
+            !('count' in savedBody) || savedBody.count !== savedBody.reviews.length || savedBody.reviews.length > 1000) {
+          throw new Error('The API returned an invalid saved impact review list.');
+        }
+        reviews = [...parseImpactReviews(savedBody.reviews), ...reviews];
+      }
+      if (reviews.length > 1000) throw new Error('The combined saved and uploaded review count exceeds 1000.');
       const response = await apiFetch('/v1/snapshot-diff', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ before, after, before_rules: beforeRules, after_rules: afterRules,
-          impact_reviews: impactReviews }) });
+          impact_reviews: reviews.length ? reviews : null }) });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Comparison failed.');
       if (current === requestId.current) setResult(body);
@@ -86,6 +102,8 @@ export default function SnapshotDiff() {
       <label htmlFor="diff-before-rules">BEFORE RULES JSON (OPTIONAL)</label><input id="diff-before-rules" type="file" accept=".json,application/json" onChange={event => read(event.target.files?.[0], setBeforeRules, beforeRulesRead)} />
       <label htmlFor="diff-after-rules">AFTER RULES JSON (OPTIONAL)</label><input id="diff-after-rules" type="file" accept=".json,application/json" onChange={event => read(event.target.files?.[0], setAfterRules, afterRulesRead)} />
       <label htmlFor="diff-impact-reviews">PRIOR SNAPSHOT REVIEWS JSON ARRAY (OPTIONAL)</label><input id="diff-impact-reviews" type="file" accept=".json,application/json" onChange={event => readImpactReviews(event.target.files?.[0])} />
+      <label className="checkbox-toggle"><input type="checkbox" checked={loadSavedReviews} onChange={event => setLoadSavedReviews(event.target.checked)} />Load candidate reviews saved for this tenant</label>
+      <p className="sub">Saved reviews are tenant scoped and contain candidate dependencies only; coverage remains unverified.</p>
       {Boolean(beforeRules) !== Boolean(afterRules) && <p className="sub">Choose both rule sets to compare rules.</p>}
       <button disabled={!before || !after || Boolean(beforeRules) !== Boolean(afterRules) || busy}>{busy ? 'Comparing…' : 'Compare snapshots'}</button>
       {error && <p className="error" role="alert">{error}</p>}

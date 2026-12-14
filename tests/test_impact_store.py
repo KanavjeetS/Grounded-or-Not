@@ -5,6 +5,7 @@ import sqlite3
 
 import pytest
 
+import grounded.impact_store as impact_store
 from grounded.impact_store import load_impact_reviews, store_impact_review
 
 
@@ -97,3 +98,12 @@ def test_impact_store_refuses_group_or_world_readable_files(tmp_path):
         store_impact_review(database, candidate_review("snapshot-b"))
     with pytest.raises(ValueError, match="group or other users"):
         load_impact_reviews(database, "snapshot-a")
+
+
+def test_impact_store_rejects_oversized_payload_before_creating_database(tmp_path, monkeypatch):
+    database = tmp_path / "impact-reviews.sqlite3"
+    monkeypatch.setattr(impact_store, "_MAX_REVIEW_BYTES", 100)
+
+    with pytest.raises(ValueError, match="exceeds 100 bytes"):
+        store_impact_review(database, candidate_review())
+    assert not database.exists()

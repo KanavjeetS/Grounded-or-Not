@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import stat
 import tempfile
 from typing import Annotated, Any, Literal, cast
 from uuid import uuid4
@@ -32,6 +33,7 @@ from grounded.policy_test_generation import generate_policy_test_candidates, run
 from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
+from grounded.impact_store import load_impact_reviews, store_impact_review
 from grounded.grounding_diagnostic import LocalGroundingService, ModelUnavailable
 from grounded.slot_validation import compare_durations
 from grounded.ensemble_diagnostic import LocalNliService, diagnose_ensemble
@@ -168,6 +170,34 @@ class SnapshotDiffRequest(BaseModel):
     before_rules: dict[str, Any] | None = None
     after_rules: dict[str, Any] | None = None
     impact_reviews: list[dict[str, Any]] | None = Field(default=None, max_length=1000)
+
+
+class ImpactReviewStoreRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    review: dict[str, Any]
+
+
+class ImpactReviewStoreResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    snapshot_id: str
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    inserted: bool
+
+
+class ImpactReviewListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    snapshot_id: str
+    reviews: list[dict[str, Any]] = Field(max_length=1000)
+    count: int = Field(ge=0, le=1000)
+    coverage_verified: Literal[False]
+
+    @model_validator(mode="after")
+    def count_matches_reviews(self) -> "ImpactReviewListResponse":
+        if self.count != len(self.reviews):
+            raise ValueError("Impact review count must match the returned review list.")
+        return self
 
 
 class PublicationReadinessRequest(BaseModel):
@@ -834,6 +864,48 @@ def _tenant_index_path(request: Request, index_path: str) -> Path:
     return resolved
 
 
+def _impact_review_store_path(request: Request) -> Path:
+    """Resolve a separate impact-review database inside the authenticated tenant root."""
+    configured = os.environ.get("GROUNDED_IMPACT_REVIEW_STORE_DIR")
+    if not configured:
+        raise HTTPException(status_code=503, detail="Set GROUNDED_IMPACT_REVIEW_STORE_DIR to enable impact review storage.")
+    base = Path(configured).expanduser()
+    if not base.is_absolute():
+        raise HTTPException(status_code=503, detail="GROUNDED_IMPACT_REVIEW_STORE_DIR must be an absolute path.")
+    if base.is_symlink():
+        raise HTTPException(status_code=503, detail="GROUNDED_IMPACT_REVIEW_STORE_DIR must not be a symbolic link.")
+    try:
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
+        resolved_base = base.resolve(strict=True)
+        if not resolved_base.is_dir():
+            raise HTTPException(status_code=503, detail="Impact review storage root must be a directory.")
+        if os.name == "posix" and stat.S_IMODE(resolved_base.stat().st_mode) & 0o077:
+            raise HTTPException(status_code=503, detail="Impact review storage root must not be accessible by group or other users.")
+        if getattr(request.state, "tenant_scoped", False):
+            tenant_id = getattr(request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", tenant_id):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing or invalid.")
+            tenant_root = resolved_base / tenant_id
+            if tenant_root.is_symlink():
+                raise HTTPException(status_code=403, detail="Tenant impact review directory must not be a symbolic link.")
+            tenant_root.mkdir(mode=0o700, exist_ok=True)
+            resolved_tenant_root = tenant_root.resolve(strict=True)
+            if not resolved_tenant_root.is_relative_to(resolved_base):
+                raise HTTPException(status_code=403, detail="Tenant impact review directory is outside the configured store.")
+            if os.name == "posix" and stat.S_IMODE(resolved_tenant_root.stat().st_mode) & 0o077:
+                raise HTTPException(status_code=503, detail="Tenant impact review directory must not be accessible by group or other users.")
+        else:
+            resolved_tenant_root = resolved_base
+        database = resolved_tenant_root / "impact-reviews.sqlite3"
+        if database.is_symlink():
+            raise HTTPException(status_code=403, detail="Impact review database must not be a symbolic link.")
+        return database
+    except HTTPException:
+        raise
+    except OSError as error:
+        raise HTTPException(status_code=503, detail="Unable to prepare impact review storage.") from error
+
+
 def _configured_embedding_model_dir() -> Path | None:
     """Read an operator-configured local model; API callers cannot select filesystem paths."""
     configured = os.environ.get("GROUNDED_EMBEDDING_MODEL_DIR")
@@ -1315,6 +1387,38 @@ def snapshot_diff(request: SnapshotDiffRequest) -> dict[str, Any]:
                                  request.impact_reviews)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/v1/impact-reviews", response_model=ImpactReviewStoreResponse)
+def save_impact_review(request: ImpactReviewStoreRequest, http_request: Request) -> dict[str, Any]:
+    """Persist a validated dependency-only review in the authenticated tenant's store."""
+    try:
+        return {"schema_version": "0.1", **store_impact_review(_impact_review_store_path(http_request), request.review)}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise HTTPException(status_code=503, detail="Unable to save the impact review.") from error
+
+
+@app.get("/v1/impact-reviews", response_model=ImpactReviewListResponse)
+def get_impact_reviews(
+    http_request: Request,
+    snapshot_id: str = Query(min_length=1, max_length=200),
+) -> dict[str, Any]:
+    """List candidate reviews for one snapshot from the authenticated tenant's store."""
+    try:
+        database = _impact_review_store_path(http_request)
+        reviews = load_impact_reviews(database, snapshot_id) if database.exists() else []
+        return {"schema_version": "0.1", "snapshot_id": snapshot_id, "reviews": reviews,
+                "count": len(reviews), "coverage_verified": False}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise HTTPException(status_code=503, detail="Unable to read impact reviews.") from error
 
 
 @app.post("/v1/publication-readiness")

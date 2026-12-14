@@ -32,6 +32,7 @@ services:
       OTEL_TRACES_SAMPLER: ${OTEL_TRACES_SAMPLER:-parentbased_always_on}
       OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
       GROUNDED_POLICY_STORE_DIR: /var/lib/grounded/policies
+      GROUNDED_IMPACT_REVIEW_STORE_DIR: /var/lib/grounded/impact-reviews
       GROUNDED_POLICY_STORE_RESTORE_DIR: ${GROUNDED_POLICY_STORE_RESTORE_DIR:-/var/lib/grounded/policy-recovery}
       GROUNDED_BATCH_STORE_DIR: /var/lib/grounded-batches
       GROUNDED_BATCH_DATABASE_URL: ${GROUNDED_BATCH_DATABASE_URL:-}

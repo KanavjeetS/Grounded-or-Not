@@ -203,6 +203,8 @@ spec:
             {{- end }}
             - name: GROUNDED_POLICY_STORE_DIR
               value: /var/lib/grounded/policies
+            - name: GROUNDED_IMPACT_REVIEW_STORE_DIR
+              value: /var/lib/grounded/impact-reviews
             {{- if .Values.api.trustedPolicyKeyrings }}
             - name: GROUNDED_POLICY_KEYRINGS_DIR
               value: /var/lib/grounded/keyrings

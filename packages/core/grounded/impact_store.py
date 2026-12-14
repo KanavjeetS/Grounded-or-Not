@@ -13,11 +13,16 @@ from grounded.impact_contract import validate_impact_review
 
 _SCHEMA_VERSION = 1
 _MAX_REVIEWS = 1000
+_MAX_REVIEW_BYTES = 2_000_000
+_MAX_LOADED_BYTES = 8_000_000
 
 
 def _canonical_review(review: dict[str, Any]) -> tuple[str, str]:
     payload = json.dumps(review, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-    digest = "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    payload_bytes = payload.encode("utf-8")
+    if len(payload_bytes) > _MAX_REVIEW_BYTES:
+        raise ValueError(f"Impact review dependency payload exceeds {_MAX_REVIEW_BYTES} bytes.")
+    digest = "sha256:" + hashlib.sha256(payload_bytes).hexdigest()
     return payload, digest
 
 
@@ -59,6 +64,7 @@ def store_impact_review(database: Path, review: object) -> dict[str, Any]:
     """Validate and append one immutable candidate review, deduplicating exact content."""
     validated = validate_impact_review(review)
     persisted = _dependency_artifact(validated)
+    payload, digest = _canonical_review(persisted)
     path = database.expanduser().resolve()
     if path.exists() and not path.is_file():
         raise ValueError("Impact review store path must be a file.")
@@ -72,7 +78,6 @@ def store_impact_review(database: Path, review: object) -> dict[str, Any]:
             raise ValueError("Impact review store must not be accessible by group or other users.")
     else:
         os.close(descriptor)
-    payload, digest = _canonical_review(persisted)
     recorded_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
     try:
         with sqlite3.connect(path, timeout=30) as connection:
@@ -105,6 +110,12 @@ def load_impact_reviews(database: Path, snapshot_id: str, *, limit: int = _MAX_R
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
             if version != _SCHEMA_VERSION:
                 raise ValueError("Impact review store has an unsupported schema version.")
+            payload_bytes = int(connection.execute(
+                "SELECT COALESCE(SUM(length(payload)), 0) FROM impact_reviews WHERE snapshot_id = ?",
+                (snapshot_id,),
+            ).fetchone()[0])
+            if payload_bytes > _MAX_LOADED_BYTES:
+                raise ValueError("Impact review store exceeds the read-size limit; refusing a partial impact comparison.")
             rows = connection.execute(
                 "SELECT digest, payload FROM impact_reviews WHERE snapshot_id = ? "
                 "ORDER BY recorded_at, digest LIMIT ?",
