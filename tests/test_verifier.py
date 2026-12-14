@@ -3,8 +3,10 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 import pytest
+from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
+from grounded.api import app as api
 from grounded.cli import app
 from grounded.verifier import verify
 
@@ -79,6 +81,25 @@ def test_exact_duration_conflict_is_contradicted_with_policy_counterexample():
     }
     assert claim["evidence"][0]["text"] == "Returns are allowed within 14 days of delivery."
     assert report["answer_verdict"] == "POLICY_VIOLATION"
+
+
+def test_exact_duration_conflict_report_matches_core_api_and_cli(tmp_path):
+    answer = "Returns are allowed within 30 days of delivery."
+    policy = "Returns are allowed within 14 days of delivery."
+    expected = verify(answer, policy)
+
+    response = TestClient(api).post("/v1/verify", json={"answer": answer, "policy_set": policy})
+    assert response.status_code == 200
+    assert response.json() == expected
+
+    policy_path, answer_path = tmp_path / "policy.txt", tmp_path / "answer.txt"
+    policy_path.write_text(policy, encoding="utf-8")
+    answer_path.write_text(answer, encoding="utf-8")
+    cli_result = CliRunner().invoke(
+        app, ["check", "--policy", str(policy_path), "--answer", str(answer_path), "--format", "json"],
+    )
+    assert cli_result.exit_code == 20
+    assert json.loads(cli_result.stdout) == expected
 
 
 @pytest.mark.parametrize(("answer", "policy"), [
