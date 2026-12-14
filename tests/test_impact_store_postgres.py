@@ -106,6 +106,39 @@ def test_postgres_impact_store_retention_uses_audited_tenant_scoped_function():
         impact_store_postgres.delete_impact_reviews_before(tenant_id, cutoff, limit=0)
 
 
+def test_postgres_legal_holds_are_tenant_scoped_and_excluded_from_retention():
+    tenant_id, other_tenant = f"tenant-{uuid4().hex[:12]}", f"tenant-{uuid4().hex[:12]}"
+    stored = impact_store_postgres.store_impact_review(tenant_id, candidate_review())
+    impact_store_postgres.store_impact_review(other_tenant, candidate_review())
+    with impact_store_postgres._connect(tenant_id) as connection:
+        cutoff = connection.execute(
+            "SELECT recorded_at FROM grounded_impact_reviews WHERE tenant_id = %s AND digest = %s",
+            (tenant_id, stored["digest"]),
+        ).fetchone()["recorded_at"]
+
+    placed = impact_store_postgres.place_impact_review_hold(
+        tenant_id, stored["digest"], "Preserve for investigation", "legal-key",
+    )
+    assert placed["held"] is True and placed["changed"] is True
+    assert impact_store_postgres.list_impact_review_holds(tenant_id)[0]["digest"] == stored["digest"]
+    assert impact_store_postgres.list_impact_review_holds(other_tenant) == []
+    assert impact_store_postgres.delete_impact_reviews_before(tenant_id, cutoff) == 0
+    with impact_store_postgres._connect(tenant_id) as connection:
+        import psycopg
+
+        with pytest.raises(psycopg.Error):
+            connection.execute("SELECT * FROM grounded_impact_review_hold_audit")
+
+    released = impact_store_postgres.release_impact_review_hold(
+        tenant_id, stored["digest"], "Investigation closed", "legal-key",
+    )
+    assert released["held"] is False and released["changed"] is True
+    history = impact_store_postgres.list_impact_review_hold_audit(tenant_id)
+    assert [event["action"] for event in history] == ["released", "placed"]
+    assert impact_store_postgres.list_impact_review_hold_audit(other_tenant) == []
+    assert impact_store_postgres.delete_impact_reviews_before(tenant_id, cutoff) == 1
+
+
 def test_postgres_impact_store_enforces_per_tenant_write_quota(monkeypatch):
     tenant_id = f"tenant-{uuid4().hex[:12]}"
     impact_store_postgres.store_impact_review(tenant_id, candidate_review())

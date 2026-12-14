@@ -42,6 +42,7 @@ _ROUTE_SCOPES: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/v1/impact-reviews"): ("policy:prepare",),
     ("DELETE", "/v1/impact-reviews"): ("policy:prepare",),
     ("GET", "/v1/impact-reviews/holds"): ("policy:retention",),
+    ("GET", "/v1/impact-reviews/holds/audit"): ("policy:retention",),
     ("POST", "/v1/impact-reviews/holds"): ("policy:retention",),
     ("POST", "/v1/impact-reviews/holds/{digest}/release"): ("policy:retention",),
     ("POST", "/v1/publication-readiness"): ("policy:prepare",),

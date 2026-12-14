@@ -71,6 +71,20 @@ export interface GroundedImpactReviewHoldList {
   count: number;
 }
 
+export interface GroundedImpactReviewHoldAuditEvent {
+  digest: `sha256:${string}`;
+  action: 'placed' | 'released';
+  reason: string;
+  actor: string;
+  occurred_at: string;
+}
+
+export interface GroundedImpactReviewHoldAudit {
+  schema_version: '0.1';
+  events: GroundedImpactReviewHoldAuditEvent[];
+  count: number;
+}
+
 export class GroundedAPIError extends Error {
   readonly statusCode: number;
   readonly detail: unknown;
@@ -542,6 +556,30 @@ export class GroundedClient {
       return item as unknown as GroundedImpactReviewHold;
     });
     return { schema_version: '0.1', holds, count: holds.length };
+  }
+
+  async listImpactReviewHoldAudit(
+    limit = 100, offset = 0, options: RequestOptions = {},
+  ): Promise<GroundedImpactReviewHoldAudit> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000 || !Number.isInteger(offset) || offset < 0 || offset > 1_000_000) {
+      throw new GroundedContractError('limit or offset is outside the supported range');
+    }
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    const body = asRecord(await this.send(`/v1/impact-reviews/holds/audit?${query}`, undefined, options), 'Impact review hold audit');
+    if (body.schema_version !== '0.1' || !Array.isArray(body.events) || body.events.length > limit ||
+      typeof body.count !== 'number' || !Number.isInteger(body.count) || body.count !== body.events.length) {
+      throw new GroundedProtocolError('Impact review hold audit does not match its contract');
+    }
+    const events = body.events.map((value: unknown) => {
+      const item = asRecord(value, 'Impact review hold audit event');
+      if (typeof item.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(item.digest) ||
+        (item.action !== 'placed' && item.action !== 'released') || typeof item.reason !== 'string' ||
+        typeof item.actor !== 'string' || typeof item.occurred_at !== 'string') {
+        throw new GroundedProtocolError('Impact review hold audit event does not match its contract');
+      }
+      return item as unknown as GroundedImpactReviewHoldAuditEvent;
+    });
+    return { schema_version: '0.1', events, count: events.length };
   }
 
   async placeImpactReviewHold(

@@ -4,6 +4,8 @@
 
 Tenant legal holds now work through the SQLite and PostgreSQL stores, API, Python sync/async clients, TypeScript SDK, CLI, and dashboard. The dedicated `policy:retention` scope controls hold listing, placement, and release. Both manual and scheduled pruning exclude active holds; placement and release append the digest, reason, authenticated credential ID, and event time to a protected audit log. PostgreSQL applies forced tenant RLS and denies direct runtime mutations to hold records. External audit export, operator backup policy, and operational verification of audit retention remain release requirements.
 
+The same scope now supports bounded tenant audit-history reads for placement and release events. PostgreSQL exposes these through a tenant-context function because the API runtime role has no direct audit-table read grant.
+
 Grounded or Not verifies customer-support AI answers against the approved policy in force when the answer was given. It returns a verdict for each claim, an answer verdict and risk score, exact evidence spans, missing required facts, and the versions needed for replay. The CLI and dashboard will ship from one GitHub repository and use the same verification core and report contract.
 
 The PRD's five phases lead to a design-partner pilot around week 34. That estimate assumes eight engineers, a product manager, and two full-time subject-matter experts (SMEs) through Phase 2. General availability follows a separate release decision based on pilot results and operational readiness. Phase weeks are planning estimates tied to the gates below.

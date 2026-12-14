@@ -200,6 +200,19 @@ def list_impact_review_holds(
     _batch_output(list_holds)
 
 
+@app.command("impact-review-hold-audit")
+def list_impact_review_hold_audit(
+    limit: int = typer.Option(100, min=1, max=1000),
+    offset: int = typer.Option(0, min=0, max=1_000_000),
+    base_url: str = typer.Option("http://127.0.0.1:18091/", "--base-url", envvar="GROUNDED_API_URL"),
+) -> None:
+    """Inspect immutable placement and release events for this tenant's holds."""
+    def list_events() -> dict[str, Any]:
+        with _batch_client(base_url) as client:
+            return client.list_impact_review_hold_audit(limit=limit, offset=offset)
+    _batch_output(list_events)
+
+
 @app.command("impact-review-hold")
 def place_impact_review_hold(
     digest: str = typer.Argument(..., help="The sha256 digest returned when the review was stored."),

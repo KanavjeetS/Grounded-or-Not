@@ -31,6 +31,7 @@ export default function SnapshotDiff() {
   const [holdDigest, setHoldDigest] = useState('');
   const [holdReason, setHoldReason] = useState('');
   const [holds, setHolds] = useState<Array<{ digest: string; reason: string; actor: string; occurred_at: string }>>([]);
+  const [holdAudit, setHoldAudit] = useState<Array<{ digest: string; action: 'placed' | 'released'; reason: string; actor: string; occurred_at: string }>>([]);
   const [holdBusy, setHoldBusy] = useState(false);
   const [holdStatus, setHoldStatus] = useState('');
   const [error, setError] = useState('');
@@ -160,6 +161,30 @@ export default function SnapshotDiff() {
     } finally { setHoldBusy(false); }
   }
 
+  async function refreshHoldAudit() {
+    setHoldBusy(true); setHoldStatus('');
+    try {
+      const response = await apiFetch('/v1/impact-reviews/holds/audit?limit=1000');
+      const body: unknown = await response.json();
+      if (!response.ok) throw new Error(apiErrorMessage(body, 'Could not load legal hold history.'));
+      if (typeof body !== 'object' || body === null || !('events' in body) || !Array.isArray(body.events) ||
+          !('count' in body) || body.count !== body.events.length || body.events.length > 1000) {
+        throw new Error('The API returned an invalid legal hold history.');
+      }
+      const parsed = body.events.map((item: unknown) => {
+        if (typeof item !== 'object' || item === null || !('digest' in item) || typeof item.digest !== 'string' ||
+            !/^sha256:[0-9a-f]{64}$/.test(item.digest) || !('action' in item) || (item.action !== 'placed' && item.action !== 'released') ||
+            !('reason' in item) || typeof item.reason !== 'string' || !('actor' in item) || typeof item.actor !== 'string' ||
+            !('occurred_at' in item) || typeof item.occurred_at !== 'string') throw new Error('The API returned an invalid hold audit event.');
+        return { digest: item.digest, action: item.action as 'placed' | 'released', reason: item.reason,
+          actor: item.actor, occurred_at: item.occurred_at };
+      });
+      setHoldAudit(parsed);
+    } catch (cause) {
+      setHoldStatus(cause instanceof Error ? cause.message : 'Unable to load legal hold history.');
+    } finally { setHoldBusy(false); }
+  }
+
   async function mutateHold(event?: React.FormEvent, release = false) {
     event?.preventDefault();
     if (!/^sha256:[0-9a-f]{64}$/.test(holdDigest) || !holdReason.trim()) return;
@@ -238,8 +263,10 @@ export default function SnapshotDiff() {
         <button type="button" disabled={holdBusy || !/^sha256:[0-9a-f]{64}$/.test(holdDigest) || !holdReason.trim()} onClick={() => void mutateHold(undefined, true)}>Release legal hold</button>
       </form>
       <button type="button" disabled={holdBusy} onClick={() => void refreshHolds()}>{holdBusy ? 'Loading…' : 'Refresh active holds'}</button>
+      <button type="button" disabled={holdBusy} onClick={() => void refreshHoldAudit()}>{holdBusy ? 'Loading…' : 'Load hold audit history'}</button>
       {holdStatus && <p aria-live="polite" role="status">{holdStatus}</p>}
       {holds.map(hold => <details key={hold.digest}><summary>{hold.digest} · {hold.actor}</summary><p>{hold.reason}</p><p className="sub">Placed {hold.occurred_at}</p></details>)}
+      {holdAudit.map((event, index) => <details key={`${event.digest}-${event.occurred_at}-${index}`}><summary>{event.action} · {event.digest} · {event.actor}</summary><p>{event.reason}</p><p className="sub">{event.occurred_at}</p></details>)}
       <p className="sub">Requires tenant credentials with <code>policy:retention</code>.</p>
     </section>
     <p className="disclaimer">Edited text appears as an addition and a removal. Candidate impact checks compare captured clause, rule, and signed phrase binding dependencies; coverage and semantic equivalence remain unverified.</p>

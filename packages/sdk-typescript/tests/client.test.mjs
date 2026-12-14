@@ -48,6 +48,34 @@ test('deletes old tenant impact reviews through a bounded audited request', asyn
   await assert.rejects(client.deleteImpactReviewsBefore('2000-01-01', 3), GroundedContractError);
 });
 
+test('lists and mutates tenant legal holds with validated audit history', async () => {
+  const digest = `sha256:${'a'.repeat(64)}`;
+  const paths = [];
+  const client = new GroundedClient({
+    baseUrl: 'https://example.test',
+    fetch: async (input, init) => {
+      const url = new URL(input);
+      paths.push({ pathname: url.pathname, method: init?.method ?? 'GET', body: init?.body });
+      if (url.pathname.endsWith('/audit')) return Response.json({ schema_version: '0.1', count: 1,
+        events: [{ digest, action: 'placed', reason: 'Preserve', actor: 'legal-key', occurred_at: '2026-01-01T00:00:00Z' }] });
+      if (init?.method === 'GET') return Response.json({ schema_version: '0.1', count: 1,
+        holds: [{ digest, held: true, reason: 'Preserve', actor: 'legal-key', occurred_at: '2026-01-01T00:00:00Z' }] });
+      const released = url.pathname.endsWith('/release');
+      return Response.json({ schema_version: '0.1', digest, held: !released, changed: true,
+        reason: JSON.parse(String(init?.body)).reason, actor: 'legal-key', occurred_at: '2026-01-01T00:00:00Z' });
+    },
+  });
+  assert.equal((await client.listImpactReviewHolds()).holds[0].digest, digest);
+  assert.equal((await client.placeImpactReviewHold(digest, 'Preserve')).held, true);
+  assert.equal((await client.releaseImpactReviewHold(digest, 'Closed')).held, false);
+  assert.equal((await client.listImpactReviewHoldAudit()).events[0].action, 'placed');
+  assert.deepEqual(paths.map(item => item.pathname), [
+    '/v1/impact-reviews/holds', '/v1/impact-reviews/holds',
+    `/v1/impact-reviews/holds/${encodeURIComponent(digest)}/release`, '/v1/impact-reviews/holds/audit',
+  ]);
+  await assert.rejects(client.placeImpactReviewHold(digest, '   '), GroundedContractError);
+});
+
 test('preserves API status, detail, and request ID', async () => {
   const client = new GroundedClient({
     baseUrl: 'https://example.test',

@@ -289,6 +289,31 @@ def list_impact_review_holds(database: Path, *, limit: int = 100, offset: int = 
         raise RuntimeError("Unable to list impact review legal holds.") from error
 
 
+def list_impact_review_hold_audit(database: Path, *, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
+    """Return a bounded page of immutable tenant-local legal hold events."""
+    if type(limit) is not int or not 1 <= limit <= 1000 or type(offset) is not int or not 0 <= offset <= 1_000_000:
+        raise ValueError("Hold audit listing limit or offset is outside the supported range.")
+    path = database.expanduser().resolve()
+    if not path.is_file():
+        return []
+    if os.name == "posix" and stat.S_IMODE(path.stat().st_mode) & 0o077:
+        raise ValueError("Impact review store must not be accessible by group or other users.")
+    try:
+        with sqlite3.connect(path, timeout=30) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA busy_timeout = 30000")
+            connection.create_function("impact_retention_enabled", 0, lambda: 0, deterministic=True)
+            connection.create_function("impact_hold_mutation_enabled", 0, lambda: 0, deterministic=True)
+            _initialize(connection)
+            rows = connection.execute(
+                "SELECT digest, action, reason, actor, occurred_at FROM impact_review_hold_audit "
+                "ORDER BY event_id DESC LIMIT ? OFFSET ?", (limit, offset),
+            ).fetchall()
+            return [dict(row) for row in rows]
+    except sqlite3.Error as error:
+        raise RuntimeError("Unable to list impact review legal hold audit events.") from error
+
+
 def store_impact_review(database: Path, review: object) -> dict[str, Any]:
     """Validate and append one immutable candidate review, deduplicating exact content."""
     validated = validate_impact_review(review)

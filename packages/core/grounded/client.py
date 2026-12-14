@@ -619,6 +619,20 @@ def _parse_impact_hold_list(response: Any, limit: int) -> dict[str, Any]:
     return result
 
 
+def _parse_impact_hold_audit(response: Any, limit: int) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/impact-reviews/holds/audit")
+    events = result.get("events")
+    if (result.get("schema_version") != "0.1" or not isinstance(events, list) or len(events) > limit
+            or type(result.get("count")) is not int or result["count"] != len(events)):
+        raise GroundedProtocolError("Impact review hold audit does not match its contract")
+    if any(not isinstance(event, Mapping) or fullmatch(r"sha256:[0-9a-f]{64}", str(event.get("digest", ""))) is None
+           or event.get("action") not in {"placed", "released"}
+           or not isinstance(event.get("reason"), str) or not isinstance(event.get("actor"), str)
+           or not isinstance(event.get("occurred_at"), str) for event in events):
+        raise GroundedProtocolError("Impact review hold audit contains an invalid event")
+    return result
+
+
 def _idempotency_headers(value: str | None) -> dict[str, str]:
     if value is None:
         return {}
@@ -827,6 +841,15 @@ class GroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_impact_hold_list(response, limit)
+
+    def list_impact_review_hold_audit(self, *, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+        if type(limit) is not int or not 1 <= limit <= 1000 or type(offset) is not int or not 0 <= offset <= 1_000_000:
+            raise ValueError("limit or offset is outside the supported range.")
+        try:
+            response = self._http.get("v1/impact-reviews/holds/audit", params={"limit": limit, "offset": offset})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_hold_audit(response, limit)
 
     def place_impact_review_hold(self, digest: str, reason: str) -> dict[str, Any]:
         if not isinstance(digest, str) or fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:
@@ -1380,6 +1403,15 @@ class AsyncGroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_impact_hold_list(response, limit)
+
+    async def list_impact_review_hold_audit(self, *, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+        if type(limit) is not int or not 1 <= limit <= 1000 or type(offset) is not int or not 0 <= offset <= 1_000_000:
+            raise ValueError("limit or offset is outside the supported range.")
+        try:
+            response = await self._http.get("v1/impact-reviews/holds/audit", params={"limit": limit, "offset": offset})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_hold_audit(response, limit)
 
     async def place_impact_review_hold(self, digest: str, reason: str) -> dict[str, Any]:
         if not isinstance(digest, str) or fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:

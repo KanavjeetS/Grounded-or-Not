@@ -26,6 +26,7 @@ COMMAND_EXIT_CODES: dict[str, dict[str, int]] = {
     "interface": {"success": 0, "runtime_failure": 3},
     "impact-review-prune": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
     "impact-review-holds": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
+    "impact-review-hold-audit": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
     "impact-review-hold": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
     "impact-review-hold-release": {"success": 0, "invalid_input": 2, "runtime_failure": 3},
     "serve": {"success": 0, "runtime_failure": 3},

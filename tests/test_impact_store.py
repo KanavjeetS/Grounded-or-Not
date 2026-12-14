@@ -9,7 +9,7 @@ import pytest
 
 import grounded.impact_store as impact_store
 from grounded.impact_store import (
-    delete_impact_reviews_before, list_impact_review_holds, load_impact_reviews,
+    delete_impact_reviews_before, list_impact_review_hold_audit, list_impact_review_holds, load_impact_reviews,
     place_impact_review_hold, release_impact_review_hold, store_impact_review,
 )
 
@@ -137,6 +137,7 @@ def test_legal_hold_excludes_review_from_retention_until_audited_release(tmp_pat
         ("placed", "Preserve for investigation", "tenant-admin"),
         ("released", "Investigation closed", "tenant-admin"),
     ]
+    assert [event["action"] for event in list_impact_review_hold_audit(database)] == ["released", "placed"]
 
 
 def test_impact_retention_migrates_existing_sqlite_store_without_losing_reviews(tmp_path):
@@ -229,8 +230,8 @@ def test_impact_review_delete_api_is_tenant_scoped_and_requires_prepare_scope(tm
 
     from grounded.api import (
         ImpactReviewDeleteResponse, ImpactReviewHoldListResponse, ImpactReviewHoldReceipt,
-        ImpactReviewListResponse, ImpactReviewStoreResponse, delete_impact_reviews,
-        get_impact_review_holds, get_impact_reviews, place_impact_review_legal_hold,
+        ImpactReviewHoldAuditResponse, ImpactReviewListResponse, ImpactReviewStoreResponse, delete_impact_reviews,
+        get_impact_review_hold_audit, get_impact_review_holds, get_impact_reviews, place_impact_review_legal_hold,
         release_impact_review_legal_hold, save_impact_review,
     )
     from grounded.request_auth import APIKeyAuthMiddleware
@@ -263,6 +264,8 @@ def test_impact_review_delete_api_is_tenant_scoped_and_requires_prepare_scope(tm
                       response_model=ImpactReviewDeleteResponse)
     app.add_api_route("/v1/impact-reviews/holds", get_impact_review_holds, methods=["GET"],
                       response_model=ImpactReviewHoldListResponse)
+    app.add_api_route("/v1/impact-reviews/holds/audit", get_impact_review_hold_audit, methods=["GET"],
+                      response_model=ImpactReviewHoldAuditResponse)
     app.add_api_route("/v1/impact-reviews/holds", place_impact_review_legal_hold, methods=["POST"],
                       response_model=ImpactReviewHoldReceipt)
     app.add_api_route("/v1/impact-reviews/holds/{digest}/release", release_impact_review_legal_hold,
@@ -292,6 +295,8 @@ def test_impact_review_delete_api_is_tenant_scoped_and_requires_prepare_scope(tm
         held_prune = client.delete("/v1/impact-reviews?before=2000-01-01T00:00:00Z", headers=headers_a)
         released = client.post(f"/v1/impact-reviews/holds/{digest_a}/release", headers=headers_a,
                                json={"reason": "Audit finished"})
+        history = client.get("/v1/impact-reviews/holds/audit", headers=headers_a)
+        foreign_history = client.get("/v1/impact-reviews/holds/audit", headers=headers_b)
         result = client.delete("/v1/impact-reviews?before=2000-01-01T00:00:00Z", headers=headers_a)
         own_after_prune = client.get("/v1/impact-reviews?snapshot_id=snapshot-a", headers=headers_a)
         other = client.get("/v1/impact-reviews?snapshot_id=snapshot-a", headers=headers_b)
@@ -304,6 +309,8 @@ def test_impact_review_delete_api_is_tenant_scoped_and_requires_prepare_scope(tm
     assert future.status_code == 422
     assert held_prune.status_code == 200 and held_prune.json()["deleted"] == 0
     assert released.status_code == 200 and released.json()["held"] is False
+    assert history.status_code == 200 and history.json()["count"] == 2
+    assert foreign_history.status_code == 200 and foreign_history.json()["count"] == 0
     assert result.status_code == 200 and result.json()["deleted"] == 1
     assert own_after_prune.status_code == 200 and own_after_prune.json()["count"] == 0
     assert other.status_code == 200 and other.json()["count"] == 1
