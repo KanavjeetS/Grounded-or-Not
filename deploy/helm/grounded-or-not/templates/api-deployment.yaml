@@ -16,6 +16,12 @@
 {{- if and (gt (int .Values.api.replicas) 1) .Values.api.batchJobs.enabled (or (not .Values.api.batchJobs.worker.enabled) (empty .Values.api.batchJobs.database.existingSecret.name)) -}}
 {{- fail "multiple API replicas with batch jobs require the external PostgreSQL batch worker" -}}
 {{- end -}}
+{{- if and .Values.api.impactReviews.database.enabled (empty .Values.api.impactReviews.database.existingSecret.name) -}}
+{{- fail "api.impactReviews.database.existingSecret.name is required when the PostgreSQL impact review store is enabled" -}}
+{{- end -}}
+{{- if and .Values.api.impactReviews.database.migration.enabled (or (not .Values.api.impactReviews.database.enabled) (empty .Values.api.impactReviews.database.migration.existingSecretName)) -}}
+{{- fail "the impact review migration hook requires the PostgreSQL impact store and a separate migration Secret" -}}
+{{- end -}}
 {{- if not (has .Values.api.telemetry.tracesExporter (list "otlp" "none")) -}}
 {{- fail "api.telemetry.tracesExporter must be otlp or none" -}}
 {{- end -}}
@@ -205,6 +211,14 @@ spec:
               value: /var/lib/grounded/policies
             - name: GROUNDED_IMPACT_REVIEW_STORE_DIR
               value: /var/lib/grounded/impact-reviews
+            {{- if .Values.api.impactReviews.database.enabled }}
+            - name: GROUNDED_IMPACT_REVIEW_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.impactReviews.database.existingSecret.name | quote }}
+                  key: {{ .Values.api.impactReviews.database.existingSecret.runtimeUrlKey | quote }}
+                  optional: false
+            {{- end }}
             {{- if .Values.api.trustedPolicyKeyrings }}
             - name: GROUNDED_POLICY_KEYRINGS_DIR
               value: /var/lib/grounded/keyrings

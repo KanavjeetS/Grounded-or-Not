@@ -1,0 +1,354 @@
+"""PostgreSQL-backed tenant-isolated storage for candidate impact reviews."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import threading
+from typing import Any
+
+from grounded.impact_contract import validate_impact_review
+from grounded.impact_store import (
+    _MAX_LOADED_BYTES,
+    _MAX_REVIEW_BYTES,
+    _MAX_REVIEWS,
+    _MAX_STORED_BYTES,
+    _MAX_STORED_REVIEWS,
+    _canonical_review,
+    _dependency_artifact,
+    _reject_duplicate_keys,
+)
+
+_SCHEMA_LOCK = threading.Lock()
+_SCHEMA_READY = False
+_ADVISORY_LOCK_NAMESPACE = 948201
+_TENANT_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+_ROLE_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,62}\Z")
+
+_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS grounded_impact_reviews (
+        tenant_id TEXT NOT NULL CHECK(length(tenant_id) BETWEEN 1 AND 64),
+        digest TEXT NOT NULL CHECK(digest ~ '^sha256:[0-9a-f]{64}$'),
+        snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) BETWEEN 1 AND 200),
+        recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        payload TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, digest)
+    )""",
+    """CREATE TABLE IF NOT EXISTS grounded_impact_review_meta (
+        tenant_id TEXT PRIMARY KEY CHECK(length(tenant_id) BETWEEN 1 AND 64),
+        review_count BIGINT NOT NULL DEFAULT 0 CHECK(review_count >= 0),
+        payload_bytes BIGINT NOT NULL DEFAULT 0 CHECK(payload_bytes >= 0)
+    )""",
+    "CREATE INDEX IF NOT EXISTS grounded_impact_reviews_snapshot_idx ON grounded_impact_reviews(tenant_id, snapshot_id, recorded_at, digest)",
+    "ALTER TABLE grounded_impact_reviews ENABLE ROW LEVEL SECURITY",
+    "ALTER TABLE grounded_impact_reviews FORCE ROW LEVEL SECURITY",
+    "ALTER TABLE grounded_impact_review_meta ENABLE ROW LEVEL SECURITY",
+    "ALTER TABLE grounded_impact_review_meta FORCE ROW LEVEL SECURITY",
+    "DROP POLICY IF EXISTS grounded_impact_reviews_tenant_policy ON grounded_impact_reviews",
+    "CREATE POLICY grounded_impact_reviews_tenant_policy ON grounded_impact_reviews USING (tenant_id = NULLIF(current_setting('grounded.tenant_id', true), '')) WITH CHECK (tenant_id = NULLIF(current_setting('grounded.tenant_id', true), ''))",
+    "DROP POLICY IF EXISTS grounded_impact_meta_tenant_policy ON grounded_impact_review_meta",
+    "CREATE POLICY grounded_impact_meta_tenant_policy ON grounded_impact_review_meta USING (tenant_id = NULLIF(current_setting('grounded.tenant_id', true), '')) WITH CHECK (tenant_id = NULLIF(current_setting('grounded.tenant_id', true), ''))",
+    """CREATE OR REPLACE FUNCTION grounded_guard_impact_review_mutation() RETURNS trigger
+        LANGUAGE plpgsql AS $$ BEGIN
+        RAISE EXCEPTION 'impact review records are append-only';
+        END; $$""",
+    "DROP TRIGGER IF EXISTS grounded_impact_reviews_immutable ON grounded_impact_reviews",
+    "CREATE TRIGGER grounded_impact_reviews_immutable BEFORE UPDATE OR DELETE ON grounded_impact_reviews FOR EACH ROW EXECUTE FUNCTION grounded_guard_impact_review_mutation()",
+    """CREATE OR REPLACE FUNCTION grounded_update_impact_review_meta() RETURNS trigger
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$ BEGIN
+        INSERT INTO public.grounded_impact_review_meta(tenant_id, review_count, payload_bytes)
+        VALUES (NEW.tenant_id, 1, octet_length(NEW.payload))
+        ON CONFLICT (tenant_id) DO UPDATE SET
+            review_count = public.grounded_impact_review_meta.review_count + 1,
+            payload_bytes = public.grounded_impact_review_meta.payload_bytes + octet_length(NEW.payload);
+        RETURN NEW;
+        END; $$""",
+    "DROP TRIGGER IF EXISTS grounded_impact_reviews_count_insert ON grounded_impact_reviews",
+    "CREATE TRIGGER grounded_impact_reviews_count_insert AFTER INSERT ON grounded_impact_reviews FOR EACH ROW EXECUTE FUNCTION grounded_update_impact_review_meta()",
+)
+
+
+def _dsn(*, migration: bool = False) -> str:
+    name = "GROUNDED_IMPACT_REVIEW_MIGRATION_DATABASE_URL" if migration else "GROUNDED_IMPACT_REVIEW_DATABASE_URL"
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise RuntimeError(f"{name} is required for the PostgreSQL impact review store.")
+    return value
+
+
+def _tenant_id(value: str) -> str:
+    if not isinstance(value, str) or not _TENANT_ID_PATTERN.fullmatch(value):
+        raise ValueError("Impact review tenant ID is missing or invalid.")
+    return value
+
+
+def _check_schema(dsn: str) -> None:
+    global _SCHEMA_READY
+    if _SCHEMA_READY:
+        return
+    with _SCHEMA_LOCK:
+        if _SCHEMA_READY:
+            return
+        import psycopg
+
+        try:
+            with psycopg.connect(dsn) as connection:
+                tables = connection.execute(
+                    "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class "
+                    "WHERE oid IN (to_regclass('public.grounded_impact_reviews'), "
+                    "to_regclass('public.grounded_impact_review_meta'))",
+                ).fetchall()
+                if len(tables) != 2 or any(not row[1] or not row[2] for row in tables):
+                    raise RuntimeError("PostgreSQL impact review schema is missing or row security is not forced.")
+                triggers = connection.execute(
+                    "SELECT tgname, tgenabled FROM pg_trigger WHERE NOT tgisinternal AND tgname IN "
+                    "('grounded_impact_reviews_immutable', 'grounded_impact_reviews_count_insert')",
+                ).fetchall()
+                if len(triggers) != 2 or any(row[1] != "O" for row in triggers):
+                    raise RuntimeError("PostgreSQL impact review append-only or quota triggers are missing.")
+                policies = connection.execute(
+                    "SELECT tablename, policyname, cmd, qual, with_check FROM pg_policies WHERE schemaname = 'public' "
+                    "AND tablename IN ('grounded_impact_reviews', 'grounded_impact_review_meta')",
+                ).fetchall()
+                expected_policies = {
+                    ("grounded_impact_reviews", "grounded_impact_reviews_tenant_policy"),
+                    ("grounded_impact_review_meta", "grounded_impact_meta_tenant_policy"),
+                }
+                if (len(policies) != 2 or {(row[0], row[1]) for row in policies} != expected_policies
+                        or any(row[2] != "ALL" or "grounded.tenant_id" not in (row[3] or "")
+                               or "grounded.tenant_id" not in (row[4] or "") for row in policies)):
+                    raise RuntimeError("PostgreSQL impact review tenant policies are incomplete.")
+                functions = connection.execute(
+                    "SELECT p.proname, p.prosecdef, COALESCE(array_to_string(p.proconfig, ','), '') "
+                    "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+                    "WHERE n.nspname = 'public' AND p.proname IN "
+                    "('grounded_guard_impact_review_mutation', 'grounded_update_impact_review_meta')",
+                ).fetchall()
+                function_security = {row[0]: row[1:] for row in functions}
+                if (len(functions) != 2 or function_security.get("grounded_guard_impact_review_mutation", (True,))[0] is not False
+                        or function_security.get("grounded_update_impact_review_meta", (False, ""))[0] is not True
+                        or "search_path=pg_catalog, public" not in function_security["grounded_update_impact_review_meta"][1]):
+                    raise RuntimeError("PostgreSQL impact review trigger functions are not configured safely.")
+                role = connection.execute(
+                    "SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb FROM pg_roles WHERE rolname = current_user",
+                ).fetchone()
+                if role is None or any(role[index] for index in range(4)):
+                    raise RuntimeError("PostgreSQL impact review runtime connection role has elevated privileges.")
+                schema_privileges = connection.execute(
+                    "SELECT has_schema_privilege(current_user, 'public', 'USAGE'), "
+                    "has_schema_privilege(current_user, 'public', 'CREATE')",
+                ).fetchone()
+                if schema_privileges is None or schema_privileges[0] is not True or schema_privileges[1] is not False:
+                    raise RuntimeError("PostgreSQL impact review runtime schema privileges are unsafe or incomplete.")
+                permissions = connection.execute(
+                    "SELECT has_table_privilege(current_user, 'public.grounded_impact_reviews', 'SELECT'), "
+                    "has_table_privilege(current_user, 'public.grounded_impact_reviews', 'INSERT'), "
+                    "has_table_privilege(current_user, 'public.grounded_impact_reviews', 'UPDATE'), "
+                    "has_table_privilege(current_user, 'public.grounded_impact_reviews', 'DELETE'), "
+                    "has_table_privilege(current_user, 'public.grounded_impact_review_meta', 'SELECT'), "
+                    "has_table_privilege(current_user, 'public.grounded_impact_review_meta', 'INSERT'), "
+                    "has_table_privilege(current_user, 'public.grounded_impact_review_meta', 'UPDATE'), "
+                    "has_table_privilege(current_user, 'public.grounded_impact_review_meta', 'DELETE')",
+                ).fetchone()
+                if (permissions is None or permissions[0] is not True or permissions[1] is not True
+                        or any(permissions[index] is not False for index in (2, 3, 5, 6, 7))
+                        or permissions[4] is not True):
+                    raise RuntimeError("PostgreSQL impact review runtime table privileges are too broad or incomplete.")
+        except psycopg.Error as error:
+            raise RuntimeError("PostgreSQL impact review schema is not ready; run the impact review migration command.") from error
+        _SCHEMA_READY = True
+
+
+def _connect(tenant_id: str) -> Any:
+    import psycopg
+    from psycopg.rows import dict_row
+
+    tenant = _tenant_id(tenant_id)
+    dsn = _dsn()
+    _check_schema(dsn)
+    try:
+        connection = psycopg.connect(dsn, autocommit=True, row_factory=dict_row)
+        connection.execute("SELECT set_config('grounded.tenant_id', %s, false)", (tenant,))
+        return connection
+    except psycopg.Error as error:
+        raise RuntimeError("PostgreSQL impact review store could not be opened.") from error
+
+
+def store_impact_review(tenant_id: str, review: object) -> dict[str, Any]:
+    """Validate and append one candidate-only review under the database tenant policy."""
+    import psycopg
+
+    validated = validate_impact_review(review)
+    persisted = _dependency_artifact(validated)
+    payload, digest = _canonical_review(persisted)
+    tenant = _tenant_id(tenant_id)
+    if len(payload.encode("utf-8")) > _MAX_REVIEW_BYTES:
+        raise ValueError(f"Impact review dependency payload exceeds {_MAX_REVIEW_BYTES} bytes.")
+    with _connect(tenant) as connection:
+        try:
+            with connection.transaction():
+                connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (_ADVISORY_LOCK_NAMESPACE, tenant))
+                existing = connection.execute(
+                    "SELECT 1 FROM grounded_impact_reviews WHERE tenant_id = %s AND digest = %s",
+                    (tenant, digest),
+                ).fetchone()
+                if existing is not None:
+                    return {"digest": digest, "snapshot_id": persisted["snapshot_id"], "inserted": False}
+                usage = connection.execute(
+                    "SELECT review_count, payload_bytes FROM grounded_impact_review_meta WHERE tenant_id = %s",
+                    (tenant,),
+                ).fetchone()
+                count, stored_bytes = (0, 0) if usage is None else (usage["review_count"], usage["payload_bytes"])
+                if count >= _MAX_STORED_REVIEWS:
+                    raise RuntimeError("Impact review store reached its total record limit; refusing additional writes.")
+                if stored_bytes + len(payload.encode("utf-8")) > _MAX_STORED_BYTES:
+                    raise RuntimeError("Impact review store reached its total payload limit; refusing additional writes.")
+                connection.execute(
+                    "INSERT INTO grounded_impact_reviews(tenant_id, digest, snapshot_id, payload) VALUES (%s, %s, %s, %s)",
+                    (tenant, digest, persisted["snapshot_id"], payload),
+                )
+        except psycopg.Error as error:
+            raise RuntimeError("Unable to write the PostgreSQL impact review store.") from error
+    return {"digest": digest, "snapshot_id": persisted["snapshot_id"], "inserted": True}
+
+
+def load_impact_reviews(tenant_id: str, snapshot_id: str, *, limit: int = _MAX_REVIEWS) -> list[dict[str, Any]]:
+    """Load and integrity-check one tenant's dependency reviews for a snapshot."""
+    import psycopg
+
+    tenant = _tenant_id(tenant_id)
+    if not isinstance(snapshot_id, str) or not 1 <= len(snapshot_id) <= 200:
+        raise ValueError("Snapshot ID must be a nonempty string of at most 200 characters.")
+    if type(limit) is not int or not 1 <= limit <= _MAX_REVIEWS:
+        raise ValueError(f"Impact review limit must be an integer from 1 to {_MAX_REVIEWS}.")
+    with _connect(tenant) as connection:
+        try:
+            usage = connection.execute(
+                "SELECT COALESCE(SUM(octet_length(payload)), 0) AS payload_bytes FROM grounded_impact_reviews "
+                "WHERE tenant_id = %s AND snapshot_id = %s",
+                (tenant, snapshot_id),
+            ).fetchone()
+            if usage is not None and usage["payload_bytes"] > _MAX_LOADED_BYTES:
+                raise ValueError("Impact review store exceeds the read-size limit; refusing a partial impact comparison.")
+            rows = connection.execute(
+                "SELECT digest, payload FROM grounded_impact_reviews WHERE tenant_id = %s AND snapshot_id = %s "
+                "ORDER BY recorded_at, digest LIMIT %s",
+                (tenant, snapshot_id, limit + 1),
+            ).fetchall()
+        except psycopg.Error as error:
+            raise RuntimeError("Unable to read the PostgreSQL impact review store.") from error
+    if len(rows) > limit:
+        raise ValueError("Impact review store exceeds the per-snapshot limit; refusing a partial impact comparison.")
+    reviews: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            payload = row["payload"]
+            if not isinstance(payload, str):
+                raise ValueError("payload is not text")
+            decoded = json.loads(payload, object_pairs_hook=_reject_duplicate_keys)
+            validated = validate_impact_review(decoded)
+            _, actual_digest = _canonical_review(validated)
+        except (ValueError, TypeError) as error:
+            raise ValueError("Impact review store contains an invalid review artifact.") from error
+        if actual_digest != row["digest"] or validated["snapshot_id"] != snapshot_id:
+            raise ValueError("Impact review store integrity check failed.")
+        reviews.append(validated)
+    return reviews
+
+
+def reset_schema_cache_for_tests() -> None:
+    """Clear process-local schema readiness state for integration test isolation."""
+    global _SCHEMA_READY
+    with _SCHEMA_LOCK:
+        _SCHEMA_READY = False
+
+
+def main() -> None:
+    """Apply the PostgreSQL impact review schema as an explicit deployment step."""
+    parser = argparse.ArgumentParser(description="Manage the PostgreSQL impact review schema.")
+    parser.add_argument("command", choices=("migrate",))
+    parser.parse_args()
+    migration_dsn = _dsn(migration=True)
+    runtime_role = os.environ.get("GROUNDED_IMPACT_REVIEW_RUNTIME_DATABASE_ROLE", "").strip()
+    if not _ROLE_PATTERN.fullmatch(runtime_role):
+        parser.error("GROUNDED_IMPACT_REVIEW_RUNTIME_DATABASE_ROLE must be a valid configured role name.")
+    import psycopg
+    from psycopg import sql
+
+    try:
+        with psycopg.connect(migration_dsn) as connection:
+            with connection.transaction():
+                encoding = connection.execute(
+                    "SELECT pg_encoding_to_char(encoding) FROM pg_database WHERE datname = current_database()",
+                ).fetchone()
+                if encoding is None or encoding[0] != "UTF8":
+                    raise RuntimeError("PostgreSQL impact review database must use UTF8 encoding.")
+                connection.execute("SELECT pg_advisory_xact_lock(%s)", (_ADVISORY_LOCK_NAMESPACE,))
+                for statement in _SCHEMA:
+                    connection.execute(statement)
+                role = connection.execute(
+                    "SELECT rolsuper, rolbypassrls, rolname = current_user, "
+                    "pg_has_role(rolname, current_user, 'MEMBER') FROM pg_roles WHERE rolname = %s",
+                    (runtime_role,),
+                ).fetchone()
+                if role is None or role[0] or role[1] or role[2] or role[3]:
+                    raise RuntimeError("Impact review runtime role must be separate from the migrator and have no superuser, owner, or RLS bypass privileges.")
+                elevated_membership = connection.execute(
+                    "SELECT EXISTS (SELECT 1 FROM pg_roles elevated WHERE (elevated.rolsuper OR elevated.rolbypassrls) "
+                    "AND pg_has_role(%s, elevated.rolname, 'MEMBER'))",
+                    (runtime_role,),
+                ).fetchone()
+                if elevated_membership is None or elevated_membership[0]:
+                    raise RuntimeError("Impact review runtime role must not inherit or assume a superuser or RLS-bypass role.")
+                owners = connection.execute(
+                    "SELECT tableowner FROM pg_tables WHERE schemaname = 'public' "
+                    "AND tablename IN ('grounded_impact_reviews', 'grounded_impact_review_meta')",
+                ).fetchall()
+                if len(owners) != 2 or any(owner[0] == runtime_role for owner in owners):
+                    raise RuntimeError("Impact review runtime role must not own the impact review tables.")
+                connection.execute("REVOKE ALL ON grounded_impact_reviews, grounded_impact_review_meta FROM PUBLIC")
+                connection.execute(
+                    sql.SQL("REVOKE ALL ON grounded_impact_reviews, grounded_impact_review_meta FROM {}")
+                    .format(sql.Identifier(runtime_role)),
+                )
+                connection.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+                connection.execute(
+                    sql.SQL("REVOKE CREATE ON SCHEMA public FROM {}")
+                    .format(sql.Identifier(runtime_role)),
+                )
+                connection.execute(
+                    sql.SQL("GRANT SELECT, INSERT ON grounded_impact_reviews TO {}")
+                    .format(sql.Identifier(runtime_role)),
+                )
+                connection.execute(
+                    sql.SQL("GRANT SELECT ON grounded_impact_review_meta TO {}")
+                    .format(sql.Identifier(runtime_role)),
+                )
+                connection.execute(
+                    sql.SQL("GRANT USAGE ON SCHEMA public TO {}")
+                    .format(sql.Identifier(runtime_role)),
+                )
+                permissions = connection.execute(
+                    "SELECT has_table_privilege(%s, 'public.grounded_impact_reviews', 'SELECT'), "
+                    "has_table_privilege(%s, 'public.grounded_impact_reviews', 'INSERT'), "
+                    "has_table_privilege(%s, 'public.grounded_impact_reviews', 'UPDATE'), "
+                    "has_table_privilege(%s, 'public.grounded_impact_reviews', 'DELETE'), "
+                    "has_table_privilege(%s, 'public.grounded_impact_review_meta', 'SELECT'), "
+                    "has_table_privilege(%s, 'public.grounded_impact_review_meta', 'INSERT'), "
+                    "has_table_privilege(%s, 'public.grounded_impact_review_meta', 'UPDATE'), "
+                    "has_table_privilege(%s, 'public.grounded_impact_review_meta', 'DELETE')",
+                    (runtime_role,) * 8,
+                ).fetchone()
+                if (permissions is None or permissions[0] is not True or permissions[1] is not True
+                        or any(permissions[index] is not False for index in (2, 3, 5, 6, 7))
+                        or permissions[4] is not True):
+                    raise RuntimeError("Impact review runtime role has unsafe or incomplete table privileges.")
+    except psycopg.Error as error:
+        raise RuntimeError("The PostgreSQL impact review schema could not be initialized.") from error
+    reset_schema_cache_for_tests()
+
+
+if __name__ == "__main__":
+    main()

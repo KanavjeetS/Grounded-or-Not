@@ -31,7 +31,11 @@ REQUIRED_FILES = {
     "grounded/review-dataset.schema.json",
     "grounded/policy-test-run.schema.json",
     "grounded/policy-tests-run-request.schema.json",
+    "grounded/impact-review.schema.json",
     "grounded/client.py",
+    "grounded/impact_contract.py",
+    "grounded/impact_store.py",
+    "grounded/impact_store_postgres.py",
     "grounded/request_ids.py",
     "grounded/request_auth.py",
     "grounded/batch_jobs.py",
@@ -141,6 +145,7 @@ def main() -> int:
             "from grounded_mcp.server import create_server; "
             "from grounded.request_ids import RequestIDMiddleware; from grounded.request_auth import APIKeyAuthMiddleware; "
             "from grounded.telemetry import configure_telemetry; "
+            "from grounded.impact_store_postgres import load_impact_reviews; "
             "result = CliRunner().invoke(app, ['interface']); "
             "print(result.stdout, end=''); "
             "print('\\nImported grounded from: ' + sys.modules['grounded'].__file__, file=sys.stderr); "
@@ -336,7 +341,7 @@ def main() -> int:
     if claim_diagnostic_schema_bytes != repository_claim_diagnostic_schema or claim_diagnostic_schema_bytes != packaged_claim_diagnostic_schema:
         print("The packaged claim diagnostic schema differs from the shared or core package contract.", file=sys.stderr)
         return 1
-    print(f"{wheels[0].name} contains the CLI contract, policy artifacts, dense retrieval runtime, durable batch store, OAuth-protected MCP server, HTTP request IDs, opt-in telemetry hooks, and Python SDK.")
+    print(f"{wheels[0].name} contains the CLI contract, policy artifacts, dense retrieval runtime, tenant-isolated impact review store, durable batch store, OAuth-protected MCP server, HTTP request IDs, opt-in telemetry hooks, and Python SDK.")
     return 0
 
 

@@ -34,6 +34,10 @@ from grounded.published_claim_diagnostic import diagnose_published_claim_at, dia
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
 from grounded.impact_store import load_impact_reviews, store_impact_review
+from grounded.impact_store_postgres import (
+    load_impact_reviews as load_postgres_impact_reviews,
+    store_impact_review as store_postgres_impact_review,
+)
 from grounded.grounding_diagnostic import LocalGroundingService, ModelUnavailable
 from grounded.slot_validation import compare_durations
 from grounded.ensemble_diagnostic import LocalNliService, diagnose_ensemble
@@ -1393,7 +1397,14 @@ def snapshot_diff(request: SnapshotDiffRequest) -> dict[str, Any]:
 def save_impact_review(request: ImpactReviewStoreRequest, http_request: Request) -> dict[str, Any]:
     """Persist a validated dependency-only review in the authenticated tenant's store."""
     try:
-        return {"schema_version": "0.1", **store_impact_review(_impact_review_store_path(http_request), request.review)}
+        if os.environ.get("GROUNDED_IMPACT_REVIEW_DATABASE_URL", "").strip():
+            tenant_id = getattr(http_request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing.")
+            saved = store_postgres_impact_review(tenant_id, request.review)
+        else:
+            saved = store_impact_review(_impact_review_store_path(http_request), request.review)
+        return {"schema_version": "0.1", **saved}
     except HTTPException:
         raise
     except (ValueError, TypeError) as error:
@@ -1409,8 +1420,14 @@ def get_impact_reviews(
 ) -> dict[str, Any]:
     """List candidate reviews for one snapshot from the authenticated tenant's store."""
     try:
-        database = _impact_review_store_path(http_request)
-        reviews = load_impact_reviews(database, snapshot_id) if database.exists() else []
+        if os.environ.get("GROUNDED_IMPACT_REVIEW_DATABASE_URL", "").strip():
+            tenant_id = getattr(http_request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing.")
+            reviews = load_postgres_impact_reviews(tenant_id, snapshot_id)
+        else:
+            database = _impact_review_store_path(http_request)
+            reviews = load_impact_reviews(database, snapshot_id) if database.exists() else []
         return {"schema_version": "0.1", "snapshot_id": snapshot_id, "reviews": reviews,
                 "count": len(reviews), "coverage_verified": False}
     except HTTPException:

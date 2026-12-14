@@ -69,6 +69,17 @@ api:
       accessModes:
         - ReadWriteOnce
       size: 10Gi
+  impactReviews:
+    database:
+      enabled: false
+      existingSecret:
+        name: ""
+        runtimeUrlKey: database-url
+      migration:
+        enabled: false
+        existingSecretName: ""
+        migrationUrlKey: migration-database-url
+        runtimeRoleName: grounded_impact_review_runtime
   backups:
     enabled: false
     schedule: "0 2 * * *"

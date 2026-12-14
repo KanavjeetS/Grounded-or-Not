@@ -57,6 +57,9 @@ jobs:
       GROUNDED_BATCH_MIGRATION_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/grounded
       GROUNDED_BATCH_RUNTIME_DATABASE_ROLE: grounded_app
       GROUNDED_BATCH_WORKER_DATABASE_ROLE: grounded_worker
+      GROUNDED_IMPACT_REVIEW_DATABASE_URL: postgresql://grounded_app:app-password@localhost:5432/grounded_impact_reviews
+      GROUNDED_IMPACT_REVIEW_MIGRATION_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/grounded_impact_reviews
+      GROUNDED_IMPACT_REVIEW_RUNTIME_DATABASE_ROLE: grounded_app
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -73,13 +76,20 @@ jobs:
           with psycopg.connect(os.environ["GROUNDED_BATCH_MIGRATION_DATABASE_URL"], autocommit=True) as db:
               db.execute("CREATE ROLE grounded_app LOGIN PASSWORD 'app-password'")
               db.execute("CREATE ROLE grounded_worker LOGIN NOBYPASSRLS PASSWORD 'worker-password'")
+              db.execute("CREATE DATABASE grounded_impact_reviews OWNER postgres")
+              db.execute("REVOKE CONNECT ON DATABASE grounded_impact_reviews FROM PUBLIC")
+              db.execute("GRANT CONNECT ON DATABASE grounded_impact_reviews TO grounded_app")
           PY
       - name: Apply the PostgreSQL batch schema
         run: uv run --locked --extra server python -m grounded.batch_postgres migrate
       - name: Verify PostgreSQL batch migration is idempotent
         run: uv run --locked --extra server python -m grounded.batch_postgres migrate
+      - name: Apply the PostgreSQL impact review schema
+        run: uv run --locked --extra server python -m grounded.impact_store_postgres migrate
+      - name: Verify PostgreSQL impact review migration is idempotent
+        run: uv run --locked --extra server python -m grounded.impact_store_postgres migrate
       - name: Verify PostgreSQL row security and durable worker behavior
-        run: uv run --locked --extra dev --extra server pytest -q tests/test_batch_jobs_postgres.py
+        run: uv run --locked --extra dev --extra server pytest -q tests/test_batch_jobs_postgres.py tests/test_impact_store_postgres.py
   dashboard:
     runs-on: ubuntu-latest
     defaults:
@@ -134,6 +144,29 @@ jobs:
           helm template grounded deploy/helm/grounded-or-not --namespace grounded
           --set api.batchJobs.enabled=true
           --set api.batchJobs.database.existingSecret.name=grounded-batch-database
+      - name: Render PostgreSQL-backed impact review storage
+        run: |
+          set -euo pipefail
+          rendered="$(helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.impactReviews.database.enabled=true \
+            --set api.impactReviews.database.existingSecret.name=grounded-impact-review-database \
+            --set api.impactReviews.database.migration.enabled=true \
+            --set api.impactReviews.database.migration.existingSecretName=grounded-impact-review-migration)"
+          grep -Fq 'name: GROUNDED_IMPACT_REVIEW_DATABASE_URL' <<< "$rendered"
+          grep -Fq 'name: GROUNDED_IMPACT_REVIEW_MIGRATION_DATABASE_URL' <<< "$rendered"
+          grep -Fq 'command: ["python", "-m", "grounded.impact_store_postgres", "migrate"]' <<< "$rendered"
+          grep -Fq 'helm.sh/hook: pre-install,pre-upgrade' <<< "$rendered"
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.impactReviews.database.enabled=true; then
+            echo 'PostgreSQL impact review storage must require a runtime Secret.' >&2
+            exit 1
+          fi
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.impactReviews.database.migration.enabled=true \
+            --set api.impactReviews.database.migration.existingSecretName=grounded-impact-review-migration; then
+            echo 'Impact review migration must require PostgreSQL storage and a runtime Secret.' >&2
+            exit 1
+          fi
       - name: Render external verification batch workers
         run: |
           set -euo pipefail
