@@ -27,7 +27,7 @@ from grounded.surface_markers import extract_surface_markers
 from grounded.decomposition_guards import extract_context_references, guard_segmentation
 from grounded.slot_validation import compare_durations
 
-PIPELINE_VERSION = "0.34.0-conditional-duration-guard"
+PIPELINE_VERSION = "0.35.0-tier-a-shared-modal"
 EXHAUSTIVE_CLAUSE_LIMIT = 200
 _CONDITIONAL_CUE = re.compile(
     r"\b(?:if|unless|when|whenever|provided\s+that|only\s+if|as\s+long\s+as|"
