@@ -18,6 +18,11 @@ _DEFINITION = re.compile(
     r"(?:means|shall\s+mean|refers?\s+to|includes|is\s+defined\s+as|has\s+the\s+meaning)\b",
     re.IGNORECASE,
 )
+_UNQUOTED_DEFINITION = re.compile(
+    r"(?:^|(?<=[.;:]\s))(?:(?:[Aa]n?|[Tt]he)\s+)?"
+    r"(?P<term>[A-Z][A-Za-z0-9’'-]*(?:[ \t]+[A-Za-z][A-Za-z0-9’'-]*){0,4})[ \t]+"
+    r"(?i:means|shall\s+mean|refers?\s+to|includes|is\s+defined\s+as|has\s+the\s+meaning)\b"
+)
 
 
 def _term_key(term: str) -> str:
@@ -34,9 +39,9 @@ def propose_crossrefs(
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
     """Suggest unreviewed edges and unresolved references from paragraph text.
 
-    Explicit section or clause references and explicitly quoted defined terms
-    are recognized. Resolution never crosses documents; inferred or unquoted
-    definitions are intentionally left for review.
+    Explicit section or clause references, explicitly quoted defined terms,
+    and narrowly formatted sentence-leading unquoted definitions are recognized.
+    Resolution never crosses documents; all inferred edges remain review-only.
     """
     headings: defaultdict[tuple[str, str], list[str]] = defaultdict(list)
     definitions: defaultdict[tuple[str, str], set[str]] = defaultdict(set)
@@ -48,7 +53,9 @@ def propose_crossrefs(
             number = next(value for value in match.groups() if value is not None)
             headings[(clause["document_id"], number)].append(clause["clause_id"])
             heading_spans[clause["clause_id"]] = match.span()
-        for definition in _DEFINITION.finditer(clause["text"]):
+        definitions_in_clause = [*_DEFINITION.finditer(clause["text"]),
+                                 *_UNQUOTED_DEFINITION.finditer(clause["text"])]
+        for definition in definitions_in_clause:
             term = " ".join(definition.group("term").split())
             key = (clause["document_id"], _term_key(term))
             definitions[key].add(clause["clause_id"])
