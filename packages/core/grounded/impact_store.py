@@ -1,0 +1,139 @@
+"""Append-only SQLite storage for local candidate impact-review artifacts."""
+
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import sqlite3
+from typing import Any
+
+from grounded.impact_contract import validate_impact_review
+
+_SCHEMA_VERSION = 1
+_MAX_REVIEWS = 1000
+
+
+def _canonical_review(review: dict[str, Any]) -> tuple[str, str]:
+    payload = json.dumps(review, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    digest = "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return payload, digest
+
+
+def _dependency_artifact(review: dict[str, Any]) -> dict[str, Any]:
+    """Persist only fields required by diff, omitting answer text and model evidence."""
+    keys = ("schema_version", "snapshot_id", "diagnostics_truncated", "dependencies")
+    return {key: review[key] for key in keys if key in review}
+
+
+def _initialize(connection: sqlite3.Connection) -> None:
+    version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+    if version not in {0, _SCHEMA_VERSION}:
+        raise RuntimeError("Impact review store uses an unsupported schema version.")
+    connection.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS impact_reviews (
+            digest TEXT PRIMARY KEY CHECK(length(digest) = 71),
+            snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) BETWEEN 1 AND 200),
+            recorded_at TEXT NOT NULL,
+            payload TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS impact_reviews_snapshot_idx
+            ON impact_reviews(snapshot_id, recorded_at, digest);
+        CREATE TRIGGER IF NOT EXISTS impact_reviews_no_update
+            BEFORE UPDATE ON impact_reviews BEGIN
+            SELECT RAISE(ABORT, 'impact review records are append-only');
+        END;
+        CREATE TRIGGER IF NOT EXISTS impact_reviews_no_delete
+            BEFORE DELETE ON impact_reviews BEGIN
+            SELECT RAISE(ABORT, 'impact review records are append-only');
+        END;
+        """
+    )
+    if version == 0:
+        connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+
+
+def store_impact_review(database: Path, review: object) -> dict[str, Any]:
+    """Validate and append one immutable candidate review, deduplicating exact content."""
+    validated = validate_impact_review(review)
+    persisted = _dependency_artifact(validated)
+    path = database.expanduser().resolve()
+    if path.exists() and not path.is_file():
+        raise ValueError("Impact review store path must be a file.")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        if not path.is_file():
+            raise ValueError("Impact review store path must be a regular file.")
+        if os.name == "posix" and stat.S_IMODE(path.stat().st_mode) & 0o077:
+            raise ValueError("Impact review store must not be accessible by group or other users.")
+    else:
+        os.close(descriptor)
+    payload, digest = _canonical_review(persisted)
+    recorded_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    try:
+        with sqlite3.connect(path, timeout=30) as connection:
+            connection.execute("PRAGMA busy_timeout = 30000")
+            _initialize(connection)
+            inserted = connection.execute(
+                "INSERT OR IGNORE INTO impact_reviews(digest, snapshot_id, recorded_at, payload) VALUES(?, ?, ?, ?)",
+                (digest, persisted["snapshot_id"], recorded_at, payload),
+            ).rowcount == 1
+    except sqlite3.Error as error:
+        raise RuntimeError("Unable to write the local impact review store.") from error
+    return {"digest": digest, "snapshot_id": persisted["snapshot_id"], "inserted": inserted}
+
+
+def load_impact_reviews(database: Path, snapshot_id: str, *, limit: int = _MAX_REVIEWS) -> list[dict[str, Any]]:
+    """Load and integrity-check candidate reviews for one snapshot identity."""
+    if not isinstance(snapshot_id, str) or not snapshot_id or len(snapshot_id) > 200:
+        raise ValueError("Snapshot ID must be a nonempty string of at most 200 characters.")
+    if type(limit) is not int or not 1 <= limit <= _MAX_REVIEWS:
+        raise ValueError(f"Impact review limit must be an integer from 1 to {_MAX_REVIEWS}.")
+    path = database.expanduser().resolve()
+    if not path.is_file():
+        raise ValueError("Impact review store does not exist or is not a file.")
+    if os.name == "posix" and stat.S_IMODE(path.stat().st_mode) & 0o077:
+        raise ValueError("Impact review store must not be accessible by group or other users.")
+    uri = path.as_uri() + "?mode=ro"
+    try:
+        with sqlite3.connect(uri, uri=True, timeout=30) as connection:
+            connection.execute("PRAGMA busy_timeout = 30000")
+            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            if version != _SCHEMA_VERSION:
+                raise ValueError("Impact review store has an unsupported schema version.")
+            rows = connection.execute(
+                "SELECT digest, payload FROM impact_reviews WHERE snapshot_id = ? "
+                "ORDER BY recorded_at, digest LIMIT ?",
+                (snapshot_id, limit + 1),
+            ).fetchall()
+    except sqlite3.Error as error:
+        raise RuntimeError("Unable to read the local impact review store.") from error
+    if len(rows) > limit:
+        raise ValueError("Impact review store exceeds the per-snapshot limit; refusing a partial impact comparison.")
+    reviews: list[dict[str, Any]] = []
+    for digest, payload in rows:
+        if not isinstance(payload, str):
+            raise ValueError("Impact review store contains a malformed payload.")
+        try:
+            review = json.loads(payload, object_pairs_hook=_reject_duplicate_keys)
+            validated = validate_impact_review(review)
+            _, actual_digest = _canonical_review(validated)
+        except (ValueError, TypeError, json.JSONDecodeError) as error:
+            raise ValueError("Impact review store contains an invalid review artifact.") from error
+        if actual_digest != digest or validated["snapshot_id"] != snapshot_id:
+            raise ValueError("Impact review store integrity check failed.")
+        reviews.append(validated)
+    return reviews
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Impact review store contains duplicate JSON keys.")
+        result[key] = value
+    return result

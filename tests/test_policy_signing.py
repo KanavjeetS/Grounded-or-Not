@@ -21,6 +21,7 @@ from grounded.policy_store import (
     resolve_publication_at, restore_policy_store, verify_policy_store_backup,
 )
 from grounded.active_policy import _resolved_required_mentions, replay_resolved_publication, verify_active_publication
+from grounded.impact_store import load_impact_reviews
 from grounded.claim_binding import validate_claim_binding_references
 from grounded.contracts import ActiveGuardrailResponse
 from grounded.guardrail import decide_delivery
@@ -298,17 +299,21 @@ def test_complete_signed_policy_coverage_applies_replayable_answer_verdict(signe
     answer_path = tmp_path / "answer.txt"
     keyring_path = tmp_path / "keyring.json"
     context_path = tmp_path / "context.json"
+    impact_store_path = tmp_path / "impact-reviews.sqlite3"
     answer_path.write_text(answer, encoding="utf-8")
     keyring_path.write_text(json.dumps(keyring), encoding="utf-8")
     context_path.write_text(json.dumps(context), encoding="utf-8")
     cli_result = CliRunner().invoke(cli_app, [
         "check", "--answer", str(answer_path), "--active-policy-store", str(store),
         "--keyring", str(keyring_path), "--context", str(context_path), "--resolved-at", timestamp,
+        "--impact-review-store", str(impact_store_path),
     ])
     assert cli_result.exit_code == 30, cli_result.output
     cli_report = json.loads(cli_result.stdout)["report"]
     assert cli_report["answer_verdict"] == result["report"]["answer_verdict"]
     assert cli_report["provenance"]["report_hash"] == result["report"]["provenance"]["report_hash"]
+    stored_reviews = load_impact_reviews(impact_store_path, snapshot["snapshot_id"])
+    assert stored_reviews == [result["impact_review"]]
 
 
 def test_signed_required_facts_are_reported_with_their_source(signed_policy_case, tmp_path):

@@ -1,36 +1,18 @@
 """Compare source identity and document metadata in validated draft snapshots."""
 
 from collections import defaultdict
-from functools import lru_cache
-from importlib.resources import files
 import json
 from typing import Any
 
-from jsonschema import Draft202012Validator
-
 from grounded.claim_binding import normalize_bound_phrase
+from grounded.impact_contract import validate_impact_review
 from grounded.policy import validate_draft_snapshot, validate_rules
-
-
-@lru_cache(maxsize=1)
-def _impact_review_validator() -> Draft202012Validator:
-    schema = json.loads(files("grounded").joinpath("impact-review.schema.json").read_text(encoding="utf-8"))
-    Draft202012Validator.check_schema(schema)
-    return Draft202012Validator(schema)
 
 
 def _validate_impact_review(review: dict[str, Any], index: int, before_snapshot_id: str) -> None:
     if review.get("snapshot_id") != before_snapshot_id:
         raise ValueError(f"Impact review {index} must contain candidate dependencies for the before snapshot.")
-    errors = sorted(_impact_review_validator().iter_errors(review), key=lambda error: list(error.absolute_path))
-    if errors:
-        error = errors[0]
-        location = ".".join(str(part) for part in error.absolute_path) or "root"
-        raise ValueError(f"Impact review {index} is malformed at {location}: {error.message}")
-    records = review["dependencies"]["claims"]
-    claim_ids = [record["claim_id"] for record in records]
-    if len(claim_ids) != len(set(claim_ids)):
-        raise ValueError(f"Impact review {index} contains duplicate claim IDs.")
+    validate_impact_review(review, index=index)
 
 
 def compare_snapshots(

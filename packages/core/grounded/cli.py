@@ -47,6 +47,7 @@ from grounded.published_claim_diagnostic import diagnose_published_claim_at, dia
 from grounded.replay import replay_report, validate_replay_inputs
 from grounded.active_policy import replay_resolved_publication
 from grounded.policy_diff import compare_snapshots
+from grounded.impact_store import load_impact_reviews, store_impact_review
 from grounded.source_citation_review import review_source_citations
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
 from grounded.review_dataset import build_claim_evaluation_suite, inspect_review_dataset, validate_evaluation_splits
@@ -286,6 +287,8 @@ def check(
     resolved_at: str = typer.Option(None, "--resolved-at", help="Resolve the signed publication active at this UTC ISO timestamp (requires --active-policy-store)."),
     impact_review_out: Path = typer.Option(None, "--impact-review-out", dir_okay=False,
                                            help="Write candidate signed-policy dependencies as a JSON array for grounded diff."),
+    impact_review_store: Path = typer.Option(None, "--impact-review-store", dir_okay=False,
+                                              help="Append candidate signed-policy dependencies to a local SQLite store."),
 ) -> None:
     """Check an answer and return a review report."""
     if format not in {"json", "table", "junit", "sarif"}:
@@ -309,8 +312,8 @@ def check(
     if resolved_at is not None and active_policy_store is None:
         typer.echo("--resolved-at requires --active-policy-store.", err=True)
         raise typer.Exit(2)
-    if impact_review_out is not None and active_policy_store is None:
-        typer.echo("--impact-review-out requires --active-policy-store.", err=True)
+    if (impact_review_out is not None or impact_review_store is not None) and active_policy_store is None:
+        typer.echo("--impact-review-out and --impact-review-store require --active-policy-store.", err=True)
         raise typer.Exit(2)
     if active_policy_store is not None and format != "json":
         typer.echo("--active-policy-store requires --format json.", err=True)
@@ -342,6 +345,11 @@ def check(
                     impact_review_out,
                     (json.dumps([impact_review], indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
                 )
+            if impact_review_store is not None:
+                impact_review = active_policy_result.get("impact_review")
+                stored = store_impact_review(impact_review_store, impact_review)
+                state = "stored" if stored["inserted"] else "already present"
+                typer.echo(f"Impact review {state}: {stored['digest']} ({stored['snapshot_id']}).", err=True)
         else:
             if policy is None:
                 raise ValueError("A policy text file is required without --active-policy-store.")
@@ -846,10 +854,15 @@ def diff_snapshots(
     after_rules: Path = typer.Option(None, "--after-rules", exists=True, dir_okay=False, readable=True),
     impact_reviews: Path = typer.Option(None, "--impact-reviews", exists=True, dir_okay=False, readable=True,
                                         help="JSON array of prior snapshot review artifacts with captured dependencies."),
+    impact_review_store: Path = typer.Option(None, "--impact-review-store", exists=True, dir_okay=False, readable=True,
+                                             help="Load candidate review dependencies from a local SQLite store."),
 ) -> None:
     """Compare draft snapshots and optionally find candidate dependency intersections."""
     if format not in {"json", "table"}:
         typer.echo("Format must be json or table.", err=True)
+        raise typer.Exit(2)
+    if impact_reviews is not None and impact_review_store is not None:
+        typer.echo("Use either --impact-reviews or --impact-review-store, not both.", err=True)
         raise typer.Exit(2)
     try:
         old_rules = _read_json(before_rules) if before_rules else None
@@ -857,7 +870,10 @@ def diff_snapshots(
         reviews = _read_json(impact_reviews) if impact_reviews else None
         if reviews is not None and (not isinstance(reviews, list) or any(not isinstance(item, dict) for item in reviews)):
             raise ValueError("Impact reviews must be a JSON array of snapshot review objects.")
-        result = compare_snapshots(read_draft_snapshot(before), read_draft_snapshot(after), old_rules, new_rules, reviews)
+        before_snapshot = read_draft_snapshot(before)
+        if impact_review_store is not None:
+            reviews = load_impact_reviews(impact_review_store, before_snapshot["snapshot_id"])
+        result = compare_snapshots(before_snapshot, read_draft_snapshot(after), old_rules, new_rules, reviews)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         typer.echo(f"Unable to compare snapshots: {error}", err=True)
         raise typer.Exit(2) from error

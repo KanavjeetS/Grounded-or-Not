@@ -713,6 +713,29 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "impact_review_store",
+          "kind": "option",
+          "flags": [
+            "--impact-review-store"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Append candidate signed-policy dependencies to a local SQLite store.",
+          "constraints": {
+            "path": {
+              "exists": false,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
         }
       ],
       "exit_codes": {
@@ -2486,6 +2509,29 @@
           "required": false,
           "multiple": false,
           "help": "JSON array of prior snapshot review artifacts with captured dependencies.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "impact_review_store",
+          "kind": "option",
+          "flags": [
+            "--impact-review-store"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Load candidate review dependencies from a local SQLite store.",
           "constraints": {
             "path": {
               "exists": true,

@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 
 from grounded.api import app as api
 from grounded.cli import app as cli
+from grounded.impact_store import store_impact_review
 from grounded.policy import compile_text_policies
 from grounded.policy_diff import compare_snapshots
 
@@ -99,6 +100,12 @@ def test_candidate_impact_finds_changed_dependencies_and_preserves_unverified_sc
     reviews_path.write_text(json.dumps([review]), encoding="utf-8")
     cli_result = CliRunner().invoke(cli, ["diff", str(before_path), str(after_path), "--impact-reviews", str(reviews_path)])
     assert cli_result.exit_code == 0 and json.loads(cli_result.stdout) == result
+    database = tmp_path / "impact-reviews.sqlite3"
+    store_impact_review(database, review)
+    stored_result = CliRunner().invoke(cli, [
+        "diff", str(before_path), str(after_path), "--impact-review-store", str(database),
+    ])
+    assert stored_result.exit_code == 0 and json.loads(stored_result.stdout) == result
 
 
 def test_candidate_impact_matches_changed_rules_for_reviewed_action():
