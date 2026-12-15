@@ -23,6 +23,45 @@ Create the namespace, a Kubernetes Secret containing a 32–512 character URL-sa
 
 To scale the API, set `api.replicas` above `1`. With filesystem policy history, provision the policy PVC with a ReadWriteMany storage class that supports the filesystem locking and atomic rename operations used by the policy store. Alternatively, configure both `api.policyStore.database.enabled` and `api.impactReviews.database.enabled` and disable filesystem-dependent batch jobs, MCP, and scheduled policy backups to use the database-only mode without a shared policy PVC. When batch jobs are enabled, configure the PostgreSQL runtime and worker credentials and enable `api.batchJobs.worker`; the chart rejects multi-replica SQLite-backed batch execution. Use shared Redis/Valkey-backed quota or idempotency settings when those features are enabled across replicas.
 
+### Network isolation
+
+Network policies are disabled by default because enforcement and permitted external destinations depend on the cluster's CNI and services. Set `networkPolicy.enabled: true` to isolate every pod created by this chart for both ingress and egress. The chart applies only the allow rules supplied in `networkPolicy.ingress` and `networkPolicy.egress`; an empty list denies that direction. Rules use standard Kubernetes `NetworkPolicy` syntax. For example, this permits same-namespace dashboard-to-API traffic and DNS egress to a common CoreDNS label set:
+
+```yaml
+networkPolicy:
+  enabled: true
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: dashboard
+      ports:
+        - protocol: TCP
+          port: 18091
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: api
+      ports:
+        - protocol: TCP
+          port: 18091
+```
+
+Adapt selectors, ports, and destinations for the cluster. Add ingress-controller rules for dashboard or MCP access and egress rules for PostgreSQL, Redis/Valkey, object storage, telemetry, and identity-provider endpoints that are enabled in the deployment. Standard Kubernetes policies cannot allow FQDNs, so resolve external services to maintained CIDR ranges or use a CNI-specific policy mechanism. Verify that the CNI enforces `NetworkPolicy` and that node-originated readiness and liveness probes still work before applying the policy to production workloads.
+
 Example `site-values.yaml`:
 
 ```yaml
@@ -271,5 +310,5 @@ The chart mounts the embedding model PVC read-only and configures `GROUNDED_EMBE
 - API and dashboard pods use non-root UIDs, read-only root filesystems, dropped capabilities, RuntimeDefault seccomp, no service-account token, resource requests/limits, and HTTP health probes.
 - The API uses a Recreate update strategy with one replica and a zero-unavailable RollingUpdate strategy with multiple replicas; the chart enforces the shared-storage or database-only requirements above.
 - API and dashboard write scratch/configuration data only to bounded memory-backed `emptyDir` mounts. The policy-store lock wait defaults to 5 seconds (`api.policyStoreLockTimeoutSeconds`); API lock timeouts return HTTP 503 with `Retry-After: 1`.
-- The chart exposes staged policy-store restore through `api.policyStoreRestoreDir` and optional scheduled verified backups on a separate PVC and S3-compatible object storage. Remote retention and immutability policies are configured in the storage account. External telemetry, network policies, SAML, and tenant isolation remain required before a multi-tenant or regulated production rollout.
+- The chart exposes staged policy-store restore through `api.policyStoreRestoreDir` and optional scheduled verified backups on a separate PVC and S3-compatible object storage. Remote retention and immutability policies are configured in the storage account. Before production, qualify the CNI-enforced network policy rules, external telemetry, SAML, tenant isolation, and other controls required by the deployment.
 - The chart does not publish images. On a published `v<project-version>` GitHub release, the repository release workflow builds the API and dashboard images, attaches SBOM and maximum-mode provenance attestations, signs each image digest with Cosign keyless signing, and verifies the signature. Pin the resulting immutable digest in Helm values and verify it against the `release-images.yml` GitHub Actions identity before deployment. The image release workflow requires the tagged commit to be on `main` and its CI, CodeQL, and secret-scan runs to pass. This release automation establishes artifact provenance; it does not replace pilot acceptance, production qualification, or an operator's image approval process.

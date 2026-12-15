@@ -152,6 +152,8 @@ jobs:
           echo "$PWD/linux-amd64" >> "$GITHUB_PATH"
       - name: Lint Kubernetes chart
         run: helm lint --strict deploy/helm/grounded-or-not
+      - name: Lint chart-scoped network isolation
+        run: helm lint --strict deploy/helm/grounded-or-not --set networkPolicy.enabled=true
       - name: Render private cluster deployment
         run: helm template grounded deploy/helm/grounded-or-not --namespace grounded --output-dir rendered
       - name: Render durable verification batch storage

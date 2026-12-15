@@ -2,6 +2,11 @@ nameOverride: ""
 fullnameOverride: ""
 imagePullSecrets: []
 
+networkPolicy:
+  enabled: false
+  ingress: []
+  egress: []
+
 api:
   image:
     repository: grounded-or-not-api
