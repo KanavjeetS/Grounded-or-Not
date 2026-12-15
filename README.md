@@ -98,7 +98,7 @@ Install the pinned local English dependency parser with `uv sync --locked --extr
 
 ## Optional local observability
 
-Start the API, dashboard, Prometheus, and Grafana with `docker compose -f compose.yaml -f compose.observability.yaml up --build -d`; set `GROUNDED_GRAFANA_PASSWORD` first. The dashboard and starter alert rules are described in [deploy/observability/README.md](deploy/observability/README.md). Alert thresholds require workload calibration, and production alert delivery and on-call procedures must be configured separately. Kubernetes operators can use the [Helm deployment and rollback runbook](docs/operations/release-rollback.md). The PDF source viewer also compares the cited excerpt with PDF.js text extracted in the browser; the PDF stays local, and the comparison is advisory for manual review.
+Start the API, dashboard, Prometheus, and Grafana with `docker compose -f compose.yaml -f compose.observability.yaml up --build -d`; set `GROUNDED_GRAFANA_PASSWORD` first. The dashboard and starter alert rules are described in [deploy/observability/README.md](deploy/observability/README.md). Alert thresholds require workload calibration, and production alert delivery and on-call procedures must be configured separately. Kubernetes operators can use the [Helm self-hosting and upgrade guide](deploy/helm/grounded-or-not/README.md) and [deployment and rollback runbook](docs/operations/release-rollback.md). The PDF source viewer also compares the cited excerpt with PDF.js text extracted in the browser; the PDF stays local, and the comparison is advisory for manual review.
 
 ## Run the sample
 

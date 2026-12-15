@@ -94,6 +94,21 @@ helm upgrade --install grounded deploy/helm/grounded-or-not `
   --values site-values.yaml
 ```
 
+## Upgrade and rollback
+
+Keep the same Helm release name and namespace, and keep the API and dashboard image digests pinned in the protected values file. Before upgrading, confirm that any database migration is compatible with the current and previous application versions, each configured database has a restorable backup, and the policy-store PVC has a rehearsed snapshot and restore procedure. See the [database operations guides](../../../docs/operations) for backend-specific migration and recovery steps.
+
+Upgrade the existing release with the reviewed values file:
+
+```powershell
+helm upgrade grounded deploy/helm/grounded-or-not `
+  --namespace grounded `
+  --values site-values.yaml `
+  --atomic --wait --timeout 15m
+```
+
+`--atomic` rolls Kubernetes resources back if Helm cannot complete the upgrade; it does not undo successful database migrations or restore application data. Follow the [deployment and rollback runbook](../../../docs/operations/release-rollback.md) for preflight, health checks, recovery, and incident recording.
+
 The API is a ClusterIP service and has exactly one replica because the local policy store is single-writer. Its persistent volume claim defaults to 10 GiB and ReadWriteOnce. Confirm the cluster's default StorageClass or set `api.persistence.storageClassName` explicitly. Plan and rehearse storage snapshots and restores outside this chart.
 
 The API's `/v1/guardrail/active` route is available to tenant-scoped tokens with `verification:run` and `policy:read`. Configure `api.trustedPolicyKeyrings` with one tenant ID and existing Secret name per tenant; each Secret must contain that tenant's trusted public `keyring.json`. The chart mounts those files read-only at `/var/lib/grounded/keyrings/<tenant-id>/keyring.json`. The endpoint resolves the signed active publication from that tenant's policy-store directory and returns its hash with the provisional decision. It currently checks signed clause text through the provisional verifier; structured-rule evaluation and tenant intent defaults remain open.
