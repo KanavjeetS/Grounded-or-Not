@@ -153,7 +153,13 @@ jobs:
       - name: Lint Kubernetes chart
         run: helm lint --strict deploy/helm/grounded-or-not
       - name: Lint chart-scoped network isolation
-        run: helm lint --strict deploy/helm/grounded-or-not --set networkPolicy.enabled=true
+        run: |
+          helm lint --strict deploy/helm/grounded-or-not --set networkPolicy.enabled=true
+          helm lint --strict deploy/helm/grounded-or-not --values deploy/helm/grounded-or-not/examples/network-policy-values.yaml
+          if helm lint --strict deploy/helm/grounded-or-not --set networkPolicy.enabled=true --set-json 'networkPolicy.ingress=[{"typo":"invalid"}]'; then
+            echo "The chart accepted an unknown NetworkPolicy ingress field."
+            exit 1
+          fi
       - name: Render private cluster deployment
         run: helm template grounded deploy/helm/grounded-or-not --namespace grounded --output-dir rendered
       - name: Render durable verification batch storage

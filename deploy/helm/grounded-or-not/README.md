@@ -25,40 +25,7 @@ To scale the API, set `api.replicas` above `1`. With filesystem policy history, 
 
 ### Network isolation
 
-Network policies are disabled by default because enforcement and permitted external destinations depend on the cluster's CNI and services. Set `networkPolicy.enabled: true` to isolate every pod created by this chart for both ingress and egress. The chart applies only the allow rules supplied in `networkPolicy.ingress` and `networkPolicy.egress`; an empty list denies that direction. Rules use standard Kubernetes `NetworkPolicy` syntax. For example, this permits same-namespace dashboard-to-API traffic and DNS egress to a common CoreDNS label set:
-
-```yaml
-networkPolicy:
-  enabled: true
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/component: dashboard
-      ports:
-        - protocol: TCP
-          port: 18091
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/component: api
-      ports:
-        - protocol: TCP
-          port: 18091
-```
+Network policies are disabled by default because enforcement and permitted external destinations depend on the cluster's CNI and services. Set `networkPolicy.enabled: true` to isolate every pod created by this chart for both ingress and egress. The chart applies only the allow rules supplied in `networkPolicy.ingress` and `networkPolicy.egress`; an empty list denies that direction. Rules use standard Kubernetes `NetworkPolicy` syntax, validated by the chart's values schema. The [CI-validated sample](examples/network-policy-values.yaml) permits same-namespace dashboard-to-API traffic and DNS egress to a common CoreDNS label set.
 
 Adapt selectors, ports, and destinations for the cluster. Add ingress-controller rules for dashboard or MCP access and egress rules for PostgreSQL, Redis/Valkey, object storage, telemetry, and identity-provider endpoints that are enabled in the deployment. Standard Kubernetes policies cannot allow FQDNs, so resolve external services to maintained CIDR ranges or use a CNI-specific policy mechanism. Verify that the CNI enforces `NetworkPolicy` and that node-originated readiness and liveness probes still work before applying the policy to production workloads.
 
