@@ -23,8 +23,8 @@ jobs:
         run: uv run --locked --extra dev --extra server --extra decomposer pip-audit --progress-spinner off --skip-editable
       - name: Lint Python
         run: uv run --locked --extra dev --extra server ruff check .
-      - name: Type-check Python core
-        run: uv run --locked --extra dev --extra server mypy --strict packages/core/grounded
+      - name: Type-check Python packages
+        run: uv run --locked --extra dev --extra server mypy --strict packages/core/grounded apps/mcp_server/grounded_mcp
       - name: Check CLI interface contract
         run: uv run --locked --extra dev --extra server python scripts/generate_cli_contract.py --check
       - name: Check wheel package artifacts

@@ -32,7 +32,7 @@ Push-Location $repoRoot
 try {
     Invoke-CheckedStep 'Python dependency audit' { & $pythonCommand -m pip_audit --progress-spinner off --skip-editable }
     Invoke-CheckedStep 'Python lint' { & $pythonCommand -m ruff check . }
-    Invoke-CheckedStep 'Python core types' { & $pythonCommand -m mypy --strict packages/core/grounded }
+    Invoke-CheckedStep 'Python package types' { & $pythonCommand -m mypy --strict packages/core/grounded apps/mcp_server/grounded_mcp }
     Invoke-CheckedStep 'CLI interface contract' { & $pythonCommand scripts/generate_cli_contract.py --check }
     Invoke-CheckedStep 'Wheel package artifacts' { & $pythonCommand scripts/check_package_artifacts.py }
     Invoke-CheckedStep 'Python tests' { & $pythonCommand -m pytest --basetemp $pytestTempBase }
