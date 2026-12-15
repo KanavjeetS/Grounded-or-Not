@@ -5,6 +5,7 @@ import asyncio
 from datetime import date, datetime, timezone
 import hashlib
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from filelock import Timeout as PolicyStoreLockTimeout
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictInt, model_validator
@@ -566,7 +567,7 @@ class StrictJSONRoute(APIRoute):
                     try:
                         load_json(body)
                     except (UnicodeError, ValueError) as error:
-                        raise HTTPException(status_code=422, detail=f"Invalid JSON request body: {error}") from error
+                        raise HTTPException(status_code=422, detail="Invalid JSON request body.") from error
                 response = await original_handler(request)
                 status_code = response.status_code
                 return response
@@ -592,6 +593,21 @@ class StrictJSONRoute(APIRoute):
 
 app = FastAPI(title="Grounded local development API", version="0.1.0")
 logger = logging.getLogger("grounded.api")
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_error_handler(_request: Request, _error: RequestValidationError) -> JSONResponse:
+    """Avoid echoing customer-provided values in FastAPI's default 422 response."""
+    return JSONResponse(
+        status_code=422,
+        content={"detail": [{
+            "loc": ["request"],
+            "msg": "Request validation failed. Submitted values are omitted for privacy; check the API schema.",
+            "type": "request_validation_error",
+        }]},
+    )
+
+
 _BATCH_TASKS: set[asyncio.Task[None]] = set()
 _BATCH_WORKER = asyncio.Semaphore(1)
 _BATCH_WORKER_ID = uuid4().hex
