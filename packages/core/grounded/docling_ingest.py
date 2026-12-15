@@ -62,6 +62,16 @@ def _new_converter(
     options = pipeline_options.PdfPipelineOptions()
     options.do_ocr = True
     options.do_table_structure = True
+    # Keep optional enrichment and interactive-form models out of the local
+    # policy compiler. Several of these models are not part of our pinned
+    # artifact inventory and are not needed to preserve policy source text.
+    options.extract_form_fields = False
+    options.form_field_keying = "geometric"
+    options.do_picture_classification = False
+    options.do_picture_description = False
+    options.do_chart_extraction = False
+    options.do_code_enrichment = False
+    options.do_formula_enrichment = False
     options.enable_remote_services = False
     options.ocr_options = pipeline_options.RapidOcrOptions(
         backend=OCR_BACKEND,
