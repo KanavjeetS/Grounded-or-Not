@@ -1,6 +1,6 @@
 # Releasing the CLI
 
-The repository can attach the installable Python CLI to a GitHub Release. The workflow builds a source distribution and wheel from the tagged source, checks package contents and the installed `grounded interface` contract, creates SHA-256 checksums, attests artifact provenance, verifies the attestations, and uploads the files to the matching GitHub Release. CLI assets and API/dashboard images are published only when the tag matches the project version, its commit is reachable from `main`, and push-triggered CI, CodeQL, and secret scanning have succeeded for that exact commit.
+The repository can attach the installable Python CLI to a GitHub Release. The workflow builds a source distribution and wheel from the tagged source, checks package contents and the installed `grounded interface` contract, creates SHA-256 checksums, attests artifact provenance, verifies the attestations, and uploads the files to the matching GitHub Release. CLI assets and API/dashboard images are published only when the tag matches the project version, its commit is reachable from `main`, and push-triggered CI, CodeQL, and secret scanning have succeeded for that exact commit. Review the [compatibility matrix](compatibility.md) before selecting release and deployment targets.
 
 ## License scope
 

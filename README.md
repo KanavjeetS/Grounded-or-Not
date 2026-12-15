@@ -102,7 +102,7 @@ Start the API, dashboard, Prometheus, and Grafana with `docker compose -f compos
 
 ## Run the sample
 
-Install Python 3.12, [uv](https://docs.astral.sh/uv/getting-started/installation/), and Node.js 22.19 or later. From the repository root, install the API environment and start the local API in one terminal:
+Install Python 3.12, [uv](https://docs.astral.sh/uv/getting-started/installation/), and Node.js 22.19 or later. See the [compatibility matrix](docs/compatibility.md) for CI-tested platforms, browser coverage, and deployment limits. From the repository root, install the API environment and start the local API in one terminal:
 
 ```powershell
 uv sync --locked --extra server
