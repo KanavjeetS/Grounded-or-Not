@@ -219,7 +219,9 @@ function codePointSlice(text: string, span: readonly [unknown, unknown]) {
 
 function App() {
   const [activeView, setActiveView] = useState<WorkspaceView>('verify');
-  const [visitedViews, setVisitedViews] = useState<Set<WorkspaceView>>(() => new Set(['verify']));
+  const [visitedViews, setVisitedViews] = useState<Set<WorkspaceView>>(() => IS_PUBLIC_DEMO
+    ? new Set(['verify'])
+    : new Set(WORKSPACE_VIEWS.map(view => view.id)));
   const [policy, setPolicy] = useState('Unused items in original packaging can be returned within 14 days of delivery. Final-sale and clearance items are not refundable.');
   const [question, setQuestion] = useState('Can I return my clearance jacket for a refund?');
   const [answer, setAnswer] = useState(sample.answer);
@@ -257,6 +259,7 @@ function App() {
   function navigateToView(view: WorkspaceView) {
     setActiveView(view);
     setVisitedViews(previous => new Set(previous).add(view));
+    document.getElementById(`view-${view}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   useEffect(() => {
@@ -494,7 +497,7 @@ function App() {
       <div className="main-content">
         {!IS_PUBLIC_DEMO && <TenantAccess />}
         {IS_PUBLIC_DEMO && <div className="demo-notice" role="note"><strong>Sample walkthrough · live verification is off</strong><span>This hosted page displays the bundled example report. It does not send, verify, or store submitted text.</span></div>}
-        {visitedViews.has('verify') && <section className="workspace-view" id="view-verify" aria-labelledby="view-title-verify" hidden={activeView !== 'verify'}>
+        {visitedViews.has('verify') && <section className="workspace-view" id="view-verify" aria-labelledby="view-title-verify">
           <section className="hero-banner">
             <div className="hero-copy">
               <p className="hero-kicker"><span aria-hidden="true"/> TRUST, WITH A PAPER TRAIL</p>
@@ -573,19 +576,19 @@ function App() {
       <p className="foot">Snapshot · {report.provenance.snapshot}</p>{!isSample && <><button type="button" disabled={busy || (!lastRequest && !activeReplayRequest)} onClick={replay}>{activeReplayRequest ? 'Replay signed policy' : 'Replay locally'}</button>{replayStatus && <p className="sub" role="status">{replayStatus} This does not verify replay across replicas.</p>}</>}</aside></div>
           <p className="disclaimer">{isSample ? 'This example report is fixed.' : 'Only exact standalone conversational phrases are marked non-checkworthy, and an exact policy paragraph echo may be supported in a narrow context-free case; all other factual claims route to review while semantic evidence checks are under development.'}</p>
         </section>}
-        {visitedViews.has('investigate') && <section className="workspace-view" id="view-investigate" aria-labelledby="view-title-investigate" hidden={activeView !== 'investigate'}>
+        {visitedViews.has('investigate') && <section className="workspace-view" id="view-investigate" aria-labelledby="view-title-investigate">
           <div className="view-heading"><div><p className="eyebrow">EVIDENCE WORKBENCH</p><h1 id="view-title-investigate">Investigate the evidence</h1><p>Trace source text, candidate clauses, and duration assumptions behind a review.</p></div></div>
           <div className="panel-stack"><WorkspacePanel><EvidenceExplorer answer={answer} /></WorkspacePanel><WorkspacePanel><GroundingDiagnostic policy={policy} answer={answer} /></WorkspacePanel><WorkspacePanel><DurationComparator /></WorkspacePanel></div>
         </section>}
-        {visitedViews.has('policy') && <section className="workspace-view" id="view-policy" aria-labelledby="view-title-policy" hidden={activeView !== 'policy'}>
+        {visitedViews.has('policy') && <section className="workspace-view" id="view-policy" aria-labelledby="view-title-policy">
           <div className="view-heading"><div><p className="eyebrow">POLICY GOVERNANCE</p><h1 id="view-title-policy">Policy Studio</h1><p>Prepare signed artifacts and compare how approved policy changes affect prior reviews.</p></div></div>
           <div className="panel-stack"><WorkspacePanel><SnapshotDiff /></WorkspacePanel><WorkspacePanel><PolicyPublication /></WorkspacePanel></div>
         </section>}
-        {visitedViews.has('evaluate') && <section className="workspace-view" id="view-evaluate" aria-labelledby="view-title-evaluate" hidden={activeView !== 'evaluate'}>
+        {visitedViews.has('evaluate') && <section className="workspace-view" id="view-evaluate" aria-labelledby="view-title-evaluate">
           <div className="view-heading"><div><p className="eyebrow">QUALITY & REVIEW</p><h1 id="view-title-evaluate">Evaluation workbench</h1><p>Inspect quality signals and manage human-labelled review workflows.</p></div></div>
           <div className="panel-stack"><WorkspacePanel><EvaluationPanel /></WorkspacePanel><WorkspacePanel><RetrievalEvaluationPanel /></WorkspacePanel><WorkspacePanel><ReviewAnnotation /></WorkspacePanel><WorkspacePanel><ReviewAgreement /></WorkspacePanel></div>
         </section>}
-        {visitedViews.has('operations') && <section className="workspace-view" id="view-operations" aria-labelledby="view-title-operations" hidden={activeView !== 'operations'}>
+        {visitedViews.has('operations') && <section className="workspace-view" id="view-operations" aria-labelledby="view-title-operations">
           <div className="view-heading"><div><p className="eyebrow">SERVICE HEALTH</p><h1 id="view-title-operations">Operations</h1><p>Separate process readiness from the evaluation and operational gates required for production.</p></div></div>
           <div className="panel-stack"><OperationsPanel readiness={serviceReadiness} refreshing={readinessRefreshing} onRefresh={() => void refreshReadiness()} /><WorkspacePanel><BatchPanel /></WorkspacePanel></div>
         </section>}
