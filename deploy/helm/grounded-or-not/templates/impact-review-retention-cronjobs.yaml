@@ -1,0 +1,101 @@
+{{- $root := . -}}
+{{- range .Values.api.impactReviews.retention.tenants }}
+{{- $suffix := printf "%s/%s" $root.Release.Name .name | sha256sum | trunc 8 -}}
+{{- $jobName := printf "%s-ir-%s" (include "grounded-or-not.fullname" $root | trunc 48 | trimSuffix "-") $suffix -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $jobName }}
+  labels:
+    {{- include "grounded-or-not.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: impact-review-retention
+    grounded-or-not/retention-schedule: {{ .name | quote }}
+spec:
+  schedule: {{ .schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            {{- include "grounded-or-not.selectorLabels" $root | nindent 12 }}
+            app.kubernetes.io/component: impact-review-retention
+            grounded-or-not/retention-schedule: {{ .name | quote }}
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ $root.Values.api.securityContext.runAsUser }}
+            runAsGroup: {{ $root.Values.api.securityContext.runAsGroup }}
+            seccompProfile:
+              type: RuntimeDefault
+          {{- with $root.Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: prune
+              image: {{ include "grounded-or-not.image" $root.Values.api.image | quote }}
+              imagePullPolicy: {{ $root.Values.api.image.pullPolicy }}
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  cutoff="$(python -c 'from datetime import datetime,timedelta,timezone; import sys; print((datetime.now(timezone.utc)-timedelta(days=int(sys.argv[1]))).isoformat(timespec="seconds").replace("+00:00","Z"))' {{ default 90 .maxAgeDays }})"
+                  page=0
+                  while [ "$page" -lt "{{ default 11 .maxPagesPerRun }}" ]; do
+                    report="$(grounded impact-review-prune \
+                      --before "$cutoff" \
+                      --limit "{{ default 10000 .batchLimit }}" \
+                      --confirm \
+                      --base-url "$GROUNDED_API_URL")"
+                    printf '%s\n' "$report"
+                    deleted="$(printf '%s' "$report" | python -c 'import json,sys; print(json.load(sys.stdin)["deleted"])')"
+                    if [ "$deleted" -lt "{{ default 10000 .batchLimit }}" ]; then
+                      exit 0
+                    fi
+                    page=$((page + 1))
+                  done
+                  echo "Retention reached its page budget; more records may remain for the next run." >&2
+                  exit 1
+              env:
+                - name: GROUNDED_API_URL
+                  value: {{ printf "http://%s-api:%v/" (include "grounded-or-not.fullname" $root) $root.Values.api.port | quote }}
+                - name: GROUNDED_API_BEARER_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .tokenSecretName | quote }}
+                      key: {{ default "token" .tokenSecretKey | quote }}
+                      optional: false
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1"
+                - name: PYTHONUNBUFFERED
+                  value: "1"
+                - name: TMPDIR
+                  value: /tmp
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: {{ $root.Values.api.securityContext.runAsUser }}
+                runAsGroup: {{ $root.Values.api.securityContext.runAsGroup }}
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                {{- toYaml $root.Values.api.impactReviews.retention.resources | nindent 16 }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                medium: Memory
+                sizeLimit: 32Mi
+---
+{{- end }}

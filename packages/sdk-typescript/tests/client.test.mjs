@@ -28,6 +28,71 @@ test('validates requests before making network calls', async () => {
   await assert.rejects(client.verify({ policy_set: 'A policy.' }), GroundedContractError);
 });
 
+test('deletes old tenant impact reviews through a bounded audited request', async () => {
+  const before = '2000-01-01T00:00:00Z';
+  let request;
+  const client = new GroundedClient({
+    baseUrl: 'https://example.test',
+    fetch: async (input, init) => {
+      request = { url: new URL(input), init };
+      return Response.json({ schema_version: '0.1', cutoff: '2000-01-01T00:00:00.000Z', deleted: 3, audit_recorded: true });
+    },
+  });
+  const result = await client.deleteImpactReviewsBefore(before, 3);
+  assert.equal(result.deleted, 3);
+  assert.equal(request.init.method, 'DELETE');
+  assert.equal(request.url.pathname, '/v1/impact-reviews');
+  assert.equal(request.url.searchParams.get('before'), '2000-01-01T00:00:00.000Z');
+  assert.equal(request.url.searchParams.get('limit'), '3');
+  await assert.rejects(client.deleteImpactReviewsBefore('2999-01-01T00:00:00Z'), GroundedContractError);
+  await assert.rejects(client.deleteImpactReviewsBefore('2000-01-01', 3), GroundedContractError);
+});
+
+test('lists and mutates tenant legal holds with validated audit history', async () => {
+  const digest = `sha256:${'a'.repeat(64)}`;
+  const paths = [];
+  const client = new GroundedClient({
+    baseUrl: 'https://example.test',
+    fetch: async (input, init) => {
+      const url = new URL(input);
+      paths.push({ pathname: url.pathname, method: init?.method ?? 'GET', body: init?.body });
+      if (url.pathname.endsWith('/audit')) return Response.json({ schema_version: '0.1', count: 1,
+        events: [{ digest, action: 'placed', reason: 'Preserve', actor: 'legal-key', occurred_at: '2026-01-01T00:00:00Z' }] });
+      if (init?.method === 'GET') return Response.json({ schema_version: '0.1', count: 1,
+        holds: [{ digest, held: true, reason: 'Preserve', actor: 'legal-key', occurred_at: '2026-01-01T00:00:00Z' }] });
+      const released = url.pathname.endsWith('/release');
+      return Response.json({ schema_version: '0.1', digest, held: !released, changed: true,
+        reason: JSON.parse(String(init?.body)).reason, actor: 'legal-key', occurred_at: '2026-01-01T00:00:00Z' });
+    },
+  });
+  assert.equal((await client.listImpactReviewHolds()).holds[0].digest, digest);
+  assert.equal((await client.placeImpactReviewHold(digest, 'Preserve')).held, true);
+  assert.equal((await client.releaseImpactReviewHold(digest, 'Closed')).held, false);
+  assert.equal((await client.listImpactReviewHoldAudit()).events[0].action, 'placed');
+  assert.deepEqual(paths.map(item => item.pathname), [
+    '/v1/impact-reviews/holds', '/v1/impact-reviews/holds',
+    `/v1/impact-reviews/holds/${encodeURIComponent(digest)}/release`, '/v1/impact-reviews/holds/audit',
+  ]);
+  await assert.rejects(client.placeImpactReviewHold(digest, '   '), GroundedContractError);
+});
+
+test('lists per-record retention audit history for a tenant', async () => {
+  const digest = `sha256:${'b'.repeat(64)}`;
+  const client = new GroundedClient({
+    baseUrl: 'https://example.test',
+    fetch: async input => {
+      const url = new URL(input);
+      assert.equal(url.pathname, '/v1/impact-reviews/retention/audit');
+      assert.equal(url.searchParams.get('limit'), '5');
+      assert.equal(url.searchParams.get('offset'), '10');
+      return Response.json({ schema_version: '0.1', count: 1, events: [{ digest, snapshot_id: 'snapshot-a',
+        recorded_at: '2026-01-01T00:00:00Z', deleted_at: '2026-02-01T00:00:00Z' }] });
+    },
+  });
+  const result = await client.listImpactReviewRetentionAudit(5, 10);
+  assert.equal(result.events[0].digest, digest);
+});
+
 test('preserves API status, detail, and request ID', async () => {
   const client = new GroundedClient({
     baseUrl: 'https://example.test',

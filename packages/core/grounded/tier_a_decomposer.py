@@ -87,16 +87,26 @@ def decompose_clear_coordination(answer: str, nlp: Any) -> dict[str, Any] | None
         return None
 
     shared_subject_text: str | None = None
+    shared_auxiliary_text: str | None = None
     if not second_subjects:
-        # A coordinated verb may inherit its subject from the host. Only
-        # expand the common simple finite form; inherited auxiliaries and
-        # negation can change the second predicate's meaning or inflection.
+        # A coordinated verb may inherit its subject and one affirmative modal
+        # from the host. Other inherited auxiliaries and negation can change
+        # the second predicate's meaning or inflection.
         if (conjunct.pos_ != "VERB"
                 or first_subjects[0].dep_ not in {"nsubj", "nsubjpass"}
                 or first_subjects[0].pos_ not in {"NOUN", "PROPN"}
-                or any(child.dep_ in {"aux", "auxpass", "neg"} for child in host.children)
-                or any(child.dep_ in {"aux", "auxpass"} for child in conjunct.children)):
+                or any(child.dep_ in {"auxpass", "neg"} for child in host.children)
+                or any(child.dep_ in {"aux", "auxpass", "neg"} for child in conjunct.children)):
             return None
+        host_auxiliaries = [child for child in host.children if child.dep_ == "aux"]
+        if host_auxiliaries:
+            if len(host_auxiliaries) != 1 or host_auxiliaries[0].lemma_.casefold() not in {
+                "can", "may", "must", "shall", "should", "will",
+            }:
+                return None
+            shared_auxiliary_text = answer[
+                host_auxiliaries[0].idx:host_auxiliaries[0].idx + len(host_auxiliaries[0].text)
+            ]
         subject_span = _token_span(list(first_subjects[0].subtree))
         if subject_span is None or subject_span[0] >= host.idx or subject_span[1] > host.idx:
             return None
@@ -130,6 +140,8 @@ def decompose_clear_coordination(answer: str, nlp: Any) -> dict[str, Any] | None
                          connector.idx, len(answer)),
     ]
     reason = (
+        "A pinned local dependency parser carried a shared noun subject and affirmative modal into the second normalized candidate; semantics remain unverified."
+        if shared_auxiliary_text is not None else
         "A pinned local dependency parser carried a shared noun subject into the second normalized candidate; semantics remain unverified."
         if shared_subject_text is not None else
         "A pinned local dependency parser found two coordinated predicates; semantics remain unverified."
@@ -142,6 +154,8 @@ def decompose_clear_coordination(answer: str, nlp: Any) -> dict[str, Any] | None
     }
     if shared_subject_text is not None:
         result["shared_subject_text"] = shared_subject_text
+    if shared_auxiliary_text is not None:
+        result["shared_auxiliary_text"] = shared_auxiliary_text
     return result
 
 

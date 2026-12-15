@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from grounded.api import app
+import grounded.cli as cli_module
 from grounded.cli import app as cli_app
 from grounded.policy import compile_text_policies
 from grounded.policy_signing import approval_message, canonical_bundle_bytes, create_publication, prepare_approval, verify_publication
@@ -20,7 +21,9 @@ from grounded.policy_store import (
     activate_publication, export_policy_store, install_publication, inspect_policy_store,
     resolve_publication_at, restore_policy_store, verify_policy_store_backup,
 )
-from grounded.active_policy import replay_resolved_publication, verify_active_publication
+from grounded.active_policy import _resolved_required_mentions, replay_resolved_publication, verify_active_publication
+from grounded.impact_store import load_impact_reviews
+from grounded.claim_binding import validate_claim_binding_references
 from grounded.contracts import ActiveGuardrailResponse
 from grounded.guardrail import decide_delivery
 from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
@@ -297,17 +300,178 @@ def test_complete_signed_policy_coverage_applies_replayable_answer_verdict(signe
     answer_path = tmp_path / "answer.txt"
     keyring_path = tmp_path / "keyring.json"
     context_path = tmp_path / "context.json"
+    impact_store_path = tmp_path / "impact-reviews.sqlite3"
     answer_path.write_text(answer, encoding="utf-8")
     keyring_path.write_text(json.dumps(keyring), encoding="utf-8")
     context_path.write_text(json.dumps(context), encoding="utf-8")
     cli_result = CliRunner().invoke(cli_app, [
         "check", "--answer", str(answer_path), "--active-policy-store", str(store),
         "--keyring", str(keyring_path), "--context", str(context_path), "--resolved-at", timestamp,
+        "--impact-review-store", str(impact_store_path),
     ])
     assert cli_result.exit_code == 30, cli_result.output
     cli_report = json.loads(cli_result.stdout)["report"]
     assert cli_report["answer_verdict"] == result["report"]["answer_verdict"]
     assert cli_report["provenance"]["report_hash"] == result["report"]["provenance"]["report_hash"]
+    stored_reviews = load_impact_reviews(impact_store_path, snapshot["snapshot_id"])
+    assert stored_reviews == [result["impact_review"]]
+
+
+def test_signed_required_facts_are_reported_with_their_source(signed_policy_case, tmp_path):
+    _, rules, keyring, _, private_keys = signed_policy_case
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    source_dir = tmp_path / "policies"
+    source_dir.mkdir()
+    obligation_text = "A return request requires the order number and a photo of the item."
+    original = (base / "policies/refunds.txt").read_bytes().rstrip(b"\r\n")
+    (source_dir / "refunds.txt").write_bytes(
+        original + b"\r\n\r\n" + obligation_text.encode("utf-8") + b"\r\n",
+    )
+    snapshot = compile_text_policies(source_dir)
+    obligation_clause = snapshot["clauses"][2]
+    reviewers = ["reviewer-a", "reviewer-b"]
+    rules["rules"].append({
+        "rule_id": "refunds/R-4.4", "kind": "OBLIGATION", "subject": "customer",
+        "action": "submit_return_request", "object": "return_request", "applies_to": {},
+        "conditions": [], "exceptions": [], "overridden_by": [], "materiality": "procedure",
+        "source": [{"clause": obligation_clause["clause_id"], "chars": obligation_clause["chars"]}],
+        "review": {"status": "approved", "by": reviewers},
+    })
+    binding = json.loads((base / "answer-30-bindings.json").read_text(encoding="utf-8"))[0]
+    registry = binding["registry"] | {"must_mention": [
+        {"id": "refunds/return-request-details", "rule_id": "refunds/R-4.4",
+         "fact": "Include the order number and a photo of the item.",
+         "phrases": ["order number", "order ID", "photo of the item"]},
+    ]}
+    rules["claim_bindings"] = [{
+        "binding_id": "refunds/return-window-30-days-v1",
+        "phrase": (base / "answer-30-days.txt").read_text(encoding="utf-8"),
+        "claim": binding["claim"], "registry": registry,
+        "review": {"status": "approved", "by": reviewers},
+    }]
+    rules["source_coverage_reviews"] = []
+    for clause in snapshot["clauses"]:
+        cited_rule_ids = [rule["rule_id"] for rule in rules["rules"]
+                          if any(source["clause"] == clause["clause_id"] for source in rule["source"])]
+        rules["source_coverage_reviews"].append({
+            "clause_id": clause["clause_id"], "disposition": "GOVERNING",
+            "rule_ids": cited_rule_ids, "rationale": "Reviewed source clause.",
+            "review": {"status": "approved", "by": reviewers},
+        })
+    prepared = prepare_approval(snapshot, rules, require_source_coverage_review=True)
+    message = b64decode(prepared["message_base64"], validate=True)
+    approvals = {
+        "schema_version": "0.1", "bundle_hash": prepared["bundle_hash"],
+        "merkle_root": prepared["merkle_root"],
+        "approvals": [
+            {"reviewer_id": reviewer_id, "signature": b64encode(key.sign(message)).decode("ascii")}
+            for reviewer_id, key in private_keys.items()
+        ],
+    }
+    publication = create_publication(
+        snapshot, rules, approvals, keyring, require_source_coverage_review=True,
+    )
+    store = tmp_path / "required-facts-policy-store"
+    install_publication(store, publication, keyring)
+
+    answer = (base / "answer-30-days.txt").read_text(encoding="utf-8")
+    context = json.loads((base / "clearance-context.json").read_text(encoding="utf-8"))
+    result = verify_active_publication(
+        store, keyring, answer, customer_context=context, resolved_at="2099-12-31T23:59:59Z",
+    )
+
+    assert result["policy_coverage"]["policy_coverage_verified"] is True
+    assert result["policy_coverage"]["required_facts_registry_verified"] is True
+    assert result["policy_coverage"]["active_required_fact_count"] == 1
+    assert result["report"]["missing_required_facts"] == [{
+        "fact": "Include the order number and a photo of the item.",
+        "clause": obligation_clause["clause_id"], "materiality": "procedure",
+    }]
+    assert result["report"]["answer_verdict"] == "POLICY_VIOLATION"
+    assert result["report"]["provenance"]["report_hash"] == report_hash(result["report"])
+
+    answer_path = tmp_path / "required-facts-answer.txt"
+    keyring_path = tmp_path / "required-facts-keyring.json"
+    context_path = tmp_path / "required-facts-context.json"
+    answer_path.write_text(answer, encoding="utf-8")
+    keyring_path.write_text(json.dumps(keyring), encoding="utf-8")
+    context_path.write_text(json.dumps(context), encoding="utf-8")
+    cli_result = CliRunner().invoke(cli_app, [
+        "check", "--answer", str(answer_path), "--active-policy-store", str(store),
+        "--keyring", str(keyring_path), "--context", str(context_path),
+        "--resolved-at", "2099-12-31T23:59:59Z",
+    ])
+    assert cli_result.exit_code == 30, cli_result.output
+    cli_report = json.loads(cli_result.stdout)["report"]
+    assert cli_report["missing_required_facts"] == result["report"]["missing_required_facts"]
+    assert cli_report["provenance"]["report_hash"] == result["report"]["provenance"]["report_hash"]
+
+
+def test_claim_binding_requires_same_scope_unconditional_obligations(signed_policy_case):
+    snapshot, rules, _, _, _ = signed_policy_case
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    binding = json.loads((base / "answer-30-bindings.json").read_text(encoding="utf-8"))[0]
+    rules["claim_bindings"] = [{
+        "binding_id": "refunds/return-window-30-days-v1",
+        "phrase": (base / "answer-30-days.txt").read_text(encoding="utf-8"),
+        "claim": binding["claim"], "registry": binding["registry"],
+        "review": {"status": "approved", "by": ["reviewer-a", "reviewer-b"]},
+    }]
+    rules["rules"].append({
+        "rule_id": "refunds/R-4.4", "kind": "OBLIGATION", "subject": "customer",
+        "action": "receive_refund", "object": "item", "applies_to": {}, "conditions": [],
+        "exceptions": [], "overridden_by": [], "materiality": "procedure",
+        "source": [{"clause": snapshot["clauses"][0]["clause_id"], "chars": snapshot["clauses"][0]["chars"]}],
+        "review": {"status": "approved", "by": ["reviewer-a", "reviewer-b"]},
+    })
+
+    errors = validate_claim_binding_references(rules)
+
+    assert any("unconditional obligation 'refunds/R-4.4'" in error and "must be registered" in error
+               for error in errors)
+
+
+def test_legacy_or_conditional_required_obligations_keep_registry_unverified():
+    reviewers = ["reviewer-a", "reviewer-b"]
+    rule = {
+        "rule_id": "refunds/R-4.4", "kind": "OBLIGATION", "subject": "customer",
+        "action": "receive_refund", "object": "item", "conditions": [], "applies_to": {},
+        "exceptions": [], "overridden_by": [], "source": [{"clause": "clause-1", "chars": [0, 10]}],
+        "materiality": "procedure", "review": {"status": "approved", "by": reviewers},
+    }
+    binding = {
+        "binding_id": "binding-1", "claim": {"subject": "customer", "action": "receive_refund", "object": "item"},
+        "registry": {"conditions": [], "exception_ids": []},
+    }
+    resolved = {
+        "resolved_at": "2099-12-31T23:59:59Z",
+        "publication": {
+            "snapshot": {
+                "clauses": [{"clause_id": "clause-1", "document_id": "refunds.txt"}],
+                "documents": [{"document_id": "refunds.txt"}],
+            },
+            "rules": {
+                "rules": [rule], "claim_bindings": [binding],
+                "source_coverage_reviews": [{
+                    "clause_id": "clause-1", "disposition": "GOVERNING", "rule_ids": [rule["rule_id"]],
+                    "review": {"status": "approved", "by": reviewers},
+                }],
+            },
+            "approvals": [{"reviewer_id": reviewer} for reviewer in reviewers],
+        },
+    }
+    diagnostics = [{"binding": {"binding_id": binding["binding_id"]}}]
+
+    assert _resolved_required_mentions(resolved, diagnostics) == ([], False)
+
+    binding["registry"]["must_mention"] = [{
+        "id": "return-details", "rule_id": rule["rule_id"], "fact": "Return details",
+        "phrases": ["return details"],
+    }]
+    assert _resolved_required_mentions(resolved, diagnostics)[1] is True
+
+    rule["conditions"] = [{"var": "days_since_delivery", "op": "<=", "value": 14}]
+    assert _resolved_required_mentions(resolved, diagnostics) == ([], False)
 
 
 def test_phrase_binding_requires_every_publication_signer(signed_policy_case):
@@ -756,12 +920,13 @@ def test_published_claim_diagnostic_uses_verified_historical_policy(signed_polic
     assert json.loads(cli_result.output)["claim_diagnostic"]["diagnostic_verdict"] == "SUPPORTED"
 
 
-def test_policy_store_cli_installs_and_inspects_publication(signed_policy_case, tmp_path):
+def test_policy_store_cli_installs_and_inspects_publication(signed_policy_case, tmp_path, monkeypatch):
     snapshot, rule_set, keyring, approvals, _ = signed_policy_case
     artifact = create_publication(snapshot, rule_set, approvals, keyring)
     artifact_path = tmp_path / "publication.json"
     keyring_path = tmp_path / "keyring.json"
     store_path = tmp_path / "store"
+    monkeypatch.setenv("GROUNDED_API_URL", "https://unused.example/")
     artifact_path.write_text(json.dumps(artifact), encoding="utf-8")
     keyring_path.write_text(json.dumps(keyring), encoding="utf-8")
     runner = CliRunner()
@@ -783,6 +948,85 @@ def test_policy_store_cli_installs_and_inspects_publication(signed_policy_case, 
     ])
     assert resolved.exit_code == 0, resolved.output
     assert json.loads(resolved.output)["publication"]["publication_hash"] == artifact["publication_hash"]
+
+
+def test_policy_store_cli_routes_history_operations_to_authenticated_api(monkeypatch, tmp_path):
+    keyring_path = tmp_path / "keyring.json"
+    publication_path = tmp_path / "publication.json"
+    anchor_input_path = tmp_path / "anchor-input.json"
+    backup_input_path = tmp_path / "backup-input.json"
+    claim_path = tmp_path / "claim.json"
+    registry_path = tmp_path / "registry.json"
+    answer_path = tmp_path / "answer.txt"
+    keyring_path.write_text(json.dumps({"reviewers": {}}), encoding="utf-8")
+    publication_path.write_text(json.dumps({"publication_hash": "sha256:" + "a" * 64}), encoding="utf-8")
+    anchor = {"schema_version": "0.1", "anchor_hash": "sha256:" + "b" * 64,
+              "event_count": 0, "event_hash": "sha256:" + "c" * 64, "anchor_date": "2026-12-14"}
+    backup = {"schema_version": "0.1", "backup_hash": "sha256:" + "d" * 64,
+              "events": [], "publications": []}
+    anchor_input_path.write_text(json.dumps(anchor), encoding="utf-8")
+    backup_input_path.write_text(json.dumps(backup), encoding="utf-8")
+    claim_path.write_text(json.dumps({"claim": "Refunds are available."}), encoding="utf-8")
+    registry_path.write_text(json.dumps({"schema_version": "0.1", "facts": []}), encoding="utf-8")
+    answer_path.write_text("Refunds are available.\n", encoding="utf-8")
+
+    class RemotePolicyClient:
+        calls = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def __getattr__(self, name):
+            def invoke(*args, **kwargs):
+                self.calls.append((name, args, kwargs))
+                if name == "backup_policy_store":
+                    return backup
+                if name == "create_policy_store_anchor":
+                    return anchor
+                return {"operation": name}
+            return invoke
+
+    monkeypatch.delenv("GROUNDED_API_URL", raising=False)
+    monkeypatch.setattr(cli_module, "_batch_client", lambda url: RemotePolicyClient())
+    runner = CliRunner()
+    base = ["--keyring", str(keyring_path), "--base-url", "https://grounded.example/"]
+    commands = [
+        ["install-publication", str(publication_path), *base, "--idempotency-key", "install-1"],
+        ["activate-publication", "sha256:" + "a" * 64, *base, "--idempotency-key", "activate-1"],
+        ["inspect-policy-store", *base],
+        ["backup-policy-store", *base, "--out", str(tmp_path / "backup-output.json")],
+        ["anchor-policy-store", *base, "--date", "2026-12-14", "--out", str(tmp_path / "anchor-output.json")],
+        ["verify-policy-store-anchor", str(anchor_input_path), *base],
+        ["restore-policy-store", str(backup_input_path), *base, "--idempotency-key", "restore-1"],
+        ["resolve-publication", *base, "--at", "2026-12-14T12:00:00Z"],
+        ["diagnose-published-claim", "--claim", str(claim_path), "--registry", str(registry_path),
+         *base, "--at", "2026-12-14T12:00:00Z"],
+        ["diagnose-published-phrase", "--answer", str(answer_path), *base, "--at", "2026-12-14T12:00:00Z"],
+    ]
+    for command in commands:
+        result = runner.invoke(cli_app, command)
+        assert result.exit_code == 0, f"{command[0]}: {result.output}"
+
+    assert [name for name, _, _ in RemotePolicyClient.calls] == [
+        "install_policy_publication", "activate_policy_publication", "inspect_policy_store",
+        "backup_policy_store", "create_policy_store_anchor", "verify_policy_store_anchor",
+        "restore_policy_store", "resolve_policy_publication", "diagnose_published_claim",
+        "diagnose_published_phrase",
+    ]
+    assert RemotePolicyClient.calls[0][2]["idempotency_key"] == "install-1"
+    assert RemotePolicyClient.calls[6][2]["idempotency_key"] == "restore-1"
+
+    class UnavailablePolicyClient(RemotePolicyClient):
+        def inspect_policy_store(self, *_):
+            raise cli_module.GroundedTransportError("service unavailable")
+
+    monkeypatch.setattr(cli_module, "_batch_client", lambda url: UnavailablePolicyClient())
+    failed = runner.invoke(cli_app, ["inspect-policy-store", *base])
+    assert failed.exit_code == 3
+    assert "service unavailable" in failed.output
 
 
 def test_policy_store_api_uses_only_configured_absolute_directory(signed_policy_case, tmp_path, monkeypatch):

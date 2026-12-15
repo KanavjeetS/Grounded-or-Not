@@ -8,12 +8,14 @@ import actionAnalysisResponseSchema from './contracts/action-analysis-response.s
 import policyTestRunSchema from './contracts/policy-test-run.schema.json' with { type: 'json' };
 import policyTestsRunRequestSchema from './contracts/policy-tests-run-request.schema.json' with { type: 'json' };
 import evaluationResponseSchema from './contracts/evaluation-response.schema.json' with { type: 'json' };
+import impactReviewSchema from './contracts/impact-review.schema.json' with { type: 'json' };
 import type { GroundedVerificationRequest } from './contracts/request.generated.js';
 import type { GroundedVerificationReport } from './contracts/report.generated.js';
 import type { GroundedDraftActionAnalysisRequest } from './contracts/action-analysis-request.generated.js';
 import type { GroundedDraftActionAnalysisResponse as ActionAnalysisResponse } from './contracts/action-analysis-response.generated.js';
 import type { ReviewedStructuredPolicyTestRun } from './contracts/policy-test-run.generated.js';
 import type { GroundedOrNotEvaluationResponse } from './contracts/evaluation-response.generated.js';
+import type { CandidatePolicyImpactDependencies } from './contracts/impact-review.generated.js';
 
 export type { GroundedVerificationRequest } from './contracts/request.generated.js';
 export type { GroundedVerificationReport } from './contracts/report.generated.js';
@@ -21,6 +23,80 @@ export type GroundedActionAnalysisRequest = GroundedDraftActionAnalysisRequest;
 export type GroundedActionAnalysisResponse = ActionAnalysisResponse;
 export type GroundedPolicyTestRun = ReviewedStructuredPolicyTestRun;
 export type { GroundedOrNotEvaluationResponse } from './contracts/evaluation-response.generated.js';
+export type { CandidatePolicyImpactDependencies } from './contracts/impact-review.generated.js';
+
+export interface GroundedImpactReviewReceipt {
+  schema_version: '0.1';
+  snapshot_id: string;
+  digest: `sha256:${string}`;
+  inserted: boolean;
+}
+
+export interface GroundedImpactReviewList {
+  schema_version: '0.1';
+  snapshot_id: string;
+  reviews: CandidatePolicyImpactDependencies[];
+  count: number;
+  coverage_verified: false;
+}
+
+export interface GroundedImpactReviewDelete {
+  schema_version: '0.1';
+  cutoff: string;
+  deleted: number;
+  audit_recorded: boolean;
+}
+
+export interface GroundedImpactReviewHold {
+  digest: `sha256:${string}`;
+  held: true;
+  reason: string;
+  actor: string;
+  occurred_at: string;
+}
+
+export interface GroundedImpactReviewHoldReceipt {
+  schema_version: '0.1';
+  digest: `sha256:${string}`;
+  held: boolean;
+  reason: string;
+  actor: string;
+  occurred_at: string;
+  changed: boolean;
+}
+
+export interface GroundedImpactReviewHoldList {
+  schema_version: '0.1';
+  holds: GroundedImpactReviewHold[];
+  count: number;
+}
+
+export interface GroundedImpactReviewHoldAuditEvent {
+  digest: `sha256:${string}`;
+  action: 'placed' | 'released';
+  reason: string;
+  actor: string;
+  occurred_at: string;
+}
+
+export interface GroundedImpactReviewHoldAudit {
+  schema_version: '0.1';
+  events: GroundedImpactReviewHoldAuditEvent[];
+  count: number;
+}
+
+export interface GroundedImpactReviewRetentionAuditEvent {
+  digest: `sha256:${string}`;
+  snapshot_id: string;
+  recorded_at: string;
+  deleted_at: string;
+}
+
+export interface GroundedImpactReviewRetentionAudit {
+  schema_version: '0.1';
+  events: GroundedImpactReviewRetentionAuditEvent[];
+  count: number;
+}
 
 export class GroundedAPIError extends Error {
   readonly statusCode: number;
@@ -162,9 +238,10 @@ export interface GroundedActivePolicyImpactReview {
 }
 
 export interface GroundedActivePolicyCoverage {
-  schema_version: '0.1'; answer_claim_count: number; uniquely_bound_claim_count: number;
+  schema_version: '0.2'; answer_claim_count: number; uniquely_bound_claim_count: number;
   ambiguous_binding_claim_count: number; unbound_claim_count: number;
-  exact_phrase_matching_only: true; policy_coverage_verified: boolean;
+  exact_phrase_matching_only: true; required_facts_registry_verified: boolean;
+  active_required_fact_count: number; policy_coverage_verified: boolean;
   source_review: GroundedSignedSourceCoverage;
 }
 
@@ -238,6 +315,7 @@ const validateActionAnalysisResponse: ValidateFunction = ajv.compile(actionAnaly
 const validatePolicyTestRun: ValidateFunction = ajv.compile(policyTestRunSchema);
 const validatePolicyTestsRunRequest: ValidateFunction = ajv.compile(policyTestsRunRequestSchema);
 const validateEvaluationResponse: ValidateFunction = ajv.compile(evaluationResponseSchema);
+const validateImpactReview: ValidateFunction = ajv.compile(impactReviewSchema);
 
 function contractError(label: string, validate: ValidateFunction): GroundedContractError {
   const first = validate.errors?.[0];
@@ -409,6 +487,169 @@ export class GroundedClient {
       ...(options.asOf === undefined ? {} : { as_of: options.asOf }),
     };
     return asRecord(await this.send('/v1/snapshot-review', body, options), 'Snapshot review response');
+  }
+
+  async saveImpactReview(
+    review: CandidatePolicyImpactDependencies,
+    options: RequestOptions = {},
+  ): Promise<GroundedImpactReviewReceipt> {
+    if (!validateImpactReview(review)) throw contractError('Impact review', validateImpactReview);
+    if (!hasUniqueImpactReviewClaimIds(review)) throw new GroundedContractError('Impact review contains duplicate claim IDs');
+    const projected = projectImpactReview(review);
+    const body = asRecord(await this.send('/v1/impact-reviews', { review: projected }, options), 'Impact review receipt');
+    if (body.schema_version !== '0.1' || body.snapshot_id !== review.snapshot_id ||
+      typeof body.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(body.digest) || typeof body.inserted !== 'boolean') {
+      throw new GroundedProtocolError('Impact review receipt does not match its contract');
+    }
+    return body as unknown as GroundedImpactReviewReceipt;
+  }
+
+  async listImpactReviews(snapshotId: string, options: RequestOptions = {}): Promise<GroundedImpactReviewList> {
+    if (typeof snapshotId !== 'string' || snapshotId.length < 1 || snapshotId.length > 200) {
+      throw new GroundedContractError('snapshotId must contain 1–200 characters');
+    }
+    const body = asRecord(await this.send(`/v1/impact-reviews?snapshot_id=${encodeURIComponent(snapshotId)}`, undefined, options),
+      'Impact review list');
+    if (body.schema_version !== '0.1' || body.snapshot_id !== snapshotId || body.coverage_verified !== false ||
+      !Array.isArray(body.reviews) || typeof body.count !== 'number' || !Number.isInteger(body.count) ||
+      body.count !== body.reviews.length || body.reviews.length > 1000) {
+      throw new GroundedProtocolError('Impact review list does not match its contract');
+    }
+    const reviews = body.reviews.map((item: unknown, index: number) => {
+      if (!validateImpactReview(item)) throw contractError(`Impact review ${index}`, validateImpactReview);
+      if (!hasUniqueImpactReviewClaimIds(item)) throw new GroundedProtocolError(`Impact review ${index} contains duplicate claim IDs`);
+      const projected = projectImpactReview(item as CandidatePolicyImpactDependencies);
+      if (projected.snapshot_id !== snapshotId) throw new GroundedProtocolError('Impact review list contains a different snapshot identity');
+      return projected;
+    });
+    return { ...body, reviews } as unknown as GroundedImpactReviewList;
+  }
+
+  async deleteImpactReviewsBefore(
+    before: string, limit = 1000, options: RequestOptions = {},
+  ): Promise<GroundedImpactReviewDelete> {
+    const cutoff = Date.parse(before);
+    if (!Number.isFinite(cutoff) || !/(?:Z|\+00:00)$/.test(before) || cutoff >= Date.now()) {
+      throw new GroundedContractError('before must be a past UTC timestamp');
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > 10_000) {
+      throw new GroundedContractError('limit must be an integer from 1 to 10000');
+    }
+    const query = new URLSearchParams({ before: new Date(cutoff).toISOString(), limit: String(limit) });
+    const body = asRecord(await this.send(`/v1/impact-reviews?${query}`, undefined, options, 'DELETE'),
+      'Impact review retention response');
+    const responseCutoff = typeof body.cutoff === 'string' ? Date.parse(body.cutoff) : Number.NaN;
+    if (body.schema_version !== '0.1' || responseCutoff !== cutoff || typeof body.deleted !== 'number' ||
+      !Number.isInteger(body.deleted) || body.deleted < 0 || body.deleted > limit ||
+      typeof body.audit_recorded !== 'boolean' || body.audit_recorded !== (body.deleted > 0)) {
+      throw new GroundedProtocolError('Impact review retention response does not match its contract');
+    }
+    return body as unknown as GroundedImpactReviewDelete;
+  }
+
+  async listImpactReviewHolds(
+    limit = 100, offset = 0, options: RequestOptions = {},
+  ): Promise<GroundedImpactReviewHoldList> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000 || !Number.isInteger(offset) || offset < 0 || offset > 1_000_000) {
+      throw new GroundedContractError('limit or offset is outside the supported range');
+    }
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    const body = asRecord(await this.send(`/v1/impact-reviews/holds?${query}`, undefined, options), 'Impact review hold list');
+    if (body.schema_version !== '0.1' || !Array.isArray(body.holds) || body.holds.length > limit ||
+      typeof body.count !== 'number' || !Number.isInteger(body.count) || body.count !== body.holds.length) {
+      throw new GroundedProtocolError('Impact review hold list does not match its contract');
+    }
+    const holds = body.holds.map((value: unknown) => {
+      const item = asRecord(value, 'Impact review hold');
+      if (typeof item.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(item.digest) || item.held !== true ||
+        typeof item.reason !== 'string' || item.reason.length < 1 || item.reason.length > 500 ||
+        typeof item.actor !== 'string' || item.actor.length < 1 || item.actor.length > 128 || typeof item.occurred_at !== 'string') {
+        throw new GroundedProtocolError('Impact review hold does not match its contract');
+      }
+      return item as unknown as GroundedImpactReviewHold;
+    });
+    return { schema_version: '0.1', holds, count: holds.length };
+  }
+
+  async listImpactReviewHoldAudit(
+    limit = 100, offset = 0, options: RequestOptions = {},
+  ): Promise<GroundedImpactReviewHoldAudit> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000 || !Number.isInteger(offset) || offset < 0 || offset > 1_000_000) {
+      throw new GroundedContractError('limit or offset is outside the supported range');
+    }
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    const body = asRecord(await this.send(`/v1/impact-reviews/holds/audit?${query}`, undefined, options), 'Impact review hold audit');
+    if (body.schema_version !== '0.1' || !Array.isArray(body.events) || body.events.length > limit ||
+      typeof body.count !== 'number' || !Number.isInteger(body.count) || body.count !== body.events.length) {
+      throw new GroundedProtocolError('Impact review hold audit does not match its contract');
+    }
+    const events = body.events.map((value: unknown) => {
+      const item = asRecord(value, 'Impact review hold audit event');
+      if (typeof item.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(item.digest) ||
+        (item.action !== 'placed' && item.action !== 'released') || typeof item.reason !== 'string' ||
+        typeof item.actor !== 'string' || typeof item.occurred_at !== 'string') {
+        throw new GroundedProtocolError('Impact review hold audit event does not match its contract');
+      }
+      return item as unknown as GroundedImpactReviewHoldAuditEvent;
+    });
+    return { schema_version: '0.1', events, count: events.length };
+  }
+
+  async listImpactReviewRetentionAudit(
+    limit = 100, offset = 0, options: RequestOptions = {},
+  ): Promise<GroundedImpactReviewRetentionAudit> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000 || !Number.isInteger(offset) || offset < 0 || offset > 1_000_000) {
+      throw new GroundedContractError('limit or offset is outside the supported range');
+    }
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    const body = asRecord(await this.send(`/v1/impact-reviews/retention/audit?${query}`, undefined, options),
+      'Impact review retention audit');
+    if (body.schema_version !== '0.1' || !Array.isArray(body.events) || body.events.length > limit ||
+      typeof body.count !== 'number' || !Number.isInteger(body.count) || body.count !== body.events.length) {
+      throw new GroundedProtocolError('Impact review retention audit does not match its contract');
+    }
+    const events = body.events.map((value: unknown) => {
+      const item = asRecord(value, 'Impact review retention audit event');
+      if (typeof item.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(item.digest) ||
+        typeof item.snapshot_id !== 'string' || !item.snapshot_id || typeof item.recorded_at !== 'string' ||
+        typeof item.deleted_at !== 'string') {
+        throw new GroundedProtocolError('Impact review retention audit event does not match its contract');
+      }
+      return item as unknown as GroundedImpactReviewRetentionAuditEvent;
+    });
+    return { schema_version: '0.1', events, count: events.length };
+  }
+
+  async placeImpactReviewHold(
+    digest: string, reason: string, options: RequestOptions = {},
+  ): Promise<GroundedImpactReviewHoldReceipt> {
+    return this.mutateImpactReviewHold(digest, reason, false, options);
+  }
+
+  async releaseImpactReviewHold(
+    digest: string, reason: string, options: RequestOptions = {},
+  ): Promise<GroundedImpactReviewHoldReceipt> {
+    return this.mutateImpactReviewHold(digest, reason, true, options);
+  }
+
+  private async mutateImpactReviewHold(
+    digest: string, reason: string, release: boolean, options: RequestOptions,
+  ): Promise<GroundedImpactReviewHoldReceipt> {
+    if (typeof digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(digest)) {
+      throw new GroundedContractError('digest must be a lowercase SHA-256 digest');
+    }
+    if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 500) {
+      throw new GroundedContractError('reason must contain 1–500 non-whitespace characters');
+    }
+    const path = release ? `/v1/impact-reviews/holds/${encodeURIComponent(digest)}/release` : '/v1/impact-reviews/holds';
+    const body = asRecord(await this.send(path, release ? { reason: reason.trim() } : { digest, reason: reason.trim() }, options),
+      'Impact review hold receipt');
+    if (body.schema_version !== '0.1' || body.digest !== digest || body.held !== !release ||
+      typeof body.reason !== 'string' || typeof body.actor !== 'string' || typeof body.occurred_at !== 'string' ||
+      typeof body.changed !== 'boolean') {
+      throw new GroundedProtocolError('Impact review hold receipt does not match its contract');
+    }
+    return body as unknown as GroundedImpactReviewHoldReceipt;
   }
 
   async compareReviews(
@@ -974,6 +1215,21 @@ function asRecord(value: unknown, label: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function projectImpactReview(value: CandidatePolicyImpactDependencies): CandidatePolicyImpactDependencies {
+  return {
+    ...(value.schema_version === undefined ? {} : { schema_version: value.schema_version }),
+    snapshot_id: value.snapshot_id,
+    ...(value.diagnostics_truncated === undefined ? {} : { diagnostics_truncated: value.diagnostics_truncated }),
+    dependencies: value.dependencies,
+  };
+}
+
+function hasUniqueImpactReviewClaimIds(value: unknown): boolean {
+  const review = value as CandidatePolicyImpactDependencies;
+  const claimIds = review.dependencies.claims.map(item => (item as { claim_id: string }).claim_id);
+  return new Set(claimIds).size === claimIds.length;
+}
+
 function validateBatchId(batchId: string): string {
   if (!/^[0-9a-f]{32}$/.test(batchId)) throw new GroundedContractError('batchId must be a 32-character lowercase hexadecimal ID');
   return batchId;
@@ -1071,15 +1327,17 @@ function isActivePolicyCoverage(value: unknown): value is GroundedActivePolicyCo
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const summary = value as Record<string, unknown>;
   const counts = [summary.answer_claim_count, summary.uniquely_bound_claim_count,
-    summary.ambiguous_binding_claim_count, summary.unbound_claim_count];
-  return summary.schema_version === '0.1' && counts.every(count => Number.isSafeInteger(count) && Number(count) >= 0) &&
+    summary.ambiguous_binding_claim_count, summary.unbound_claim_count, summary.active_required_fact_count];
+  return summary.schema_version === '0.2' && counts.every(count => Number.isSafeInteger(count) && Number(count) >= 0) &&
     Number(summary.uniquely_bound_claim_count) + Number(summary.ambiguous_binding_claim_count) +
       Number(summary.unbound_claim_count) === Number(summary.answer_claim_count) &&
-    summary.exact_phrase_matching_only === true && typeof summary.policy_coverage_verified === 'boolean' &&
+    summary.exact_phrase_matching_only === true && typeof summary.required_facts_registry_verified === 'boolean' &&
+    typeof summary.policy_coverage_verified === 'boolean' &&
     isSignedSourceCoverage(summary.source_review) && (!summary.policy_coverage_verified ||
       (Number(summary.answer_claim_count) > 0 && summary.source_review.complete === true &&
         Number(summary.uniquely_bound_claim_count) === Number(summary.answer_claim_count) &&
-        summary.ambiguous_binding_claim_count === 0 && summary.unbound_claim_count === 0));
+        summary.ambiguous_binding_claim_count === 0 && summary.unbound_claim_count === 0 &&
+        summary.required_facts_registry_verified));
 }
 
 function isSignedSourceCoverage(value: unknown): value is GroundedSignedSourceCoverage {

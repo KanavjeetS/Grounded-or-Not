@@ -6,7 +6,7 @@ import asyncio
 import base64
 import binascii
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from functools import lru_cache
 import json
 from importlib.resources import files
@@ -27,6 +27,7 @@ from .contracts import (
     validate_action_analysis_response,
     validate_report,
 )
+from .impact_contract import validate_impact_review
 
 
 @lru_cache(maxsize=1)
@@ -524,6 +525,128 @@ def _policy_store_object(value: Mapping[str, Any], name: str) -> dict[str, Any]:
     return dict(value)
 
 
+def _impact_review_projection(value: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate a candidate artifact and retain only fields accepted by the store."""
+    review = validate_impact_review(dict(value))
+    return {key: review[key] for key in ("schema_version", "snapshot_id", "diagnostics_truncated", "dependencies")
+            if key in review}
+
+
+def _parse_impact_review_receipt(response: Any, snapshot_id: str) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/impact-reviews")
+    if (result.get("schema_version") != "0.1" or result.get("snapshot_id") != snapshot_id
+            or not isinstance(result.get("digest"), str)
+            or fullmatch(r"sha256:[0-9a-f]{64}", result["digest"]) is None
+            or type(result.get("inserted")) is not bool):
+        raise GroundedProtocolError("Impact review receipt does not match its contract")
+    return result
+
+
+def _parse_impact_review_list(response: Any, snapshot_id: str) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/impact-reviews")
+    reviews = result.get("reviews")
+    if (result.get("schema_version") != "0.1" or result.get("snapshot_id") != snapshot_id
+            or type(result.get("count")) is not int or not isinstance(reviews, list)
+            or result["count"] != len(reviews) or len(reviews) > 1000
+            or result.get("coverage_verified") is not False):
+        raise GroundedProtocolError("Impact review list does not match its contract")
+    try:
+        validated = [_impact_review_projection(review) for review in reviews]
+    except (ValueError, TypeError) as error:
+        raise GroundedProtocolError("Impact review list contains an invalid artifact") from error
+    if any(review["snapshot_id"] != snapshot_id for review in validated):
+        raise GroundedProtocolError("Impact review list contains a different snapshot identity")
+    return {**result, "reviews": validated}
+
+
+def _impact_retention_params(before: datetime, limit: int) -> dict[str, Any]:
+    if not isinstance(before, datetime) or before.tzinfo is None or before.utcoffset() is None:
+        raise ValueError("before must be a timezone-aware datetime.")
+    if type(limit) is not int or not 1 <= limit <= 10_000:
+        raise ValueError("limit must be an integer from 1 to 10000.")
+    cutoff = before.astimezone(timezone.utc)
+    if cutoff >= datetime.now(timezone.utc):
+        raise ValueError("before must be in the past.")
+    return {"before": cutoff.isoformat(timespec="microseconds").replace("+00:00", "Z"), "limit": limit}
+
+
+def _parse_impact_review_delete(response: Any, before: datetime, limit: int) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/impact-reviews")
+    deleted = result.get("deleted")
+    if (result.get("schema_version") != "0.1" or type(deleted) is not int or not 0 <= deleted <= limit
+            or type(result.get("audit_recorded")) is not bool
+            or result["audit_recorded"] is not (deleted > 0) or not isinstance(result.get("cutoff"), str)):
+        raise GroundedProtocolError("Impact review retention response does not match its contract")
+    try:
+        cutoff = datetime.fromisoformat(result["cutoff"].replace("Z", "+00:00"))
+    except ValueError as error:
+        raise GroundedProtocolError("Impact review retention response has an invalid cutoff") from error
+    if cutoff.tzinfo is None or cutoff.astimezone(timezone.utc) != before.astimezone(timezone.utc):
+        raise GroundedProtocolError("Impact review retention response changed the cutoff")
+    return result
+
+
+def _impact_hold_reason(reason: str) -> str:
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500:
+        raise ValueError("reason must contain 1–500 non-whitespace characters.")
+    return reason.strip()
+
+
+def _parse_impact_hold_receipt(response: Any, digest: str, *, held: bool | None = None) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/impact-reviews/holds")
+    if (result.get("schema_version") != "0.1" or result.get("digest") != digest
+            or type(result.get("held")) is not bool or (held is not None and result["held"] is not held)
+            or not isinstance(result.get("reason"), str) or not 1 <= len(result["reason"]) <= 500
+            or not isinstance(result.get("actor"), str) or not 1 <= len(result["actor"]) <= 128
+            or not isinstance(result.get("occurred_at"), str) or type(result.get("changed")) is not bool):
+        raise GroundedProtocolError("Impact review legal hold response does not match its contract")
+    return result
+
+
+def _parse_impact_hold_list(response: Any, limit: int) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/impact-reviews/holds")
+    holds = result.get("holds")
+    if (result.get("schema_version") != "0.1" or not isinstance(holds, list) or len(holds) > limit
+            or type(result.get("count")) is not int or result["count"] != len(holds)):
+        raise GroundedProtocolError("Impact review legal hold list does not match its contract")
+    for hold in holds:
+        if (not isinstance(hold, Mapping) or hold.get("held") is not True
+                or not isinstance(hold.get("digest"), str)
+                or fullmatch(r"sha256:[0-9a-f]{64}", hold["digest"]) is None
+                or not isinstance(hold.get("reason"), str) or not isinstance(hold.get("actor"), str)
+                or not isinstance(hold.get("occurred_at"), str)):
+            raise GroundedProtocolError("Impact review legal hold list contains an invalid entry")
+    return result
+
+
+def _parse_impact_hold_audit(response: Any, limit: int) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/impact-reviews/holds/audit")
+    events = result.get("events")
+    if (result.get("schema_version") != "0.1" or not isinstance(events, list) or len(events) > limit
+            or type(result.get("count")) is not int or result["count"] != len(events)):
+        raise GroundedProtocolError("Impact review hold audit does not match its contract")
+    if any(not isinstance(event, Mapping) or fullmatch(r"sha256:[0-9a-f]{64}", str(event.get("digest", ""))) is None
+           or event.get("action") not in {"placed", "released"}
+           or not isinstance(event.get("reason"), str) or not isinstance(event.get("actor"), str)
+           or not isinstance(event.get("occurred_at"), str) for event in events):
+        raise GroundedProtocolError("Impact review hold audit contains an invalid event")
+    return result
+
+
+def _parse_impact_retention_audit(response: Any, limit: int) -> dict[str, Any]:
+    result = _parse_object_response(response, "/v1/impact-reviews/retention/audit")
+    events = result.get("events")
+    if (result.get("schema_version") != "0.1" or not isinstance(events, list) or len(events) > limit
+            or type(result.get("count")) is not int or result["count"] != len(events)):
+        raise GroundedProtocolError("Impact review retention audit does not match its contract")
+    if any(not isinstance(event, Mapping) or fullmatch(r"sha256:[0-9a-f]{64}", str(event.get("digest", ""))) is None
+           or not isinstance(event.get("snapshot_id"), str) or not event["snapshot_id"]
+           or not isinstance(event.get("recorded_at"), str) or not isinstance(event.get("deleted_at"), str)
+           for event in events):
+        raise GroundedProtocolError("Impact review retention audit contains an invalid event")
+    return result
+
+
 def _idempotency_headers(value: str | None) -> dict[str, str]:
     if value is None:
         return {}
@@ -556,6 +679,24 @@ class GroundedClient:
             headers=dict(headers or {}),
             transport=transport,
         )
+
+    def get_auth_identity(self) -> dict[str, Any]:
+        """Return the authenticated API identity for routing and audit attribution."""
+        try:
+            response = self._http.get("v1/auth/identity")
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        result = _parse_object_response(response, "/v1/auth/identity")
+        if (result.get("schema_version") != "0.1" or not isinstance(result.get("tenant_id"), str)
+                or fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", result["tenant_id"]) is None
+                or type(result.get("tenant_scoped")) is not bool
+                or result.get("auth_mode") not in {"local", "shared_key", "tenant_key", "oidc"}
+                or not isinstance(result.get("key_id"), str) or not isinstance(result.get("scopes"), list)
+                or any(not isinstance(scope, str) for scope in result["scopes"])
+                or (result.get("expires_at") is not None and not isinstance(result.get("expires_at"), str))
+                or type(result.get("idempotency_enabled")) is not bool):
+            raise GroundedProtocolError("Authenticated API identity does not match its contract")
+        return result
 
     def verify(
         self, request: GroundedVerificationRequest | Mapping[str, Any]
@@ -695,6 +836,79 @@ class GroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/snapshot-review")
+
+    def save_impact_review(self, review: Mapping[str, Any]) -> dict[str, Any]:
+        """Persist candidate-only dependencies for later diffs in this API tenant."""
+        payload = _impact_review_projection(review)
+        try:
+            response = self._http.post("v1/impact-reviews", json={"review": payload})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_review_receipt(response, payload["snapshot_id"])
+
+    def list_impact_reviews(self, snapshot_id: str) -> dict[str, Any]:
+        """Load tenant-scoped candidate dependencies for one snapshot identity."""
+        if not isinstance(snapshot_id, str) or not 1 <= len(snapshot_id) <= 200:
+            raise ValueError("snapshot_id must contain 1–200 characters.")
+        try:
+            response = self._http.get("v1/impact-reviews", params={"snapshot_id": snapshot_id})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_review_list(response, snapshot_id)
+
+    def delete_impact_reviews_before(self, before: datetime, *, limit: int = 1000) -> dict[str, Any]:
+        """Delete one bounded page of older tenant reviews and retain audit metadata."""
+        params = _impact_retention_params(before, limit)
+        try:
+            response = self._http.delete("v1/impact-reviews", params=params)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_review_delete(response, before, limit)
+
+    def list_impact_review_holds(self, *, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+        if type(limit) is not int or not 1 <= limit <= 1000 or type(offset) is not int or not 0 <= offset <= 1_000_000:
+            raise ValueError("limit or offset is outside the supported range.")
+        try:
+            response = self._http.get("v1/impact-reviews/holds", params={"limit": limit, "offset": offset})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_hold_list(response, limit)
+
+    def list_impact_review_hold_audit(self, *, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+        if type(limit) is not int or not 1 <= limit <= 1000 or type(offset) is not int or not 0 <= offset <= 1_000_000:
+            raise ValueError("limit or offset is outside the supported range.")
+        try:
+            response = self._http.get("v1/impact-reviews/holds/audit", params={"limit": limit, "offset": offset})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_hold_audit(response, limit)
+
+    def list_impact_review_retention_audit(self, *, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+        if type(limit) is not int or not 1 <= limit <= 1000 or type(offset) is not int or not 0 <= offset <= 1_000_000:
+            raise ValueError("limit or offset is outside the supported range.")
+        try:
+            response = self._http.get("v1/impact-reviews/retention/audit", params={"limit": limit, "offset": offset})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_retention_audit(response, limit)
+
+    def place_impact_review_hold(self, digest: str, reason: str) -> dict[str, Any]:
+        if not isinstance(digest, str) or fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:
+            raise ValueError("digest must be a lowercase SHA-256 digest.")
+        try:
+            response = self._http.post("v1/impact-reviews/holds", json={"digest": digest, "reason": _impact_hold_reason(reason)})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_hold_receipt(response, digest, held=True)
+
+    def release_impact_review_hold(self, digest: str, reason: str) -> dict[str, Any]:
+        if not isinstance(digest, str) or fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:
+            raise ValueError("digest must be a lowercase SHA-256 digest.")
+        try:
+            response = self._http.post(f"v1/impact-reviews/holds/{digest}/release", json={"reason": _impact_hold_reason(reason)})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_hold_receipt(response, digest, held=False)
 
     def compare_reviews(self, left: Mapping[str, Any], right: Mapping[str, Any]) -> dict[str, Any]:
         """Compare two supplied reviewer artifacts; reviewer identity is not authenticated."""
@@ -1125,6 +1339,24 @@ class AsyncGroundedClient:
             transport=transport,
         )
 
+    async def get_auth_identity(self) -> dict[str, Any]:
+        """Return the authenticated API identity for routing and audit attribution."""
+        try:
+            response = await self._http.get("v1/auth/identity")
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        result = _parse_object_response(response, "/v1/auth/identity")
+        if (result.get("schema_version") != "0.1" or not isinstance(result.get("tenant_id"), str)
+                or fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", result["tenant_id"]) is None
+                or type(result.get("tenant_scoped")) is not bool
+                or result.get("auth_mode") not in {"local", "shared_key", "tenant_key", "oidc"}
+                or not isinstance(result.get("key_id"), str) or not isinstance(result.get("scopes"), list)
+                or any(not isinstance(scope, str) for scope in result["scopes"])
+                or (result.get("expires_at") is not None and not isinstance(result.get("expires_at"), str))
+                or type(result.get("idempotency_enabled")) is not bool):
+            raise GroundedProtocolError("Authenticated API identity does not match its contract")
+        return result
+
     async def verify(
         self, request: GroundedVerificationRequest | Mapping[str, Any]
     ) -> GroundedVerificationReport:
@@ -1193,6 +1425,79 @@ class AsyncGroundedClient:
         except self._http_error_type() as error:
             raise GroundedTransportError(f"Grounded API request failed: {error}") from error
         return _parse_object_response(response, "/v1/snapshot-review")
+
+    async def save_impact_review(self, review: Mapping[str, Any]) -> dict[str, Any]:
+        """Persist candidate-only dependencies for later diffs in this API tenant."""
+        payload = _impact_review_projection(review)
+        try:
+            response = await self._http.post("v1/impact-reviews", json={"review": payload})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_review_receipt(response, payload["snapshot_id"])
+
+    async def list_impact_reviews(self, snapshot_id: str) -> dict[str, Any]:
+        """Load tenant-scoped candidate dependencies for one snapshot identity."""
+        if not isinstance(snapshot_id, str) or not 1 <= len(snapshot_id) <= 200:
+            raise ValueError("snapshot_id must contain 1–200 characters.")
+        try:
+            response = await self._http.get("v1/impact-reviews", params={"snapshot_id": snapshot_id})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_review_list(response, snapshot_id)
+
+    async def delete_impact_reviews_before(self, before: datetime, *, limit: int = 1000) -> dict[str, Any]:
+        """Delete one bounded page of older tenant reviews and retain audit metadata."""
+        params = _impact_retention_params(before, limit)
+        try:
+            response = await self._http.delete("v1/impact-reviews", params=params)
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_review_delete(response, before, limit)
+
+    async def list_impact_review_holds(self, *, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+        if type(limit) is not int or not 1 <= limit <= 1000 or type(offset) is not int or not 0 <= offset <= 1_000_000:
+            raise ValueError("limit or offset is outside the supported range.")
+        try:
+            response = await self._http.get("v1/impact-reviews/holds", params={"limit": limit, "offset": offset})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_hold_list(response, limit)
+
+    async def list_impact_review_hold_audit(self, *, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+        if type(limit) is not int or not 1 <= limit <= 1000 or type(offset) is not int or not 0 <= offset <= 1_000_000:
+            raise ValueError("limit or offset is outside the supported range.")
+        try:
+            response = await self._http.get("v1/impact-reviews/holds/audit", params={"limit": limit, "offset": offset})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_hold_audit(response, limit)
+
+    async def list_impact_review_retention_audit(self, *, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+        if type(limit) is not int or not 1 <= limit <= 1000 or type(offset) is not int or not 0 <= offset <= 1_000_000:
+            raise ValueError("limit or offset is outside the supported range.")
+        try:
+            response = await self._http.get("v1/impact-reviews/retention/audit", params={"limit": limit, "offset": offset})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_retention_audit(response, limit)
+
+    async def place_impact_review_hold(self, digest: str, reason: str) -> dict[str, Any]:
+        if not isinstance(digest, str) or fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:
+            raise ValueError("digest must be a lowercase SHA-256 digest.")
+        try:
+            response = await self._http.post("v1/impact-reviews/holds", json={"digest": digest, "reason": _impact_hold_reason(reason)})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_hold_receipt(response, digest, held=True)
+
+    async def release_impact_review_hold(self, digest: str, reason: str) -> dict[str, Any]:
+        if not isinstance(digest, str) or fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:
+            raise ValueError("digest must be a lowercase SHA-256 digest.")
+        try:
+            response = await self._http.post(f"v1/impact-reviews/holds/{digest}/release", json={"reason": _impact_hold_reason(reason)})
+        except self._http_error_type() as error:
+            raise GroundedTransportError(f"Grounded API request failed: {error}") from error
+        return _parse_impact_hold_receipt(response, digest, held=False)
 
     async def compare_reviews(self, left: Mapping[str, Any], right: Mapping[str, Any]) -> dict[str, Any]:
         """Compare two supplied reviewer artifacts; reviewer identity is not authenticated."""

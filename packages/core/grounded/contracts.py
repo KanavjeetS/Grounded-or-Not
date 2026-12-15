@@ -434,6 +434,7 @@ class SignedPhraseDiagnosticDependencies(ContractModel):
     coverage_verified: Literal[False]
     binding_ids: list[str] = Field(min_length=1, max_length=1)
     binding_phrases: list[str] = Field(min_length=1, max_length=1)
+    required_fact_ids: list[str] = Field(default_factory=list, max_length=1000)
     rules: list[str] = Field(max_length=1000)
     clauses: list[str] = Field(max_length=1000)
 
@@ -448,6 +449,7 @@ class ActivePolicyImpactClaim(ContractModel):
     rules: list[str] = Field(max_length=1000)
     binding_ids: list[str] = Field(min_length=1, max_length=1)
     binding_phrases: list[str] = Field(min_length=1, max_length=1)
+    required_fact_ids: list[str] = Field(default_factory=list, max_length=1000)
 
 
 class ActivePolicyImpactDependencies(ContractModel):
@@ -523,12 +525,14 @@ class ActivePolicyCoverageSummary(ContractModel):
     """Exact phrase counts and the all-claims signed-policy coverage gate."""
 
     model_config = ConfigDict(extra="forbid")
-    schema_version: Literal["0.1"]
+    schema_version: Literal["0.2"]
     answer_claim_count: int = Field(ge=0, strict=True)
     uniquely_bound_claim_count: int = Field(ge=0, strict=True)
     ambiguous_binding_claim_count: int = Field(ge=0, strict=True)
     unbound_claim_count: int = Field(ge=0, strict=True)
     exact_phrase_matching_only: Literal[True]
+    required_facts_registry_verified: bool
+    active_required_fact_count: int = Field(ge=0, strict=True)
     policy_coverage_verified: bool
     source_review: SignedSourceCoverageSummary
 
@@ -540,7 +544,8 @@ class ActivePolicyCoverageSummary(ContractModel):
         if (self.policy_coverage_verified and (
                 not self.source_review.complete or self.answer_claim_count == 0
                 or self.uniquely_bound_claim_count != self.answer_claim_count
-                or self.ambiguous_binding_claim_count != 0 or self.unbound_claim_count != 0)):
+                or self.ambiguous_binding_claim_count != 0 or self.unbound_claim_count != 0
+                or not self.required_facts_registry_verified)):
             raise ValueError("Verified policy coverage requires complete source review and one exact binding per claim.")
         return self
 

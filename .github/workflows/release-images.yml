@@ -17,6 +17,7 @@ jobs:
     if: startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       packages: write
       id-token: write
@@ -31,6 +32,68 @@ jobs:
     steps:
       - name: Check out tagged source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Require release commit on main and matching project version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import tomllib
+
+          version = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          if os.environ["RELEASE_TAG"] != f"v{version}":
+              raise SystemExit("Release tag must match the project version as v<version>.")
+          PY
+
+      - name: Require successful CI and security scans for the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import subprocess
+          import time
+
+          commit = os.environ["GITHUB_SHA"]
+          required = {"CI", "CodeQL", "Secret scan"}
+          deadline = time.monotonic() + 15 * 60
+          while True:
+              result = subprocess.run(
+                  ["gh", "run", "list", "--commit", commit, "--limit", "100",
+                   "--json", "databaseId,name,status,conclusion,headSha,event"],
+                  capture_output=True, text=True, check=False,
+              )
+              if result.returncode != 0:
+                  raise SystemExit("Could not retrieve GitHub Actions checks for the release commit: " + result.stderr.strip())
+              runs = json.loads(result.stdout)
+              latest = {
+                  name: max(
+                      (run for run in runs if run["name"] == name and run["headSha"] == commit and run["event"] == "push"),
+                      key=lambda run: run["databaseId"], default=None,
+                  )
+                  for name in required
+              }
+              failed = [name for name, run in latest.items()
+                        if run is not None and run["status"] == "completed" and run["conclusion"] != "success"]
+              if failed:
+                  raise SystemExit("Release blocked by unsuccessful checks: " + ", ".join(sorted(failed)))
+              pending = [name for name, run in latest.items() if run is None or run["status"] != "completed"]
+              if not pending:
+                  print("CI, CodeQL, and secret scan passed for " + commit)
+                  break
+              if time.monotonic() >= deadline:
+                  raise SystemExit("Timed out waiting for checks on the release commit: " + ", ".join(sorted(pending)))
+              print("Waiting for checks on the release commit: " + ", ".join(sorted(pending)))
+              time.sleep(15)
+          PY
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3

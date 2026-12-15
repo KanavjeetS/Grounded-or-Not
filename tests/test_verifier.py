@@ -166,13 +166,50 @@ def test_tier_a_decomposes_shared_subject_predicates_without_losing_source_spans
     assert report["answer_verdict"] == "NEEDS_REVIEW"
 
 
-def test_tier_a_leaves_shared_subject_coordination_with_inherited_modals_unsplit():
+@pytest.mark.parametrize(("answer", "expected_second"), [
+    ("The company can offer free shipping and accept returns.", "The company can accept returns."),
+    ("The customer must submit the form and pay a fee.", "The customer must pay a fee."),
+])
+def test_tier_a_carries_one_affirmative_modal_over_coordinated_predicates(answer, expected_second):
+    from grounded.tier_a_decomposer import load_tier_a_parser
+
+    _, parser_identity = load_tier_a_parser()
+    report = verify(answer, "The company offers free shipping and accepts returns.", use_tier_a=True)
+
+    first, second = report["claims"]
+    assert report["provenance"]["models"]["tier_a_decomposer"] == parser_identity
+    assert report["segmentation"]["method"] == "dependency_parser_candidates"
+    assert second["text"] == expected_second
+    assert second["source_text"].startswith("and ")
+    assert answer[slice(*second["answer_span"])] == second["source_text"]
+    assert all(claim["verdict"] == "ABSTAIN" for claim in (first, second))
+
+
+def test_tier_a_keeps_negated_inherited_modal_coordination_unsplit():
     from grounded.tier_a_decomposer import decompose_clear_coordination, load_tier_a_parser
 
     parser, _ = load_tier_a_parser()
-    answer = "The company can offer free shipping and accept returns."
+    answer = "The company cannot offer free shipping and accept returns."
 
     assert decompose_clear_coordination(answer, parser) is None
+
+
+def test_tier_a_shared_modal_candidate_is_available_through_cli(tmp_path):
+    policy = tmp_path / "policy.txt"
+    answer = tmp_path / "answer.txt"
+    policy.write_text("The company can offer free shipping and accept returns.", encoding="utf-8")
+    answer.write_text("The company can offer free shipping and accept returns.", encoding="utf-8")
+
+    result = CliRunner().invoke(app, [
+        "check", "--policy", str(policy), "--answer", str(answer), "--tier-a-decomposer",
+    ])
+
+    assert result.exit_code == 30
+    report = json.loads(result.stdout)
+    assert [claim["text"] for claim in report["claims"]] == [
+        "The company can offer free shipping", "The company can accept returns.",
+    ]
+    assert all(claim["verdict"] == "ABSTAIN" for claim in report["claims"])
 
 
 def test_check_cli_returns_review_exit_and_rejects_empty_input(tmp_path):

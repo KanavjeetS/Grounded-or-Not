@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 
 from grounded.api import app as api
 from grounded.cli import app as cli
-from grounded.replay import canonical_report_bytes, replay_report, report_hash
+from grounded.replay import canonical_report_bytes, replay_report, report_hash, validate_replay_inputs
 from grounded.verifier import verify
 
 
@@ -42,6 +42,18 @@ def test_local_replay_detects_changes_and_does_not_claim_replica_guarantees():
         replay_report(modified, request)
 
 
+def test_local_replay_rejects_unsigned_policy_clause_ids():
+    request = {"answer": "Refund in 14 days.", "policy": "Refunds are allowed.",
+               "policy_clause_ids": ["tenant-policy/refunds"]}
+
+    with pytest.raises(ValueError, match="unsupported fields"):
+        validate_replay_inputs(request)
+
+    original = verify(answer=request["answer"], policy=request["policy"])
+    response = TestClient(api).post("/v1/replay", json={"report": original, "request": request})
+    assert response.status_code == 422
+
+
 def test_hashes_match_under_concurrent_local_replays():
     request = {"answer": "Within 14 days.", "policy": "Unused items can be returned."}
     original = verify(**request)
@@ -66,5 +78,7 @@ def test_replay_cli_and_api_use_same_core(tmp_path):
     assert response.exit_code == 0 and json.loads(response.stdout) == expected
     request_file.write_text(json.dumps({**request, "answer": "Different"}), encoding="utf-8")
     assert runner.invoke(cli, args).exit_code == 10
+    request_file.write_text(json.dumps({**request, "policy_clause_ids": ["tenant-policy/refunds"]}), encoding="utf-8")
+    assert runner.invoke(cli, args).exit_code == 2
     original["answer"] = "Tampered"
     assert TestClient(api).post("/v1/replay", json={"report": original, "request": request}).status_code == 422

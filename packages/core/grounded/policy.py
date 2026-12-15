@@ -29,6 +29,63 @@ def _hash(text: str) -> str:
     return sha256(text.encode("utf-8")).hexdigest()
 
 
+_NUMBERED_ID_PREFIX = re.compile(
+    r"^(?:#{1,6}[ \t]+)?(?:(?:section|clause)[ \t]+|§[ \t]*)?"
+    r"\d+(?:\.\d+)+(?:\([A-Za-z0-9]+\))*(?:[.):][ \t]*|[ \t]+)",
+    re.IGNORECASE,
+)
+
+
+def _clause_identity_hash(text: str) -> str:
+    """Hash clause wording without a leading section number, which may change."""
+    match = _NUMBERED_ID_PREFIX.match(text)
+    identity_text = text[match.end():].strip() if match is not None else text
+    return _hash(identity_text or text)
+
+
+def _structural_path(document: dict[str, Any], start: int, end: int) -> list[str]:
+    """Return a stable source locator for a clause inside a page, block or paragraph."""
+    text = document["text"]
+    if "pages" in document:
+        part = next((item for item in document["pages"]
+                     if item["chars"][0] <= start < end <= item["chars"][1]), None)
+        if part is None:
+            raise ValueError("Clause span is outside its structural PDF page.")
+        prefix = ["page", str(part["page"])]
+        part_start, part_end = part["chars"]
+    elif "blocks" in document:
+        part = next((item for item in document["blocks"]
+                     if item["chars"][0] <= start < end <= item["chars"][1]), None)
+        if part is None:
+            raise ValueError("Clause span is outside its structural source block.")
+        prefix = ["block", *(str(value) for value in part["path"])]
+        part_start, part_end = part["chars"]
+    else:
+        paragraphs = text_paragraphs(text)
+        paragraph_index = next((index for index, item in enumerate(paragraphs, 1)
+                                if item["chars"][0] <= start < item["chars"][1]), None)
+        if paragraph_index is None:
+            raise ValueError("Clause span is outside its structural paragraph.")
+        paragraph = paragraphs[paragraph_index - 1]
+        prefix = ["paragraph", str(paragraph_index)]
+        part_start, part_end = paragraph["chars"]
+    part_text = text[part_start:part_end]
+    clauses = policy_clauses(part_text)
+    relative_start, relative_end = start - part_start, end - part_start
+    clause_index = next((index for index, clause in enumerate(clauses, 1)
+                         if clause["chars"] == [relative_start, relative_end]), None)
+    if clause_index is None:
+        clause_index = next((index for index, clause in enumerate(clauses, 1)
+                             if clause["chars"][0] <= relative_start < clause["chars"][1]), None)
+    if clause_index is None:
+        clause_index = 1 + sum(clause["chars"][1] <= relative_start for clause in clauses)
+    return [*prefix, "clause", str(clause_index)]
+
+
+def _structural_clause_id(document_id: str, path: list[str], identity_hash: str) -> str:
+    return f"{document_id}/{'/'.join(path)}#{identity_hash}"
+
+
 def _policy_metadata_schema() -> dict[str, Any]:
     return cast(
         dict[str, Any],
@@ -319,12 +376,16 @@ def compile_text_policies(
                 clause_end += part_start
                 clause_text = paragraph["text"]
                 content_hash = _hash(clause_text)
+                structure = _structural_path(document, clause_start, clause_end)
+                identity_hash = _clause_identity_hash(clause_text)
                 clause: dict[str, Any] = {
-                    "clause_id": f"{name}/{len(clauses) + 1}#{content_hash}",
+                    "clause_id": _structural_clause_id(name, structure, identity_hash),
                     "document_id": name,
                     "text": clause_text,
                     "chars": [clause_start, clause_end],
                     "content_hash": content_hash,
+                    "identity_hash": identity_hash,
+                    "structural_path": structure,
                 }
                 if clause_page_number is not None:
                     if page_ranges is None:
@@ -348,6 +409,7 @@ def compile_text_policies(
     ]
     snapshot: dict[str, Any] = {
         "schema_version": "0.1",
+        "clause_id_format": "structural-path-v1",
         "compiler": ("html-clauses-0.1" if any(path.suffix.lower() in {".html", ".htm"} for path in files) else
                      "docx-clauses-0.3" if any(path.suffix.lower() == ".docx" for path in files) else
                      "docling-pdf-clauses-0.4" if pdf_parser == "docling" and any(path.suffix.lower() == ".pdf" for path in files) else
@@ -605,6 +667,9 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     """Check the content hash and text spans of a supported draft snapshot."""
     if not isinstance(snapshot, dict) or snapshot.get("status") != "draft" or snapshot.get("compiler") not in {"plain-text-0.1", "pdf-text-0.1", "text-clauses-0.2", "pdf-clauses-0.2", "docling-pdf-clauses-0.1", "docling-pdf-clauses-0.2", "docling-pdf-clauses-0.3", "docling-pdf-clauses-0.4", "docx-clauses-0.1", "docx-clauses-0.2", "docx-clauses-0.3", "html-clauses-0.1"}:
         raise ValueError("Expected a draft snapshot from a supported policy compiler.")
+    clause_id_format = snapshot.get("clause_id_format")
+    if clause_id_format not in {None, "structural-path-v1"}:
+        raise ValueError("Unsupported clause ID format.")
     claimed_id = snapshot.get("snapshot_id")
     content = {key: value for key, value in snapshot.items() if key != "snapshot_id"}
     hash_format = snapshot.get("snapshot_hash_format")
@@ -891,6 +956,18 @@ def validate_draft_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
             if source_text[start:end] != clause["text"] or clause["content_hash"] != _hash(clause["text"]):
                 raise ValueError("Clause text does not match its source span and content hash.")
             document = document_records[clause["document_id"]]
+            if clause_id_format == "structural-path-v1":
+                structural_path = clause.get("structural_path")
+                identity_hash = clause.get("identity_hash")
+                if (not isinstance(structural_path, list) or not structural_path or
+                        any(not isinstance(part, str) or not part or "/" in part for part in structural_path) or
+                        structural_path != _structural_path(document, start, end) or
+                        not isinstance(identity_hash, str) or
+                        identity_hash != _clause_identity_hash(clause["text"]) or
+                        clause_id != _structural_clause_id(clause["document_id"], structural_path, identity_hash)):
+                    raise ValueError("Clause ID does not match its verified structural path and identity hash.")
+            elif "structural_path" in clause or "identity_hash" in clause:
+                raise ValueError("Legacy clause ID metadata cannot contain structural identity fields.")
             if "pages" in document:
                 if type(clause.get("page")) is not int or not any(page["page"] == clause["page"] and page["chars"][0] <= start < end <= page["chars"][1] for page in document["pages"]):
                     raise ValueError("Clause page does not match its source span.")
@@ -977,7 +1054,14 @@ def adjust_draft_clause_span(
     clause["text"] = text
     clause["chars"] = [start, end]
     clause["content_hash"] = content_hash
-    clause["clause_id"] = f"{clause['document_id']}/{index + 1}#{content_hash}"
+    if updated_snapshot.get("clause_id_format") == "structural-path-v1":
+        clause["structural_path"] = _structural_path(document, start, end)
+        clause["identity_hash"] = _clause_identity_hash(text)
+        clause["clause_id"] = _structural_clause_id(
+            clause["document_id"], clause["structural_path"], clause["identity_hash"],
+        )
+    else:
+        clause["clause_id"] = f"{clause['document_id']}/{index + 1}#{content_hash}"
     if page is not None:
         clause["page"] = page["page"]
         regions = [

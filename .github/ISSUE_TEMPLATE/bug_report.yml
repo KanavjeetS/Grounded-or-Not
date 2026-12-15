@@ -1,0 +1,75 @@
+name: Bug report
+description: Report a reproducible issue with the CLI, API, dashboard, SDK, or deployment chart.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Do not include customer answers, private policies, personal information,
+        access tokens, credentials, or production reports. For vulnerabilities,
+        use the [private reporting flow](https://github.com/KanavjeetS/Grounded-or-Not/security/advisories/new)
+        instead of this public form.
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Include the release version or commit SHA.
+      placeholder: 0.1.0 or abc1234
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - CLI
+        - API
+        - Dashboard
+        - Python SDK
+        - TypeScript SDK
+        - MCP service
+        - Helm or container deployment
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include operating system and relevant Python, Node.js, database, or Kubernetes versions.
+      placeholder: Windows 11, Python 3.12, Node.js 22.19
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: Use synthetic inputs and redact secrets.
+      placeholder: |
+        1. Run ...
+        2. Submit ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and observed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted logs or error
+      description: Remove customer content, policy text, credentials, tokens, and personal data before posting.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Public issue safety
+      options:
+        - label: I checked that this report contains no customer data, private policy text, credentials, access tokens, or personal information.
+          required: true

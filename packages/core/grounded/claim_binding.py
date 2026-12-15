@@ -42,6 +42,8 @@ def validate_claim_binding_references(rule_set: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     binding_ids: set[str] = set()
     phrases: set[str] = set()
+    mention_definitions: dict[str, tuple[str, str, tuple[str, ...]]] = {}
+    mention_ids_by_rule: dict[str, str] = {}
     rules = {rule["rule_id"]: rule for rule in rule_set["rules"]}
     for index, binding in enumerate(bindings):
         location = f"claim_bindings[{index}]"
@@ -70,6 +72,52 @@ def validate_claim_binding_references(rule_set: dict[str, Any]) -> list[str]:
             path = ".".join(map(str, first.absolute_path)) or "registry"
             errors.append(f"{location}: invalid registry at {path}: {first.message}")
             continue
+
+        seen_required_mentions: set[str] = set()
+        for mention in registry.get("must_mention", []):
+            mention_id = mention["id"]
+            rule_id = mention["rule_id"]
+            rule = rules.get(rule_id)
+            normalized_phrases = tuple(sorted({normalize_bound_phrase(item) for item in mention["phrases"]}))
+            if not all(normalized_phrases):
+                errors.append(f"{location}: required-mention phrase variants must contain non-whitespace text.")
+            if len(normalized_phrases) != len(mention["phrases"]):
+                errors.append(f"{location}: required-mention phrase variants must be unique after normalization.")
+            if mention_id in seen_required_mentions:
+                errors.append(f"{location}: required-mention IDs must be unique within a registry.")
+            seen_required_mentions.add(mention_id)
+            if (rule is None or rule["kind"] != "OBLIGATION" or rule["conditions"] or
+                    rule.get("applies_to", {}) or rule["exceptions"] or rule["overridden_by"] or
+                    len(rule["source"]) != 1):
+                errors.append(
+                    f"{location}: required mention {mention_id!r} must reference one unconditional, unlinked OBLIGATION rule with one source clause."
+                )
+                continue
+            review = rule["review"]
+            if (review["status"] != "approved" or len(review["by"]) < 2 or
+                    len(set(review["by"])) != len(review["by"])):
+                errors.append(
+                    f"{location}: required mention {mention_id!r} needs an obligation rule approved by two distinct reviewers."
+                )
+            definition = (rule_id, normalize_bound_phrase(mention["fact"]), normalized_phrases)
+            previous_id = mention_ids_by_rule.get(rule_id)
+            if previous_id is not None and previous_id != mention_id:
+                errors.append(f"{location}: an obligation rule must use one stable required-mention ID across bindings.")
+            mention_ids_by_rule[rule_id] = mention_id
+            previous = mention_definitions.get(mention_id)
+            if previous is not None and previous != definition:
+                errors.append(f"{location}: required mention ID {mention_id!r} has inconsistent definitions across bindings.")
+            mention_definitions[mention_id] = definition
+
+        registered_rule_ids = {mention["rule_id"] for mention in registry.get("must_mention", [])}
+        for rule_id, rule in relevant.items():
+            if (rule["kind"] == "OBLIGATION" and not rule["conditions"]
+                    and not rule.get("applies_to", {}) and not rule["exceptions"]
+                    and not rule["overridden_by"] and len(rule["source"]) == 1
+                    and rule_id not in registered_rule_ids):
+                errors.append(
+                    f"{location}: unconditional obligation {rule_id!r} in the claim scope must be registered in must_mention."
+                )
 
         for alternative in registry.get("alternatives", []):
             if not alternative.get("conditions") and not alternative.get("segments"):

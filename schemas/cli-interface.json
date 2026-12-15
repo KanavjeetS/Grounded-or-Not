@@ -1,5 +1,5 @@
 {
-  "spec_version": "1.12.0",
+  "spec_version": "1.14.0",
   "program": "grounded",
   "global_parameters": [
     {
@@ -360,6 +360,535 @@
       }
     },
     {
+      "name": "impact-review-prune",
+      "help": "Delete a bounded page of old candidate dependencies for the authenticated tenant.",
+      "parameters": [
+        {
+          "name": "before",
+          "kind": "option",
+          "flags": [
+            "--before"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Delete records at or before this timezone-aware timestamp.",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "kind": "option",
+          "flags": [
+            "--limit"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Maximum records to delete in this request.",
+          "constraints": {
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "default": 1000
+        },
+        {
+          "name": "confirm",
+          "kind": "option",
+          "flags": [
+            "--confirm"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Confirm that the deleted dependency payloads cannot be restored.",
+          "default": false
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "impact-review-holds",
+      "help": "List active tenant legal holds for candidate impact-review records.",
+      "parameters": [
+        {
+          "name": "limit",
+          "kind": "option",
+          "flags": [
+            "--limit"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "default": 100
+        },
+        {
+          "name": "offset",
+          "kind": "option",
+          "flags": [
+            "--offset"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "default": 0
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "impact-review-hold-audit",
+      "help": "Inspect hold events or export a bounded page to local JSON and Object-Locked S3.",
+      "parameters": [
+        {
+          "name": "limit",
+          "kind": "option",
+          "flags": [
+            "--limit"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "default": 100
+        },
+        {
+          "name": "offset",
+          "kind": "option",
+          "flags": [
+            "--offset"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "default": 0
+        },
+        {
+          "name": "expected_tenant_id",
+          "kind": "option",
+          "flags": [
+            "--expected-tenant-id"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Fail if the credential belongs to another tenant.",
+          "default": null
+        },
+        {
+          "name": "out",
+          "kind": "option",
+          "flags": [
+            "--out"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Write this bounded event page to a new local JSON file.",
+          "constraints": {
+            "path": {
+              "exists": false,
+              "file_okay": true,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "s3_prefix",
+          "kind": "option",
+          "flags": [
+            "--s3-prefix"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Also export to an Object-Locked S3 prefix.",
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "impact-review-retention-audit",
+      "help": "Inspect or export a bounded page of tenant impact-review deletion events.",
+      "parameters": [
+        {
+          "name": "limit",
+          "kind": "option",
+          "flags": [
+            "--limit"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "default": 100
+        },
+        {
+          "name": "offset",
+          "kind": "option",
+          "flags": [
+            "--offset"
+          ],
+          "python_types": [
+            "integer"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "constraints": {
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "default": 0
+        },
+        {
+          "name": "expected_tenant_id",
+          "kind": "option",
+          "flags": [
+            "--expected-tenant-id"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Fail if the credential belongs to another tenant.",
+          "default": null
+        },
+        {
+          "name": "out",
+          "kind": "option",
+          "flags": [
+            "--out"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Write this bounded deletion page to a new local JSON file.",
+          "constraints": {
+            "path": {
+              "exists": false,
+              "file_okay": true,
+              "dir_okay": true,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "s3_prefix",
+          "kind": "option",
+          "flags": [
+            "--s3-prefix"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Also export to an Object-Locked S3 prefix.",
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "verify-impact-review-audit",
+      "help": "Validate a tenant-attributed impact-review audit page and any remote Object Lock evidence.",
+      "parameters": [
+        {
+          "name": "source",
+          "kind": "argument",
+          "flags": [
+            "source"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Local JSON page or content-addressed s3:// audit object.",
+          "default": null
+        },
+        {
+          "name": "expected_tenant_id",
+          "kind": "option",
+          "flags": [
+            "--expected-tenant-id"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Require this tenant ID in the page.",
+          "default": null
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "impact-review-hold",
+      "help": "Place a tenant-scoped legal hold on one stored review.",
+      "parameters": [
+        {
+          "name": "digest",
+          "kind": "argument",
+          "flags": [
+            "digest"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "The sha256 digest returned when the review was stored.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "kind": "option",
+          "flags": [
+            "--reason"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Required audit reason for placing the hold.",
+          "default": null
+        },
+        {
+          "name": "confirm",
+          "kind": "option",
+          "flags": [
+            "--confirm"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Confirm legal retention of this review record.",
+          "default": false
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
+      "name": "impact-review-hold-release",
+      "help": "Release a tenant-scoped legal hold with an audit event.",
+      "parameters": [
+        {
+          "name": "digest",
+          "kind": "argument",
+          "flags": [
+            "digest"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "The sha256 digest whose legal hold should be released.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "kind": "option",
+          "flags": [
+            "--reason"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": true,
+          "multiple": false,
+          "help": "Required audit reason for releasing the hold.",
+          "default": null
+        },
+        {
+          "name": "confirm",
+          "kind": "option",
+          "flags": [
+            "--confirm"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Confirm that retention may remove this review.",
+          "default": false
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": null,
+          "default": "http://127.0.0.1:18091/"
+        }
+      ],
+      "exit_codes": {
+        "success": 0,
+        "invalid_input": 2,
+        "runtime_failure": 3
+      }
+    },
+    {
       "name": "sample",
       "help": "Print the example clearance-item report as JSON.",
       "parameters": [],
@@ -703,6 +1232,29 @@
           "required": false,
           "multiple": false,
           "help": "Write candidate signed-policy dependencies as a JSON array for grounded diff.",
+          "constraints": {
+            "path": {
+              "exists": false,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
+        },
+        {
+          "name": "impact_review_store",
+          "kind": "option",
+          "flags": [
+            "--impact-review-store"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Append candidate signed-policy dependencies to a local SQLite store.",
           "constraints": {
             "path": {
               "exists": false,
@@ -2496,6 +3048,29 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "impact_review_store",
+          "kind": "option",
+          "flags": [
+            "--impact-review-store"
+          ],
+          "python_types": [
+            "path"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Load candidate review dependencies from a local SQLite store.",
+          "constraints": {
+            "path": {
+              "exists": true,
+              "file_okay": true,
+              "dir_okay": false,
+              "readable": true,
+              "writable": false
+            }
+          },
+          "default": null
         }
       ],
       "exit_codes": {
@@ -3129,7 +3704,7 @@
     },
     {
       "name": "install-publication",
-      "help": "Verify and install a signed publication into local immutable history.",
+      "help": "Verify and install a signed publication into local or API policy history.",
       "parameters": [
         {
           "name": "artifact",
@@ -3186,7 +3761,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Local publication store directory.",
           "constraints": {
@@ -3199,16 +3774,45 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
+          "default": null
+        },
+        {
+          "name": "idempotency_key",
+          "kind": "option",
+          "flags": [
+            "--idempotency-key"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Reuse this key when retrying the same install.",
+          "default": null
         }
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
       "name": "activate-publication",
-      "help": "Activate a verified prior publication to roll a local store back.",
+      "help": "Activate a verified prior publication in local or API policy history.",
       "parameters": [
         {
           "name": "publication_hash",
@@ -3256,7 +3860,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -3269,16 +3873,45 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
+          "default": null
+        },
+        {
+          "name": "idempotency_key",
+          "kind": "option",
+          "flags": [
+            "--idempotency-key"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Reuse this key when retrying the same activation.",
+          "default": null
         }
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
       "name": "inspect-policy-store",
-      "help": "Verify local policy history and report its active publication.",
+      "help": "Verify policy history and report its active publication.",
       "parameters": [
         {
           "name": "keyring",
@@ -3312,7 +3945,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -3324,17 +3957,32 @@
               "writable": false
             }
           },
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
           "default": null
         }
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
       "name": "backup-policy-store",
-      "help": "Verify and export the complete local publication archive and event ledger.",
+      "help": "Verify and export a local or API publication archive and event ledger.",
       "parameters": [
         {
           "name": "keyring",
@@ -3368,7 +4016,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -3380,6 +4028,20 @@
               "writable": false
             }
           },
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
           "default": null
         },
         {
@@ -3422,7 +4084,8 @@
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
@@ -3461,7 +4124,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -3473,6 +4136,20 @@
               "writable": false
             }
           },
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
           "default": null
         },
         {
@@ -3529,12 +4206,13 @@
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
       "name": "verify-policy-store-anchor",
-      "help": "Verify an externally retained daily ledger checkpoint against local history.",
+      "help": "Verify an externally retained daily ledger checkpoint against policy history.",
       "parameters": [
         {
           "name": "anchor",
@@ -3582,7 +4260,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -3595,16 +4273,31 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
+          "default": null
         }
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
       "name": "restore-policy-store",
-      "help": "Restore a verified backup atomically into a new local policy store.",
+      "help": "Restore a verified backup locally or stage it through the tenant API.",
       "parameters": [
         {
           "name": "backup",
@@ -3652,7 +4345,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "New destination directory; it must not exist.",
           "constraints": {
@@ -3665,11 +4358,40 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
+          "default": null
+        },
+        {
+          "name": "idempotency_key",
+          "kind": "option",
+          "flags": [
+            "--idempotency-key"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Reuse this key when retrying the same restore.",
+          "default": null
         }
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
@@ -3755,7 +4477,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -3767,6 +4489,20 @@
               "writable": false
             }
           },
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
           "default": null
         },
         {
@@ -3786,7 +4522,8 @@
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
@@ -3871,7 +4608,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -3883,6 +4620,20 @@
               "writable": false
             }
           },
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
           "default": null
         },
         {
@@ -3925,7 +4676,8 @@
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
@@ -3987,7 +4739,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -3999,6 +4751,20 @@
               "writable": false
             }
           },
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
           "default": null
         },
         {
@@ -4041,7 +4807,8 @@
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {

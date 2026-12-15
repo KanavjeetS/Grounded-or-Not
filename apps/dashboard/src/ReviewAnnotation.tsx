@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import Ajv2020 from 'ajv/dist/2020.js';
+import { createContractAjv } from './contracts/ajv';
 import { parseJsonStrict } from './contracts/json';
 import reviewDatasetSchema from '../../../schemas/review-dataset.schema.json';
 import type { GroundedReviewDataset } from './contracts/review-dataset.generated';
@@ -17,7 +17,7 @@ type LabelSet = { schema_version: '1.0' | '1.1'; dataset_id: string; reviewer_id
 type ReviewerNotes = { rationale: string; policy_citations: string };
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$/;
-const validateReviewDataset = new Ajv2020({ allErrors: true, strict: false }).compile<GroundedReviewDataset>(reviewDatasetSchema);
+const validateReviewDataset = createContractAjv().compile<GroundedReviewDataset>(reviewDatasetSchema);
 const sha256 = async (bytes: BufferSource): Promise<string> => {
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');

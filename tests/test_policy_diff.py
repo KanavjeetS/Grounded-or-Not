@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 
 from grounded.api import app as api
 from grounded.cli import app as cli
+from grounded.impact_store import store_impact_review
 from grounded.policy import compile_text_policies
 from grounded.policy_diff import compare_snapshots
 
@@ -77,14 +78,34 @@ def test_candidate_impact_finds_changed_dependencies_and_preserves_unverified_sc
     with pytest.raises(ValueError, match="before snapshot"):
         compare_snapshots(before, after, impact_reviews=[{**review, "snapshot_id": after["snapshot_id"]}])
 
+    duplicate_claim = {**review, "dependencies": {**review["dependencies"],
+        "claims": [review["dependencies"]["claims"][0], review["dependencies"]["claims"][0]]}}
+    with pytest.raises(ValueError, match="duplicate claim IDs"):
+        compare_snapshots(before, after, impact_reviews=[duplicate_claim])
+    malformed = {**review, "dependencies": {**review["dependencies"], "coverage_verified": True}}
+    with pytest.raises(ValueError, match="malformed"):
+        compare_snapshots(before, after, impact_reviews=[malformed])
+    wrong_method = {**review, "diagnostics_truncated": False, "dependencies": {
+        **review["dependencies"], "method": "signed_phrase_diagnostic_dependencies",
+    }}
+    with pytest.raises(ValueError, match="malformed"):
+        compare_snapshots(before, after, impact_reviews=[wrong_method])
+
     payload = {"before": before, "after": after, "impact_reviews": [review]}
     assert TestClient(api).post("/v1/snapshot-diff", json=payload).json() == result
+    assert TestClient(api).post("/v1/snapshot-diff", json={**payload, "impact_reviews": [malformed]}).status_code == 422
     before_path, after_path, reviews_path = (tmp_path / name for name in ("impact-before.json", "impact-after.json", "reviews.json"))
     before_path.write_text(json.dumps(before), encoding="utf-8")
     after_path.write_text(json.dumps(after), encoding="utf-8")
     reviews_path.write_text(json.dumps([review]), encoding="utf-8")
     cli_result = CliRunner().invoke(cli, ["diff", str(before_path), str(after_path), "--impact-reviews", str(reviews_path)])
     assert cli_result.exit_code == 0 and json.loads(cli_result.stdout) == result
+    database = tmp_path / "impact-reviews.sqlite3"
+    store_impact_review(database, review)
+    stored_result = CliRunner().invoke(cli, [
+        "diff", str(before_path), str(after_path), "--impact-review-store", str(database),
+    ])
+    assert stored_result.exit_code == 0 and json.loads(stored_result.stdout) == result
 
 
 def test_candidate_impact_matches_changed_rules_for_reviewed_action():
@@ -107,6 +128,55 @@ def test_candidate_impact_matches_changed_rules_for_reviewed_action():
     assert impact["changed_clauses"] == []
     assert impact["changed_rules"] == []
     assert impact["changed_rules_for_action"] == ["refunds/R-4.2", "refunds/new-action-rule"]
+
+
+def test_required_fact_changes_are_reported_and_match_signed_diagnostic_dependencies(tmp_path):
+    base = Path(__file__).resolve().parents[1] / "examples/refunds"
+    snapshot = compile_text_policies(base / "policies")
+    before = json.loads((base / "rules.json").read_text(encoding="utf-8"))
+    after = deepcopy(before)
+    source = next(rule["source"][0] for rule in before["rules"] if rule["rule_id"] == "refunds/R-4.3")
+    after["rules"].append({
+        "rule_id": "refunds/return-details", "kind": "OBLIGATION", "subject": "customer",
+        "action": "receive_refund", "object": "item", "applies_to": {}, "conditions": [],
+        "exceptions": [], "overridden_by": [], "materiality": "procedure", "source": [source],
+        "review": {"status": "approved", "by": ["reviewer-a", "reviewer-b"]},
+    })
+    binding = json.loads((base / "answer-30-bindings.json").read_text(encoding="utf-8"))[0]
+    after["claim_bindings"] = [{
+        "binding_id": "refunds/return-window-30-days-v1", "phrase": "30 days", "claim": binding["claim"],
+        "registry": binding["registry"] | {"must_mention": [{
+            "id": "refunds/return-details", "rule_id": "refunds/return-details",
+            "fact": "Include the order number.", "phrases": ["order number"],
+        }]}, "review": {"status": "approved", "by": ["reviewer-a", "reviewer-b"]},
+    }]
+    review = {"snapshot_id": snapshot["snapshot_id"], "diagnostics_truncated": False, "dependencies": {
+        "method": "signed_phrase_diagnostic_dependencies", "coverage_verified": False, "claims": [{
+            "claim_id": "c1", "action": "receive_refund", "clauses": [], "rules": [],
+            "binding_ids": ["refunds/return-window-30-days-v1"], "binding_phrases": ["30 days"],
+            "required_fact_ids": [],
+        }]}}
+
+    result = compare_snapshots(snapshot, snapshot, before, after, [review])
+
+    assert result["required_facts"] == [{
+        "binding_id": "refunds/return-window-30-days-v1", "fact_id": "refunds/return-details",
+        "status": "added", "before": None,
+        "after": {"id": "refunds/return-details", "rule_id": "refunds/return-details",
+                  "fact": "Include the order number.", "phrases": ["order number"]},
+    }]
+    impact, = result["impact_analysis"]["results"]
+    assert impact["changed_required_facts"] == ["refunds/return-details"]
+    paths = [tmp_path / name for name in ("snapshot.json", "before-rules.json", "after-rules.json", "reviews.json")]
+    for path, value in zip(paths, (snapshot, before, after, [review])):
+        path.write_text(json.dumps(value), encoding="utf-8")
+    table = CliRunner().invoke(cli, [
+        "diff", str(paths[0]), str(paths[0]), "--before-rules", str(paths[1]), "--after-rules", str(paths[2]),
+        "--impact-reviews", str(paths[3]), "--format", "table",
+    ])
+    assert table.exit_code == 0
+    assert "REQUIRED FACT ADDED" in table.stdout and "refunds/return-details" in table.stdout
+    assert "REVIEW 1 CLAIM c1" in table.stdout and "required fact refunds/return-details" in table.stdout
 
 
 def test_cli_and_api_compare_same_snapshots_and_reject_tampering(tmp_path):

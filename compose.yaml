@@ -32,6 +32,8 @@ services:
       OTEL_TRACES_SAMPLER: ${OTEL_TRACES_SAMPLER:-parentbased_always_on}
       OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
       GROUNDED_POLICY_STORE_DIR: /var/lib/grounded/policies
+      GROUNDED_IMPACT_REVIEW_STORE_DIR: /var/lib/grounded/impact-reviews
+      GROUNDED_IMPACT_REVIEW_DATABASE_URL: ${GROUNDED_IMPACT_REVIEW_DATABASE_URL:-}
       GROUNDED_POLICY_STORE_RESTORE_DIR: ${GROUNDED_POLICY_STORE_RESTORE_DIR:-/var/lib/grounded/policy-recovery}
       GROUNDED_BATCH_STORE_DIR: /var/lib/grounded-batches
       GROUNDED_BATCH_DATABASE_URL: ${GROUNDED_BATCH_DATABASE_URL:-}
@@ -150,6 +152,16 @@ services:
     pids_limit: ${GROUNDED_BATCH_WORKER_PIDS:-256}
     init: true
     read_only: true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health/ready', timeout=2).read()"
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+      retries: 3
     cap_drop:
       - ALL
     security_opt:

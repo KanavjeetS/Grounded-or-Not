@@ -7,11 +7,11 @@ from grounded.claim_reasoning import diagnose_claim
 from grounded.claim_binding import normalize_bound_phrase
 from grounded.segmentation import segment_answer
 from grounded.decomposition_guards import guard_segmentation
-from grounded.policy_store import resolve_publication_at
+from grounded.policy_store import PostgresPolicyStoreRoot, resolve_publication_at
 
 
 def diagnose_published_claim_at(
-    store: Path,
+    store: Path | PostgresPolicyStoreRoot,
     timestamp: str,
     keyring: dict[str, Any],
     claim: dict[str, Any],
@@ -48,7 +48,7 @@ def diagnose_published_claim_at(
 
 
 def diagnose_published_phrase_at(
-    store: Path,
+    store: Path | PostgresPolicyStoreRoot,
     timestamp: str,
     keyring: dict[str, Any],
     answer: str,

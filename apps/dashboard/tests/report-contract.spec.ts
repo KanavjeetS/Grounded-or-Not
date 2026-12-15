@@ -24,6 +24,21 @@ test('renders a structured duration range from the verification API', async ({ p
   await expect(page.locator('.slots')).toContainText('5–7');
 });
 
+test('sends the opt-in Tier A parser mode with Playground verification requests', async ({ page }) => {
+  let requested = false;
+  await page.route('**/v1/verify', async route => {
+    requested = true;
+    expect(route.request().postDataJSON()).toMatchObject({ use_tier_a_decomposer: true });
+    await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'Parser unavailable.' }) });
+  });
+  await page.goto('/');
+  await page.locator('label.checkbox-toggle').filter({ hasText: 'Use Tier A clause parser' }).locator('input').check();
+  await page.getByRole('button', { name: 'Check answer' }).click();
+
+  await expect(page.getByRole('alert')).toContainText('Parser unavailable.');
+  expect(requested).toBe(true);
+});
+
 test('explains an exact duration conflict and exposes its counterexample', async ({ page }) => {
   await page.route('**/v1/verify', async route => {
     const report = JSON.parse(readFileSync(sampleReportPath, 'utf8')) as Record<string, unknown>;

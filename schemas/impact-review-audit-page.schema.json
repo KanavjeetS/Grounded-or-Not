@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://grounded-or-not.dev/schemas/impact-review-audit-page.schema.json",
+  "title": "Impact review audit export page",
+  "description": "A bounded, tenant-attributed export page for immutable hold or retention events.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "audit_type", "offset", "limit", "tenant_id", "events", "count"],
+  "properties": {
+    "schema_version": {"const": "0.2"},
+    "audit_type": {"enum": ["hold", "retention"]},
+    "offset": {"type": "integer", "minimum": 0, "maximum": 1000000},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 1000},
+    "tenant_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"},
+    "count": {"type": "integer", "minimum": 0, "maximum": 1000},
+    "events": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["digest", "action", "reason", "actor", "occurred_at"],
+            "properties": {
+              "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+              "action": {"enum": ["placed", "released"]},
+              "reason": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S"},
+              "actor": {"type": "string", "minLength": 1, "maxLength": 128},
+              "occurred_at": {"type": "string", "format": "date-time"}
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["digest", "snapshot_id", "recorded_at", "deleted_at"],
+            "properties": {
+              "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+              "snapshot_id": {"type": "string", "minLength": 1, "maxLength": 200},
+              "recorded_at": {"type": "string", "format": "date-time"},
+              "deleted_at": {"type": "string", "format": "date-time"}
+            }
+          }
+        ]
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"audit_type": {"const": "hold"}}, "required": ["audit_type"]},
+      "then": {"properties": {"events": {"items": {"required": ["action"]}}}}
+    },
+    {
+      "if": {"properties": {"audit_type": {"const": "retention"}}, "required": ["audit_type"]},
+      "then": {"properties": {"events": {"items": {"required": ["snapshot_id"]}}}}
+    }
+  ]
+}

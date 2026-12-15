@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timedelta, timezone
 from importlib.resources import files
 from typing import Any
 
@@ -35,6 +36,30 @@ def test_sync_sdk_sends_validated_request_and_parses_shared_report() -> None:
     assert result.report_id == report["report_id"]
     assert received[0].url.path == "/gateway/v1/verify"
     assert json.loads(received[0].content)["answer"] == "Refunds are reviewed in 14 days."
+
+
+def test_sync_sdk_retention_delete_validates_cutoff_and_bounded_response() -> None:
+    before = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    received: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        received.append(request)
+        return httpx.Response(200, json={
+            "schema_version": "0.1", "cutoff": "2000-01-01T00:00:00Z", "deleted": 2, "audit_recorded": True,
+        })
+
+    with GroundedClient("https://example.test", transport=httpx.MockTransport(handle)) as client:
+        result = client.delete_impact_reviews_before(before, limit=2)
+        with pytest.raises(ValueError, match="past"):
+            client.delete_impact_reviews_before(datetime.now(timezone.utc) + timedelta(seconds=1))
+        with pytest.raises(ValueError, match="timezone-aware"):
+            client.delete_impact_reviews_before(datetime(2000, 1, 1))
+
+    assert result["deleted"] == 2
+    assert received[0].method == "DELETE"
+    assert received[0].url.path == "/v1/impact-reviews"
+    assert received[0].url.params["limit"] == "2"
+    assert received[0].url.params["before"] == "2000-01-01T00:00:00.000000Z"
 
 
 def test_sync_sdk_creates_and_verifies_claim_binding_inclusion_proof() -> None:

@@ -1,0 +1,71 @@
+{{- if .Values.api.policyStore.database.migration.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "grounded-or-not.fullname" . }}-policy-store-migration
+  labels:
+    {{- include "grounded-or-not.labels" . | nindent 4 }}
+    app.kubernetes.io/component: policy-store-migration
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-6"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        {{- include "grounded-or-not.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: policy-store-migration
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.api.securityContext.runAsUser }}
+        runAsGroup: {{ .Values.api.securityContext.runAsGroup }}
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: policy-store-migration
+          image: {{ include "grounded-or-not.image" .Values.api.image | quote }}
+          imagePullPolicy: {{ .Values.api.image.pullPolicy }}
+          command: ["python", "-m", "grounded.policy_store_postgres", "migrate"]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ .Values.api.securityContext.runAsUser }}
+            runAsGroup: {{ .Values.api.securityContext.runAsGroup }}
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: GROUNDED_POLICY_STORE_MIGRATION_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.policyStore.database.migration.existingSecretName | quote }}
+                  key: {{ .Values.api.policyStore.database.migration.migrationUrlKey | quote }}
+                  optional: false
+            - name: GROUNDED_POLICY_STORE_RUNTIME_DATABASE_ROLE
+              value: {{ .Values.api.policyStore.database.migration.runtimeRoleName | quote }}
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 32Mi
+{{- end }}

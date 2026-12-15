@@ -2,6 +2,11 @@ nameOverride: ""
 fullnameOverride: ""
 imagePullSecrets: []
 
+networkPolicy:
+  enabled: false
+  ingress: []
+  egress: []
+
 api:
   image:
     repository: grounded-or-not-api
@@ -13,6 +18,17 @@ api:
   maxRequestBytes: 16777216
   policyStoreLockTimeoutSeconds: 5
   policyStoreRestoreDir: /var/lib/grounded/policy-recovery
+  policyStore:
+    database:
+      enabled: false
+      existingSecret:
+        name: ""
+        runtimeUrlKey: database-url
+      migration:
+        enabled: false
+        existingSecretName: ""
+        migrationUrlKey: migration-database-url
+        runtimeRoleName: grounded_policy_store_runtime
   telemetry:
     otlpEndpoint: ""
     tracesEndpoint: ""
@@ -69,6 +85,45 @@ api:
       accessModes:
         - ReadWriteOnce
       size: 10Gi
+  impactReviews:
+    retention:
+      tenants: []
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+    auditExport:
+      tenants: []
+      maxPagesPerRun: 100
+      pageLimit: 1000
+      s3:
+        enabled: false
+        requireObjectLock: true
+        endpointUrl: ""
+        region: ""
+        existingCredentialsSecret:
+          name: ""
+        serviceAccountName: ""
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+    database:
+      enabled: false
+      existingSecret:
+        name: ""
+        runtimeUrlKey: database-url
+      migration:
+        enabled: false
+        existingSecretName: ""
+        migrationUrlKey: migration-database-url
+        runtimeRoleName: grounded_impact_review_runtime
   backups:
     enabled: false
     schedule: "0 2 * * *"
@@ -116,6 +171,10 @@ api:
   existingApiKeySecret:
     name: ""
     key: api-key
+  tenantKeys:
+    existingSecret:
+      name: ""
+      key: tenant-keys.json
   oidc:
     issuer: ""
     audience: ""

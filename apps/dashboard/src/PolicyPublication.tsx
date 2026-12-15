@@ -425,6 +425,47 @@ export default function PolicyPublication() {
     updateDraft('rules', JSON.stringify(next, null, 2));
   }
 
+  function updateBindingRequiredMentions(
+    index: number, update: (mentions: unknown[]) => unknown[],
+  ) {
+    if (!rules || !Array.isArray(rules.claim_bindings)) return;
+    const next = JSON.parse(JSON.stringify(rules)) as JsonObject;
+    const binding = (next.claim_bindings as unknown[])[index];
+    if (!isJsonObject(binding)) return;
+    const registry = isJsonObject(binding.registry) ? binding.registry : { conditions: [], exception_ids: [] };
+    const mentions = Array.isArray(registry.must_mention) ? registry.must_mention : [];
+    registry.must_mention = update(mentions);
+    binding.registry = registry;
+    updateDraft('rules', JSON.stringify(next, null, 2));
+    const key = `binding:${index}:registry`;
+    setRuleNestedDrafts(previous => {
+      const updated = { ...previous };
+      delete updated[key];
+      return updated;
+    });
+    setRuleNestedErrors(previous => ({ ...previous, [key]: '' }));
+  }
+
+  function addBindingRequiredMention(index: number) {
+    updateBindingRequiredMentions(index, mentions => [...mentions, {
+      id: `required-fact-${mentions.length + 1}`, rule_id: '', fact: '', phrases: [],
+    }]);
+  }
+
+  function editBindingRequiredMention(
+    index: number, mentionIndex: number, field: 'id' | 'rule_id' | 'fact' | 'phrases', value: string,
+  ) {
+    updateBindingRequiredMentions(index, mentions => mentions.map((mention, currentIndex) => {
+      if (currentIndex !== mentionIndex || !isJsonObject(mention)) return mention;
+      return { ...mention, [field]: field === 'phrases'
+        ? value.split('\n').map(phrase => phrase.trim()).filter(Boolean) : value };
+    }));
+  }
+
+  function removeBindingRequiredMention(index: number, mentionIndex: number) {
+    updateBindingRequiredMentions(index, mentions => mentions.filter((_, currentIndex) => currentIndex !== mentionIndex));
+  }
+
   function addBinding() {
     if (!rules) return;
     const next = JSON.parse(JSON.stringify(rules)) as JsonObject;
@@ -1136,6 +1177,9 @@ export default function PolicyPublication() {
                 {editableBindings.map((item, index) => {
                   const binding = isJsonObject(item) ? item : {};
                   const claim = isJsonObject(binding.claim) ? binding.claim : {};
+                  const registry = isJsonObject(binding.registry) ? binding.registry : {};
+                  const requiredMentions = Array.isArray(registry.must_mention)
+                    ? registry.must_mention.filter(isJsonObject) : [];
                   const review = isJsonObject(binding.review) ? binding.review : {};
                   const bindingId = typeof binding.binding_id === 'string' ? binding.binding_id : `Binding ${index + 1}`;
                   const bindingTextInput = (field: string, label: string, value: unknown, placeholder: string, onChange: (value: string) => void) => <div className="guided-rule-field">
@@ -1177,6 +1221,30 @@ export default function PolicyPublication() {
                       <summary>Claim conditions and required-facts registry</summary>
                       <div className="guided-rule-fields">
                         {bindingNestedInput('conditions', 'CLAIM CONDITIONS', claim.conditions, [])}
+                        <div className="guided-rule-field guided-rule-wide">
+                          <div className="rule-editor-toolbar"><p className="label">MANDATORY ANSWER FACTS</p><button type="button" onClick={() => addBindingRequiredMention(index)}>Add required fact</button></div>
+                          <p className="sub">Map each fact to one approved unconditional obligation. Phrase variants use normalized exact matching; negation and equivalent wording are not interpreted.</p>
+                          {requiredMentions.map((mention, mentionIndex) => <fieldset className="guided-rule" key={`${String(mention.id)}-${mentionIndex}`}>
+                            <legend>{typeof mention.id === 'string' && mention.id ? mention.id : `Required fact ${mentionIndex + 1}`}</legend>
+                            <div className="guided-rule-fields">
+                              {(['id', 'rule_id', 'fact'] as const).map(field => <div className="guided-rule-field guided-rule-wide" key={field}>
+                                <label htmlFor={`binding-${index}-must-mention-${mentionIndex}-${field}`}>{field === 'id' ? 'STABLE FACT ID' : field === 'rule_id' ? 'OBLIGATION RULE ID' : 'REQUIRED FACT'}</label>
+                                <input id={`binding-${index}-must-mention-${mentionIndex}-${field}`}
+                                  value={typeof mention[field] === 'string' ? mention[field] as string : ''}
+                                  onChange={event => editBindingRequiredMention(index, mentionIndex, field, event.target.value)} />
+                              </div>)}
+                              <div className="guided-rule-field guided-rule-wide">
+                                <label htmlFor={`binding-${index}-must-mention-${mentionIndex}-phrases`}>APPROVED EXACT PHRASE VARIANTS (ONE PER LINE)</label>
+                                <textarea id={`binding-${index}-must-mention-${mentionIndex}-phrases`}
+                                  value={Array.isArray(mention.phrases) ? mention.phrases.filter((phrase): phrase is string => typeof phrase === 'string').join('\n') : ''}
+                                  rows={3} spellCheck={false}
+                                  onChange={event => editBindingRequiredMention(index, mentionIndex, 'phrases', event.target.value)} />
+                              </div>
+                            </div>
+                            <button type="button" className="secondary" onClick={() => removeBindingRequiredMention(index, mentionIndex)}>Remove required fact</button>
+                          </fieldset>)}
+                          {requiredMentions.length === 0 && <p className="sub">No mandatory facts registered for this answer phrase.</p>}
+                        </div>
                         {bindingNestedInput('registry', 'REQUIRED-FACTS REGISTRY', binding.registry, { conditions: [], exception_ids: [] })}
                       </div>
                     </details>

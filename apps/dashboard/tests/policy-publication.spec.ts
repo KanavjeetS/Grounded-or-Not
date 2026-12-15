@@ -65,6 +65,11 @@ test('guided policy rule fields stay synchronized with the raw JSON draft', asyn
   await page.locator('#binding-0-subject').fill('customer');
   await page.locator('.guided-binding-list .guided-rule-advanced summary').click();
   await page.locator('#binding-0-registry').fill('{"conditions":[],"exception_ids":[]}');
+  await page.getByRole('button', { name: 'Add required fact' }).click();
+  await page.locator('#binding-0-must-mention-0-id').fill('refunds/required-order-id');
+  await page.locator('#binding-0-must-mention-0-rule_id').fill('refunds/R-4.4');
+  await page.locator('#binding-0-must-mention-0-fact').fill('Include the order number.');
+  await page.locator('#binding-0-must-mention-0-phrases').fill('order number\norder ID');
   const accessibility = await new AxeBuilder({ page }).analyze();
   expect(accessibility.violations).toEqual([]);
   await page.getByRole('button', { name: 'Edit raw rules JSON' }).click();
@@ -72,7 +77,10 @@ test('guided policy rule fields stay synchronized with the raw JSON draft', asyn
   const bindings = (bindingDraft as typeof ruleSet & { claim_bindings?: { phrase: string; claim: { subject: string }; registry: unknown }[] }).claim_bindings;
   expect(bindings?.[0]?.phrase).toBe('A refund is available within fourteen days.');
   expect(bindings?.[0]?.claim.subject).toBe('customer');
-  expect(bindings?.[0]?.registry).toEqual({ conditions: [], exception_ids: [] });
+  expect(bindings?.[0]?.registry).toEqual({ conditions: [], exception_ids: [], must_mention: [{
+    id: 'refunds/required-order-id', rule_id: 'refunds/R-4.4', fact: 'Include the order number.',
+    phrases: ['order number', 'order ID'],
+  }] });
 });
 
 test('prepares, verifies, and downloads a signed policy publication', async ({ page }) => {

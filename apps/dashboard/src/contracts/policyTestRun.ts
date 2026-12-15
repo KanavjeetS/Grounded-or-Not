@@ -1,8 +1,8 @@
-import Ajv2020 from 'ajv/dist/2020.js';
+import { createContractAjv } from './ajv';
 import schema from '../../../../schemas/policy-test-run.schema.json';
 import type { ReviewedStructuredPolicyTestRun } from './policy-test-run.generated';
 
-const validatePolicyTestRun = new Ajv2020({ allErrors: true, strict: false })
+const validatePolicyTestRun = createContractAjv()
   .compile<ReviewedStructuredPolicyTestRun>(schema);
 
 export function parsePolicyTestRun(value: unknown): ReviewedStructuredPolicyTestRun {

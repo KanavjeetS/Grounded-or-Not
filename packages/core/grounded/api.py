@@ -2,9 +2,10 @@
 
 from collections.abc import Callable, Coroutine
 import asyncio
-from datetime import date, timezone
+from datetime import date, datetime, timezone
 import hashlib
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from filelock import Timeout as PolicyStoreLockTimeout
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictInt, model_validator
@@ -13,6 +14,7 @@ import json
 import logging
 import os
 import re
+import stat
 import tempfile
 from typing import Annotated, Any, Literal, cast
 from uuid import uuid4
@@ -32,6 +34,21 @@ from grounded.policy_test_generation import generate_policy_test_candidates, run
 from grounded.published_claim_diagnostic import diagnose_published_claim_at, diagnose_published_phrase_at
 from grounded.replay import replay_report
 from grounded.policy_diff import compare_snapshots
+from grounded.impact_store import (
+    delete_impact_reviews_before, list_impact_review_hold_audit, list_impact_review_holds,
+    list_impact_review_retention_audit, load_impact_reviews,
+    place_impact_review_hold, release_impact_review_hold, store_impact_review,
+)
+from grounded.impact_store_postgres import (
+    delete_impact_reviews_before as delete_postgres_impact_reviews_before,
+    list_impact_review_hold_audit as list_postgres_impact_review_hold_audit,
+    list_impact_review_holds as list_postgres_impact_review_holds,
+    list_impact_review_retention_audit as list_postgres_impact_review_retention_audit,
+    load_impact_reviews as load_postgres_impact_reviews,
+    place_impact_review_hold as place_postgres_impact_review_hold,
+    release_impact_review_hold as release_postgres_impact_review_hold,
+    store_impact_review as store_postgres_impact_review,
+)
 from grounded.grounding_diagnostic import LocalGroundingService, ModelUnavailable
 from grounded.slot_validation import compare_durations
 from grounded.ensemble_diagnostic import LocalNliService, diagnose_ensemble
@@ -40,9 +57,11 @@ from grounded.snapshot_review import review_snapshot
 from grounded.policy_signing import prepare_approval, create_publication, verify_publication
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
 from grounded.policy_store import (
+    PostgresPolicyStoreRoot,
     activate_publication, create_policy_store_anchor, export_policy_store, install_publication,
     inspect_policy_store, resolve_publication_at, restore_policy_store, verify_policy_store_anchor,
 )
+from grounded.policy_store_postgres import PostgresPolicyStoreError, PostgresPolicyStoreLockTimeout
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
 from grounded.contracts import (
     ActiveGuardrailRequest, ActiveGuardrailResponse, ConversationTurn, GroundedVerificationRequest, GuardrailResponse,
@@ -168,6 +187,102 @@ class SnapshotDiffRequest(BaseModel):
     before_rules: dict[str, Any] | None = None
     after_rules: dict[str, Any] | None = None
     impact_reviews: list[dict[str, Any]] | None = Field(default=None, max_length=1000)
+
+
+class ImpactReviewStoreRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    review: dict[str, Any]
+
+
+class ImpactReviewStoreResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    snapshot_id: str
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    inserted: bool
+
+
+class ImpactReviewListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    snapshot_id: str
+    reviews: list[dict[str, Any]] = Field(max_length=1000)
+    count: int = Field(ge=0, le=1000)
+    coverage_verified: Literal[False]
+
+    @model_validator(mode="after")
+    def count_matches_reviews(self) -> "ImpactReviewListResponse":
+        if self.count != len(self.reviews):
+            raise ValueError("Impact review count must match the returned review list.")
+        return self
+
+
+class ImpactReviewDeleteResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    cutoff: AwareDatetime
+    deleted: int = Field(ge=0, le=10_000, strict=True)
+    audit_recorded: bool = Field(strict=True)
+
+
+class ImpactReviewHoldRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ImpactReviewHoldReleaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ImpactReviewHoldReceipt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    held: bool
+    reason: str
+    actor: str
+    occurred_at: AwareDatetime
+    changed: bool
+
+
+class ImpactReviewHoldListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    holds: list[ImpactReviewHoldReceipt] = Field(max_length=1000)
+    count: int = Field(ge=0, le=1000)
+
+
+class ImpactReviewHoldAuditEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    action: Literal["placed", "released"]
+    reason: str
+    actor: str
+    occurred_at: AwareDatetime
+
+
+class ImpactReviewHoldAuditResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    events: list[ImpactReviewHoldAuditEvent] = Field(max_length=1000)
+    count: int = Field(ge=0, le=1000)
+
+
+class ImpactReviewRetentionAuditEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    snapshot_id: str = Field(min_length=1, max_length=200)
+    recorded_at: AwareDatetime
+    deleted_at: AwareDatetime
+
+
+class ImpactReviewRetentionAuditResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["0.1"]
+    events: list[ImpactReviewRetentionAuditEvent] = Field(max_length=1000)
+    count: int = Field(ge=0, le=1000)
 
 
 class PublicationReadinessRequest(BaseModel):
@@ -452,7 +567,7 @@ class StrictJSONRoute(APIRoute):
                     try:
                         load_json(body)
                     except (UnicodeError, ValueError) as error:
-                        raise HTTPException(status_code=422, detail=f"Invalid JSON request body: {error}") from error
+                        raise HTTPException(status_code=422, detail="Invalid JSON request body.") from error
                 response = await original_handler(request)
                 status_code = response.status_code
                 return response
@@ -478,6 +593,21 @@ class StrictJSONRoute(APIRoute):
 
 app = FastAPI(title="Grounded local development API", version="0.1.0")
 logger = logging.getLogger("grounded.api")
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_error_handler(_request: Request, _error: RequestValidationError) -> JSONResponse:
+    """Avoid echoing customer-provided values in FastAPI's default 422 response."""
+    return JSONResponse(
+        status_code=422,
+        content={"detail": [{
+            "loc": ["request"],
+            "msg": "Request validation failed. Submitted values are omitted for privacy; check the API schema.",
+            "type": "request_validation_error",
+        }]},
+    )
+
+
 _BATCH_TASKS: set[asyncio.Task[None]] = set()
 _BATCH_WORKER = asyncio.Semaphore(1)
 _BATCH_WORKER_ID = uuid4().hex
@@ -754,7 +884,14 @@ def auth_identity(request: Request) -> dict[str, Any]:
     }
 
 
-def _policy_store_root(request: Request) -> Path:
+def _policy_store_root(request: Request) -> Path | PostgresPolicyStoreRoot:
+    if os.environ.get("GROUNDED_POLICY_STORE_DATABASE_URL", "").strip():
+        if not getattr(request.state, "tenant_scoped", False):
+            raise HTTPException(status_code=403, detail="PostgreSQL policy history requires tenant-scoped authentication.")
+        tenant_id = getattr(request.state, "tenant_id", None)
+        if not isinstance(tenant_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", tenant_id):
+            raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing or invalid.")
+        return PostgresPolicyStoreRoot(tenant_id)
     configured = os.environ.get("GROUNDED_POLICY_STORE_DIR")
     if not configured:
         raise HTTPException(status_code=503, detail="Set GROUNDED_POLICY_STORE_DIR to enable local policy history.")
@@ -791,7 +928,10 @@ def _policy_store_restore_root(request: Request) -> tuple[Path, Path]:
         raise HTTPException(status_code=503, detail="GROUNDED_POLICY_STORE_RESTORE_DIR must be an absolute path.")
     if restore_base.is_symlink():
         raise HTTPException(status_code=503, detail="GROUNDED_POLICY_STORE_RESTORE_DIR must not be a symbolic link.")
-    active_root = _policy_store_root(request).resolve(strict=False)
+    active_root_value = _policy_store_root(request)
+    if not isinstance(active_root_value, Path):
+        raise HTTPException(status_code=409, detail="PostgreSQL restores do not use a filesystem recovery directory.")
+    active_root = active_root_value.resolve(strict=False)
     tenant_scoped = getattr(request.state, "tenant_scoped", False)
     tenant_id = getattr(request.state, "tenant_id", None)
     if tenant_scoped and (not isinstance(tenant_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", tenant_id)):
@@ -832,6 +972,48 @@ def _tenant_index_path(request: Request, index_path: str) -> Path:
     if not resolved.is_relative_to(tenant_root):
         raise HTTPException(status_code=403, detail="Index path is outside the authenticated tenant data directory.")
     return resolved
+
+
+def _impact_review_store_path(request: Request) -> Path:
+    """Resolve a separate impact-review database inside the authenticated tenant root."""
+    configured = os.environ.get("GROUNDED_IMPACT_REVIEW_STORE_DIR")
+    if not configured:
+        raise HTTPException(status_code=503, detail="Set GROUNDED_IMPACT_REVIEW_STORE_DIR to enable impact review storage.")
+    base = Path(configured).expanduser()
+    if not base.is_absolute():
+        raise HTTPException(status_code=503, detail="GROUNDED_IMPACT_REVIEW_STORE_DIR must be an absolute path.")
+    if base.is_symlink():
+        raise HTTPException(status_code=503, detail="GROUNDED_IMPACT_REVIEW_STORE_DIR must not be a symbolic link.")
+    try:
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
+        resolved_base = base.resolve(strict=True)
+        if not resolved_base.is_dir():
+            raise HTTPException(status_code=503, detail="Impact review storage root must be a directory.")
+        if os.name == "posix" and stat.S_IMODE(resolved_base.stat().st_mode) & 0o077:
+            raise HTTPException(status_code=503, detail="Impact review storage root must not be accessible by group or other users.")
+        if getattr(request.state, "tenant_scoped", False):
+            tenant_id = getattr(request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", tenant_id):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing or invalid.")
+            tenant_root = resolved_base / tenant_id
+            if tenant_root.is_symlink():
+                raise HTTPException(status_code=403, detail="Tenant impact review directory must not be a symbolic link.")
+            tenant_root.mkdir(mode=0o700, exist_ok=True)
+            resolved_tenant_root = tenant_root.resolve(strict=True)
+            if not resolved_tenant_root.is_relative_to(resolved_base):
+                raise HTTPException(status_code=403, detail="Tenant impact review directory is outside the configured store.")
+            if os.name == "posix" and stat.S_IMODE(resolved_tenant_root.stat().st_mode) & 0o077:
+                raise HTTPException(status_code=503, detail="Tenant impact review directory must not be accessible by group or other users.")
+        else:
+            resolved_tenant_root = resolved_base
+        database = resolved_tenant_root / "impact-reviews.sqlite3"
+        if database.is_symlink():
+            raise HTTPException(status_code=403, detail="Impact review database must not be a symbolic link.")
+        return database
+    except HTTPException:
+        raise
+    except OSError as error:
+        raise HTTPException(status_code=503, detail="Unable to prepare impact review storage.") from error
 
 
 def _configured_embedding_model_dir() -> Path | None:
@@ -960,6 +1142,10 @@ def replay_active_policy(request: ActivePolicyReplayRequest, http_request: Reque
         )
     except HTTPException:
         raise
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.") from error
+    except OSError as error:
+        raise HTTPException(status_code=503, detail="The historical policy store is temporarily unavailable.") from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except RuntimeError as error:
@@ -1317,6 +1503,201 @@ def snapshot_diff(request: SnapshotDiffRequest) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
+@app.post("/v1/impact-reviews", response_model=ImpactReviewStoreResponse)
+def save_impact_review(request: ImpactReviewStoreRequest, http_request: Request) -> dict[str, Any]:
+    """Persist a validated dependency-only review in the authenticated tenant's store."""
+    try:
+        if os.environ.get("GROUNDED_IMPACT_REVIEW_DATABASE_URL", "").strip():
+            tenant_id = getattr(http_request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing.")
+            saved = store_postgres_impact_review(tenant_id, request.review)
+        else:
+            saved = store_impact_review(_impact_review_store_path(http_request), request.review)
+        return {"schema_version": "0.1", **saved}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise HTTPException(status_code=503, detail="Unable to save the impact review.") from error
+
+
+@app.get("/v1/impact-reviews", response_model=ImpactReviewListResponse)
+def get_impact_reviews(
+    http_request: Request,
+    snapshot_id: str = Query(min_length=1, max_length=200),
+) -> dict[str, Any]:
+    """List candidate reviews for one snapshot from the authenticated tenant's store."""
+    try:
+        if os.environ.get("GROUNDED_IMPACT_REVIEW_DATABASE_URL", "").strip():
+            tenant_id = getattr(http_request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing.")
+            reviews = load_postgres_impact_reviews(tenant_id, snapshot_id)
+        else:
+            database = _impact_review_store_path(http_request)
+            reviews = load_impact_reviews(database, snapshot_id) if database.exists() else []
+        return {"schema_version": "0.1", "snapshot_id": snapshot_id, "reviews": reviews,
+                "count": len(reviews), "coverage_verified": False}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise HTTPException(status_code=503, detail="Unable to read impact reviews.") from error
+
+
+@app.delete("/v1/impact-reviews", response_model=ImpactReviewDeleteResponse)
+def delete_impact_reviews(
+    http_request: Request,
+    before: AwareDatetime = Query(..., description="Delete this tenant's reviews recorded at or before this UTC instant."),
+    limit: int = Query(default=1000, ge=1, le=10_000),
+) -> dict[str, Any]:
+    """Delete a bounded page of old reviews from only the authenticated tenant's store."""
+    cutoff = before.astimezone(timezone.utc)
+    if cutoff >= datetime.now(timezone.utc):
+        raise HTTPException(status_code=422, detail="Retention cutoff must be in the past.")
+    try:
+        if os.environ.get("GROUNDED_IMPACT_REVIEW_DATABASE_URL", "").strip():
+            tenant_id = getattr(http_request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing.")
+            deleted = delete_postgres_impact_reviews_before(tenant_id, cutoff, limit=limit)
+        else:
+            database = _impact_review_store_path(http_request)
+            deleted = delete_impact_reviews_before(database, cutoff, limit=limit)
+        return {"schema_version": "0.1", "cutoff": cutoff, "deleted": deleted,
+                "audit_recorded": deleted > 0}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise HTTPException(status_code=503, detail="Unable to apply impact-review retention.") from error
+
+
+@app.get("/v1/impact-reviews/holds", response_model=ImpactReviewHoldListResponse)
+def get_impact_review_holds(
+    http_request: Request,
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+) -> dict[str, Any]:
+    """List active legal holds for the authenticated tenant."""
+    try:
+        if os.environ.get("GROUNDED_IMPACT_REVIEW_DATABASE_URL", "").strip():
+            tenant_id = getattr(http_request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing.")
+            holds = list_postgres_impact_review_holds(tenant_id, limit=limit, offset=offset)
+        else:
+            holds = list_impact_review_holds(_impact_review_store_path(http_request), limit=limit, offset=offset)
+        entries = [{"schema_version": "0.1", "changed": False, **hold} for hold in holds]
+        return {"schema_version": "0.1", "holds": entries, "count": len(entries)}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise HTTPException(status_code=503, detail="Unable to list impact review holds.") from error
+
+
+@app.get("/v1/impact-reviews/holds/audit", response_model=ImpactReviewHoldAuditResponse)
+def get_impact_review_hold_audit(
+    http_request: Request,
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+) -> dict[str, Any]:
+    """List tenant-scoped immutable placement and release events."""
+    try:
+        if os.environ.get("GROUNDED_IMPACT_REVIEW_DATABASE_URL", "").strip():
+            tenant_id = getattr(http_request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing.")
+            events = list_postgres_impact_review_hold_audit(tenant_id, limit=limit, offset=offset)
+        else:
+            events = list_impact_review_hold_audit(_impact_review_store_path(http_request), limit=limit, offset=offset)
+        return {"schema_version": "0.1", "events": events, "count": len(events)}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise HTTPException(status_code=503, detail="Unable to list impact review hold audit events.") from error
+
+
+@app.get("/v1/impact-reviews/retention/audit", response_model=ImpactReviewRetentionAuditResponse)
+def get_impact_review_retention_audit(
+    http_request: Request,
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+) -> dict[str, Any]:
+    """List tenant-scoped per-record deletion events for external audit export."""
+    try:
+        if os.environ.get("GROUNDED_IMPACT_REVIEW_DATABASE_URL", "").strip():
+            tenant_id = getattr(http_request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing.")
+            events = list_postgres_impact_review_retention_audit(tenant_id, limit=limit, offset=offset)
+        else:
+            events = list_impact_review_retention_audit(_impact_review_store_path(http_request), limit=limit, offset=offset)
+        return {"schema_version": "0.1", "events": events, "count": len(events)}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise HTTPException(status_code=503, detail="Unable to list impact review retention audit events.") from error
+
+
+@app.post("/v1/impact-reviews/holds", response_model=ImpactReviewHoldReceipt)
+def place_impact_review_legal_hold(request: ImpactReviewHoldRequest, http_request: Request) -> dict[str, Any]:
+    """Place a legal hold on one tenant review and record the authenticated credential ID."""
+    actor = getattr(http_request.state, "api_key_id", None)
+    if not isinstance(actor, str) or not actor:
+        raise HTTPException(status_code=401, detail="Authenticated credential identity is missing.")
+    try:
+        if os.environ.get("GROUNDED_IMPACT_REVIEW_DATABASE_URL", "").strip():
+            tenant_id = getattr(http_request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing.")
+            saved = place_postgres_impact_review_hold(tenant_id, request.digest, request.reason, actor)
+        else:
+            saved = place_impact_review_hold(_impact_review_store_path(http_request), request.digest, request.reason, actor)
+        return {"schema_version": "0.1", **saved}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise HTTPException(status_code=503, detail="Unable to place the impact review hold.") from error
+
+
+@app.post("/v1/impact-reviews/holds/{digest}/release", response_model=ImpactReviewHoldReceipt)
+def release_impact_review_legal_hold(
+    digest: str, request: ImpactReviewHoldReleaseRequest, http_request: Request,
+) -> dict[str, Any]:
+    """Release a tenant review hold and append an audit record."""
+    actor = getattr(http_request.state, "api_key_id", None)
+    if not isinstance(actor, str) or not actor:
+        raise HTTPException(status_code=401, detail="Authenticated credential identity is missing.")
+    try:
+        if os.environ.get("GROUNDED_IMPACT_REVIEW_DATABASE_URL", "").strip():
+            tenant_id = getattr(http_request.state, "tenant_id", None)
+            if not isinstance(tenant_id, str):
+                raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing.")
+            saved = release_postgres_impact_review_hold(tenant_id, digest, request.reason, actor)
+        else:
+            saved = release_impact_review_hold(_impact_review_store_path(http_request), digest, request.reason, actor)
+        return {"schema_version": "0.1", **saved}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise HTTPException(status_code=503, detail="Unable to release the impact review hold.") from error
+
+
 @app.post("/v1/publication-readiness")
 def publication_readiness(request: PublicationReadinessRequest) -> dict[str, Any]:
     try:
@@ -1422,12 +1803,15 @@ def verify_policy_publication_proof(request: VerifyPublicationProofRequest) -> d
 
 @app.post("/v1/policy-store/install")
 def install_policy_store_publication(request: PolicyStoreInstallRequest, http_request: Request) -> dict[str, Any]:
-    """Install a signed publication into the explicitly configured local store."""
+    """Install a signed publication into the configured policy store."""
     root = _policy_store_root(http_request)
     try:
         return install_publication(root, request.publication, request.keyring)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1435,12 +1819,15 @@ def install_policy_store_publication(request: PolicyStoreInstallRequest, http_re
 
 @app.post("/v1/policy-store/inspect")
 def inspect_policy_store_history(request: PolicyStoreInspectRequest, http_request: Request) -> dict[str, Any]:
-    """Verify configured local policy history with the supplied reviewer keyring."""
+    """Verify configured policy history with the supplied reviewer keyring."""
     root = _policy_store_root(http_request)
     try:
         return inspect_policy_store(root, request.keyring)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1453,7 +1840,10 @@ def backup_policy_store_history(request: PolicyStoreBackupRequest, http_request:
     try:
         return export_policy_store(root, request.keyring)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1468,7 +1858,10 @@ def create_policy_store_history_anchor(request: PolicyStoreAnchorRequest, http_r
             raise ValueError("Policy store anchor date must use canonical YYYY-MM-DD format.")
         return create_policy_store_anchor(_policy_store_root(http_request), anchor_date, request.keyring)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1478,11 +1871,14 @@ def create_policy_store_history_anchor(request: PolicyStoreAnchorRequest, http_r
 def verify_policy_store_history_anchor(
     request: PolicyStoreAnchorVerifyRequest, http_request: Request,
 ) -> dict[str, Any]:
-    """Verify an externally retained policy-history checkpoint against the local ledger."""
+    """Verify an externally retained policy-history checkpoint against the policy ledger."""
     try:
         return verify_policy_store_anchor(_policy_store_root(http_request), request.anchor, request.keyring)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1490,15 +1886,28 @@ def verify_policy_store_history_anchor(
 
 @app.post("/v1/policy-store/restore")
 def restore_policy_store_history(request: PolicyStoreRestoreRequest, http_request: Request) -> dict[str, Any]:
-    """Verify a backup into the separately configured recovery directory; activation requires operator action."""
-    restore_base, target = _policy_store_restore_root(http_request)
+    """Restore into an empty PostgreSQL tenant store or stage a filesystem restore."""
+    active_root = _policy_store_root(http_request)
     try:
+        if isinstance(active_root, PostgresPolicyStoreRoot):
+            result = restore_policy_store(active_root, request.backup, request.keyring)
+            return {**result, "restart_required": False}
+        restore_base, target = _policy_store_restore_root(http_request)
         result = restore_policy_store(target, request.backup, request.keyring)
         return {**result, "configured_store_dir": str(restore_base), "restart_required": True}
     except FileExistsError as error:
-        raise HTTPException(status_code=409, detail="The configured recovery directory already contains a store.") from error
+        detail = ("The PostgreSQL tenant policy store must be empty before restore."
+                  if isinstance(active_root, PostgresPolicyStoreRoot)
+                  else "The configured recovery directory already contains a store.")
+        raise HTTPException(status_code=409, detail=detail) from error
+    except PostgresPolicyStoreLockTimeout as error:
+        raise HTTPException(status_code=503, detail="PostgreSQL policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
     except PolicyStoreLockTimeout as error:
         raise HTTPException(status_code=503, detail="Policy store recovery is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1506,12 +1915,15 @@ def restore_policy_store_history(request: PolicyStoreRestoreRequest, http_reques
 
 @app.post("/v1/policy-store/activate")
 def activate_policy_store_publication(request: PolicyStoreActivateRequest, http_request: Request) -> dict[str, Any]:
-    """Activate a previously stored publication in the configured local store."""
+    """Activate a previously stored publication in the configured policy store."""
     root = _policy_store_root(http_request)
     try:
         return activate_publication(root, request.publication_hash, request.keyring)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1524,7 +1936,10 @@ def resolve_policy_store_publication(request: PolicyStoreResolveRequest, http_re
     try:
         return resolve_publication_at(root, request.timestamp, request.keyring)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1538,7 +1953,10 @@ def diagnose_claim_against_historical_policy(
         return diagnose_published_claim_at(_policy_store_root(http_request), request.timestamp, request.keyring,
                                            request.claim, request.registry, request.customer_context)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1554,7 +1972,10 @@ def diagnose_phrase_against_published_policy(
             request.answer, request.customer_context,
         )
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

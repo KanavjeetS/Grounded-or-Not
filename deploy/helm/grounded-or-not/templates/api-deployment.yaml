@@ -10,11 +10,43 @@
 {{- if or (lt (int .Values.api.replicas) 1) (gt (int .Values.api.replicas) 100) -}}
 {{- fail "api.replicas must be between 1 and 100" -}}
 {{- end -}}
-{{- if and (gt (int .Values.api.replicas) 1) (or (not .Values.api.persistence.enabled) (not (has "ReadWriteMany" .Values.api.persistence.accessModes))) -}}
+{{- $policyStoreDatabase := .Values.api.policyStore.database.enabled -}}
+{{- $databaseOnlyApi := and $policyStoreDatabase .Values.api.impactReviews.database.enabled (not .Values.api.batchJobs.enabled) (not .Values.mcp.enabled) (not .Values.api.backups.enabled) -}}
+{{- if and (gt (int .Values.api.replicas) 1) (not $databaseOnlyApi) (or (not .Values.api.persistence.enabled) (not (has "ReadWriteMany" .Values.api.persistence.accessModes))) -}}
 {{- fail "api.persistence.enabled with ReadWriteMany access is required for multiple API replicas" -}}
+{{- end -}}
+{{- if and $policyStoreDatabase (empty .Values.api.policyStore.database.existingSecret.name) -}}
+{{- fail "api.policyStore.database.existingSecret.name is required when PostgreSQL policy history is enabled" -}}
+{{- end -}}
+{{- if and .Values.api.policyStore.database.migration.enabled (or (not $policyStoreDatabase) (empty .Values.api.policyStore.database.migration.existingSecretName)) -}}
+{{- fail "policy-store migration requires PostgreSQL policy history and a separate migration Secret" -}}
+{{- end -}}
+{{- if and $policyStoreDatabase .Values.api.backups.enabled -}}
+{{- fail "api.backups.enabled currently backs up filesystem policy history; use PostgreSQL-native backups for the database backend" -}}
+{{- end -}}
+{{- if and $policyStoreDatabase .Values.mcp.enabled -}}
+{{- fail "mcp.enabled currently requires filesystem-backed policy history" -}}
+{{- end -}}
+{{- if and $policyStoreDatabase (not .Values.api.impactReviews.database.enabled) (gt (int .Values.api.replicas) 1) -}}
+{{- fail "multiple API replicas with PostgreSQL policy history require PostgreSQL impact review storage" -}}
+{{- end -}}
+{{- if and $policyStoreDatabase (not .Values.api.policyStore.database.migration.enabled) (gt (int .Values.api.replicas) 1) -}}
+{{- fail "multiple API replicas with PostgreSQL policy history require the schema migration hook" -}}
+{{- end -}}
+{{- if and $databaseOnlyApi (not .Values.api.impactReviews.database.migration.enabled) (gt (int .Values.api.replicas) 1) -}}
+{{- fail "multiple API replicas with database-only storage require the impact review schema migration hook" -}}
 {{- end -}}
 {{- if and (gt (int .Values.api.replicas) 1) .Values.api.batchJobs.enabled (or (not .Values.api.batchJobs.worker.enabled) (empty .Values.api.batchJobs.database.existingSecret.name)) -}}
 {{- fail "multiple API replicas with batch jobs require the external PostgreSQL batch worker" -}}
+{{- end -}}
+{{- if and .Values.api.impactReviews.database.enabled (empty .Values.api.impactReviews.database.existingSecret.name) -}}
+{{- fail "api.impactReviews.database.existingSecret.name is required when the PostgreSQL impact review store is enabled" -}}
+{{- end -}}
+{{- if and .Values.api.impactReviews.database.migration.enabled (or (not .Values.api.impactReviews.database.enabled) (empty .Values.api.impactReviews.database.migration.existingSecretName)) -}}
+{{- fail "the impact review migration hook requires the PostgreSQL impact store and a separate migration Secret" -}}
+{{- end -}}
+{{- if and .Values.api.policyStore.database.migration.enabled (or (not (regexMatch "^[A-Za-z_][A-Za-z0-9_]{0,62}$" .Values.api.policyStore.database.migration.runtimeRoleName)) (empty .Values.api.policyStore.database.migration.migrationUrlKey)) -}}
+{{- fail "policy-store migration requires a valid runtime role and migration URL key" -}}
 {{- end -}}
 {{- if not (has .Values.api.telemetry.tracesExporter (list "otlp" "none")) -}}
 {{- fail "api.telemetry.tracesExporter must be otlp or none" -}}
@@ -72,10 +104,69 @@
 {{- if and $oidcConfigured .Values.api.existingApiKeySecret.name -}}
 {{- fail "api.oidc cannot be combined with api.existingApiKeySecret" -}}
 {{- end -}}
+{{- $tenantKeysSecret := .Values.api.tenantKeys.existingSecret.name -}}
+{{- if and $tenantKeysSecret (or (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenantKeysSecret)) (empty .Values.api.tenantKeys.existingSecret.key)) -}}
+{{- fail "api.tenantKeys.existingSecret requires a DNS-label Secret name and nonempty key" -}}
+{{- end -}}
+{{- if and $tenantKeysSecret (or $oidcConfigured .Values.api.existingApiKeySecret.name) -}}
+{{- fail "api.tenantKeys.existingSecret.name cannot be combined with api.oidc or api.existingApiKeySecret" -}}
+{{- end -}}
+{{- $retentionSchedules := .Values.api.impactReviews.retention.tenants -}}
+{{- if and $retentionSchedules (empty $tenantKeysSecret) -}}
+{{- fail "api.tenantKeys.existingSecret.name is required for scheduled tenant retention" -}}
+{{- end -}}
+{{- if and $retentionSchedules (or $oidcConfigured .Values.api.existingApiKeySecret.name) -}}
+{{- fail "scheduled tenant retention requires the API tenant-key-file authentication mode" -}}
+{{- end -}}
+{{- $retentionTenantNames := dict -}}
+{{- range $retentionSchedules -}}
+{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .name)) (gt (len .name) 30) (empty .schedule) (empty .tokenSecretName) (gt (len .tokenSecretName) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .tokenSecretName)) -}}
+{{- fail "each api.impactReviews.retention.tenants entry requires a unique DNS-label name (max 30 chars), cron schedule, and tokenSecretName" -}}
+{{- end -}}
+{{- if and .tokenSecretKey (not (regexMatch "^[A-Za-z0-9._-]{1,253}$" .tokenSecretKey)) -}}{{- fail "retention tokenSecretKey must be a valid Kubernetes Secret key" -}}{{- end -}}
+{{- if hasKey $retentionTenantNames .name -}}{{- fail "api.impactReviews.retention.tenants names must be unique" -}}{{- end -}}
+{{- $_ := set $retentionTenantNames .name true -}}
+{{- $ageDays := 90 -}}
+{{- if hasKey . "maxAgeDays" -}}{{- $ageDays = int .maxAgeDays -}}{{- end -}}
+{{- if or (lt $ageDays 1) (gt $ageDays 36500) -}}{{- fail "retention maxAgeDays must be between 1 and 36500" -}}{{- end -}}
+{{- $pageLimit := 10000 -}}
+{{- if hasKey . "batchLimit" -}}{{- $pageLimit = int .batchLimit -}}{{- end -}}
+{{- if or (lt $pageLimit 1) (gt $pageLimit 10000) -}}{{- fail "retention batchLimit must be between 1 and 10000" -}}{{- end -}}
+{{- $pageCount := 11 -}}
+{{- if hasKey . "maxPagesPerRun" -}}{{- $pageCount = int .maxPagesPerRun -}}{{- end -}}
+{{- if or (lt $pageCount 1) (gt $pageCount 100) -}}{{- fail "retention maxPagesPerRun must be between 1 and 100" -}}{{- end -}}
+{{- end -}}
+{{- $auditExportTenants := .Values.api.impactReviews.auditExport.tenants -}}
+{{- if $auditExportTenants -}}
+{{- if empty $tenantKeysSecret -}}{{- fail "api.tenantKeys.existingSecret.name is required for scheduled tenant audit export" -}}{{- end -}}
+{{- if or $oidcConfigured .Values.api.existingApiKeySecret.name -}}{{- fail "scheduled tenant audit export requires the API tenant-key-file authentication mode" -}}{{- end -}}
+{{- if not .Values.api.impactReviews.auditExport.s3.enabled -}}{{- fail "api.impactReviews.auditExport.s3.enabled is required for scheduled audit export" -}}{{- end -}}
+{{- if or (not (kindIs "bool" .Values.api.impactReviews.auditExport.s3.requireObjectLock)) (not .Values.api.impactReviews.auditExport.s3.requireObjectLock) -}}{{- fail "scheduled audit export requires api.impactReviews.auditExport.s3.requireObjectLock: true" -}}{{- end -}}
+{{- if and (empty .Values.api.impactReviews.auditExport.s3.existingCredentialsSecret.name) (empty .Values.api.impactReviews.auditExport.s3.serviceAccountName) -}}{{- fail "scheduled audit export requires an S3 credentials Secret or workload identity service account" -}}{{- end -}}
+{{- if and .Values.api.impactReviews.auditExport.s3.existingCredentialsSecret.name (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .Values.api.impactReviews.auditExport.s3.existingCredentialsSecret.name)) -}}{{- fail "audit export credentials Secret name must be a DNS label" -}}{{- end -}}
+{{- if and .Values.api.impactReviews.auditExport.s3.serviceAccountName (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .Values.api.impactReviews.auditExport.s3.serviceAccountName)) -}}{{- fail "audit export serviceAccountName must be a DNS label" -}}{{- end -}}
+{{- end -}}
+{{- if or (lt (int .Values.api.impactReviews.auditExport.pageLimit) 1) (gt (int .Values.api.impactReviews.auditExport.pageLimit) 1000) -}}{{- fail "api.impactReviews.auditExport.pageLimit must be between 1 and 1000" -}}{{- end -}}
+{{- if or (lt (int .Values.api.impactReviews.auditExport.maxPagesPerRun) 1) (gt (int .Values.api.impactReviews.auditExport.maxPagesPerRun) 1000) -}}{{- fail "api.impactReviews.auditExport.maxPagesPerRun must be between 1 and 1000" -}}{{- end -}}
+{{- $auditTenantNames := dict -}}
+{{- $chartRoot := . -}}
+{{- range $auditExportTenants -}}
+{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .name)) (gt (len .name) 30) (empty .schedule) (empty .tokenSecretName) (gt (len .tokenSecretName) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .tokenSecretName)) (empty .tenantId) (not (regexMatch "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" .tenantId)) (empty .s3Prefix) -}}{{- fail "each api.impactReviews.auditExport.tenants entry requires a unique DNS-label name (max 30 chars), tenantId, cron schedule, tokenSecretName, and s3Prefix" -}}{{- end -}}
+{{- if and .tokenSecretKey (not (regexMatch "^[A-Za-z0-9._-]{1,253}$" .tokenSecretKey)) -}}{{- fail "audit export tokenSecretKey must be a valid Kubernetes Secret key" -}}{{- end -}}
+{{- if hasKey $auditTenantNames .name -}}{{- fail "api.impactReviews.auditExport.tenants names must be unique" -}}{{- end -}}
+{{- $_ := set $auditTenantNames .name true -}}
+{{- if hasKey . "pageLimit" -}}{{- if or (lt (int .pageLimit) 1) (gt (int .pageLimit) 1000) -}}{{- fail "audit export pageLimit must be between 1 and 1000" -}}{{- end -}}{{- end -}}
+{{- if hasKey . "maxPagesPerRun" -}}{{- if or (lt (int .maxPagesPerRun) 1) (gt (int .maxPagesPerRun) 1000) -}}{{- fail "audit export maxPagesPerRun must be between 1 and 1000" -}}{{- end -}}{{- end -}}
+{{- $auditPageLimit := int $chartRoot.Values.api.impactReviews.auditExport.pageLimit -}}
+{{- if hasKey . "pageLimit" -}}{{- $auditPageLimit = int .pageLimit -}}{{- end -}}
+{{- $auditPages := int $chartRoot.Values.api.impactReviews.auditExport.maxPagesPerRun -}}
+{{- if hasKey . "maxPagesPerRun" -}}{{- $auditPages = int .maxPagesPerRun -}}{{- end -}}
+{{- if gt (mul $auditPageLimit $auditPages) 1000000 -}}{{- fail "audit export pageLimit multiplied by maxPagesPerRun must not exceed the API offset ceiling of 1000000" -}}{{- end -}}
+{{- end -}}
 {{- if and .Values.api.trustedPolicyKeyrings (not $oidcConfigured) -}}
 {{- fail "api.oidc must be configured when trusted active-policy keyrings are mounted" -}}
 {{- end -}}
-{{- if and .Values.api.trustedPolicyKeyrings (not .Values.api.persistence.enabled) -}}
+{{- if and .Values.api.trustedPolicyKeyrings (not .Values.api.persistence.enabled) (not $policyStoreDatabase) -}}
 {{- fail "api.persistence.enabled is required when trusted active-policy keyrings are mounted" -}}
 {{- end -}}
 {{- $apiTenantKeyringIds := dict -}}
@@ -201,8 +292,30 @@ spec:
                   key: {{ .Values.api.telemetry.existingHeadersSecret.key | quote }}
                   optional: false
             {{- end }}
+            {{- if not $policyStoreDatabase }}
             - name: GROUNDED_POLICY_STORE_DIR
               value: /var/lib/grounded/policies
+            {{- end }}
+            - name: GROUNDED_IMPACT_REVIEW_STORE_DIR
+              value: /var/lib/grounded/impact-reviews
+            {{- if $policyStoreDatabase }}
+            - name: GROUNDED_POLICY_STORE_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.policyStore.database.existingSecret.name | quote }}
+                  key: {{ .Values.api.policyStore.database.existingSecret.runtimeUrlKey | quote }}
+                  optional: false
+            - name: GROUNDED_POLICY_STORE_RUNTIME_DATABASE_ROLE
+              value: {{ .Values.api.policyStore.database.migration.runtimeRoleName | quote }}
+            {{- end }}
+            {{- if .Values.api.impactReviews.database.enabled }}
+            - name: GROUNDED_IMPACT_REVIEW_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.impactReviews.database.existingSecret.name | quote }}
+                  key: {{ .Values.api.impactReviews.database.existingSecret.runtimeUrlKey | quote }}
+                  optional: false
+            {{- end }}
             {{- if .Values.api.trustedPolicyKeyrings }}
             - name: GROUNDED_POLICY_KEYRINGS_DIR
               value: /var/lib/grounded/keyrings
@@ -297,6 +410,10 @@ spec:
                   key: {{ .Values.api.existingApiKeySecret.key | quote }}
                   optional: false
             {{- end }}
+            {{- if $tenantKeysSecret }}
+            - name: GROUNDED_API_TENANT_KEYS_FILE
+              value: /run/grounded-tenant-keys/{{ .Values.api.tenantKeys.existingSecret.key }}
+            {{- end }}
             {{- if $oidcConfigured }}
             - name: GROUNDED_OIDC_ISSUER
               value: {{ .Values.api.oidc.issuer | quote }}
@@ -344,6 +461,11 @@ spec:
           volumeMounts:
             - name: policy-store
               mountPath: /var/lib/grounded
+            {{- if $tenantKeysSecret }}
+            - name: tenant-keys
+              mountPath: /run/grounded-tenant-keys
+              readOnly: true
+            {{- end }}
             {{- if .Values.api.trustedPolicyKeyrings }}
             - name: trusted-policy-keyrings
               mountPath: /var/lib/grounded/keyrings
@@ -372,12 +494,22 @@ spec:
               mountPath: /tmp
       volumes:
         - name: policy-store
-          {{- if .Values.api.persistence.enabled }}
+          {{- if and .Values.api.persistence.enabled (not $databaseOnlyApi) }}
           persistentVolumeClaim:
             claimName: {{ include "grounded-or-not.fullname" . }}-policy
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- if $tenantKeysSecret }}
+        - name: tenant-keys
+          secret:
+            secretName: {{ $tenantKeysSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.api.tenantKeys.existingSecret.key | quote }}
+                path: {{ .Values.api.tenantKeys.existingSecret.key | quote }}
+                mode: 0440
+        {{- end }}
         {{- if .Values.api.trustedPolicyKeyrings }}
         - name: trusted-policy-keyrings
           projected:

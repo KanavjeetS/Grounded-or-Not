@@ -1,6 +1,6 @@
 # Grounded or Not Helm chart
 
-This chart installs a **single-tenant** API and dashboard, with optional stateless MCP and batch-worker services, into an existing Kubernetes cluster. The API and MCP service can validate OIDC bearer tokens and scope policy access by tenant claim. The API defaults to one replica; multiple replicas require a shared ReadWriteMany policy volume, and batch jobs additionally require PostgreSQL with the external worker enabled. The chart remains a deployment baseline, not the PRD's complete SaaS platform: it uses a persistent filesystem policy store, with optional PostgreSQL batch migrations, no managed key custody, and no remote backup controller.
+This chart installs the Grounded or Not API and dashboard, with optional stateless MCP, batch-worker services, and tenant-scoped API-key authentication, into an existing Kubernetes cluster. The API and MCP service can validate OIDC bearer tokens and scope policy access by tenant claim; the API also supports a mounted versioned tenant-key file for scoped API keys. The API defaults to one replica. Multiple replicas can use shared ReadWriteMany policy storage, or a database-only configuration with both policy history and impact reviews in PostgreSQL and filesystem-dependent batch, MCP, and scheduled policy backups disabled. Multi-replica batch processing additionally requires PostgreSQL and the external worker. Candidate impact reviews use a separate PostgreSQL database with forced row-level security for multi-replica access. The chart remains a deployment baseline, not the PRD's complete SaaS platform: managed key custody and remote backup control are not provided.
 
 ## Build and publish images
 
@@ -21,7 +21,13 @@ API and external worker telemetry is opt-in through `api.telemetry`. Set `traces
 
 Create the namespace, a Kubernetes Secret containing a 32–512 character URL-safe API key under key `api-key`, and (if using Ingress) a TLS Secret. Do not put secret values in Helm values, command-line `--set` arguments, or source control. Set the secret's name in `api.existingApiKeySecret.name`.
 
-To scale the API, set `api.replicas` above `1` and provision the policy PVC with a ReadWriteMany storage class that supports the filesystem locking and atomic rename operations used by the policy store. When batch jobs are enabled, configure the PostgreSQL runtime and worker credentials and enable `api.batchJobs.worker`; the chart rejects multi-replica SQLite-backed batch execution. Use shared Redis/Valkey-backed quota or idempotency settings when those features are enabled across replicas.
+To scale the API, set `api.replicas` above `1`. With filesystem policy history, provision the policy PVC with a ReadWriteMany storage class that supports the filesystem locking and atomic rename operations used by the policy store. Alternatively, configure both `api.policyStore.database.enabled` and `api.impactReviews.database.enabled` and disable filesystem-dependent batch jobs, MCP, and scheduled policy backups to use the database-only mode without a shared policy PVC. When batch jobs are enabled, configure the PostgreSQL runtime and worker credentials and enable `api.batchJobs.worker`; the chart rejects multi-replica SQLite-backed batch execution. Use shared Redis/Valkey-backed quota or idempotency settings when those features are enabled across replicas.
+
+### Network isolation
+
+Network policies are disabled by default because enforcement and permitted external destinations depend on the cluster's CNI and services. Set `networkPolicy.enabled: true` to isolate every pod created by this chart for both ingress and egress. The chart applies only the allow rules supplied in `networkPolicy.ingress` and `networkPolicy.egress`; an empty list denies that direction. Rules use standard Kubernetes `NetworkPolicy` syntax, validated by the chart's values schema. The [CI-validated sample](examples/network-policy-values.yaml) permits same-namespace dashboard-to-API traffic and DNS egress to a common CoreDNS label set.
+
+Adapt selectors, ports, and destinations for the cluster. Add ingress-controller rules for dashboard or MCP access and egress rules for PostgreSQL, Redis/Valkey, object storage, telemetry, and identity-provider endpoints that are enabled in the deployment. Standard Kubernetes policies cannot allow FQDNs, so resolve external services to maintained CIDR ranges or use a CNI-specific policy mechanism. Verify that the CNI enforces `NetworkPolicy` and that node-originated readiness and liveness probes still work before applying the policy to production workloads.
 
 Example `site-values.yaml`:
 
@@ -94,6 +100,21 @@ helm upgrade --install grounded deploy/helm/grounded-or-not `
   --values site-values.yaml
 ```
 
+## Upgrade and rollback
+
+Keep the same Helm release name and namespace, and keep the API and dashboard image digests pinned in the protected values file. Before upgrading, confirm that any database migration is compatible with the current and previous application versions, each configured database has a restorable backup, and the policy-store PVC has a rehearsed snapshot and restore procedure. See the [database operations guides](../../../docs/operations) for backend-specific migration and recovery steps.
+
+Upgrade the existing release with the reviewed values file:
+
+```powershell
+helm upgrade grounded deploy/helm/grounded-or-not `
+  --namespace grounded `
+  --values site-values.yaml `
+  --atomic --wait --timeout 15m
+```
+
+`--atomic` rolls Kubernetes resources back if Helm cannot complete the upgrade; it does not undo successful database migrations or restore application data. Follow the [deployment and rollback runbook](../../../docs/operations/release-rollback.md) for preflight, health checks, recovery, and incident recording.
+
 The API is a ClusterIP service and has exactly one replica because the local policy store is single-writer. Its persistent volume claim defaults to 10 GiB and ReadWriteOnce. Confirm the cluster's default StorageClass or set `api.persistence.storageClassName` explicitly. Plan and rehearse storage snapshots and restores outside this chart.
 
 The API's `/v1/guardrail/active` route is available to tenant-scoped tokens with `verification:run` and `policy:read`. Configure `api.trustedPolicyKeyrings` with one tenant ID and existing Secret name per tenant; each Secret must contain that tenant's trusted public `keyring.json`. The chart mounts those files read-only at `/var/lib/grounded/keyrings/<tenant-id>/keyring.json`. The endpoint resolves the signed active publication from that tenant's policy-store directory and returns its hash with the provisional decision. It currently checks signed clause text through the provisional verifier; structured-rule evaluation and tenant intent defaults remain open.
@@ -116,6 +137,44 @@ api:
 Durable batch jobs are optional. Enable `api.batchJobs.enabled` to use either tenant-scoped SQLite on a separate PVC or PostgreSQL through `api.batchJobs.database.existingSecret.name`. The Secret must contain the restricted runtime URL under `runtimeUrlKey` and the worker URL under `workerUrlKey`; the distinct worker role is granted a table-specific RLS policy for cross-tenant queue recovery and webhook delivery and does not need `BYPASSRLS`. Apply schema changes separately with the migration command and a schema-owner credential; do not put migration credentials in the API deployment. PostgreSQL enables and forces row-level security on batch, item, and webhook tables. Without the database Secret, configure `api.batchJobs.persistence.size`, `.storageClassName`, and `.accessModes` for SQLite. Jobs contain submitted answers and verification reports; the retention period defaults to 14 days and is configurable from 1 to 365.
 
 See the [PostgreSQL batch operations guide](../../../docs/operations/postgres-batch.md) for database role provisioning and the separate migration procedure.
+
+Candidate impact reviews can use PostgreSQL independently of batch storage. Enable `api.impactReviews.database.enabled`, set `api.impactReviews.database.existingSecret.name` to a Secret containing the restricted tenant-scoped runtime URL, and apply `python -m grounded.impact_store_postgres migrate` with a separate schema-owner credential before routing traffic. The optional Helm migration hook uses its own migration Secret and requires the distinct runtime role name. When disabled, the API uses tenant-separated SQLite files on the policy PVC. PostgreSQL uses forced tenant row-level security for review and audit data. See the [impact review PostgreSQL operations guide](../../../docs/operations/postgres-impact-reviews.md).
+
+Signed policy history can also use PostgreSQL. Configure `api.policyStore.database.enabled` and a runtime Secret; the API sets the database tenant context only from authenticated tenant identity. Apply `python -m grounded.policy_store_postgres migrate` with separate migration credentials, or enable the chart's pre-install/pre-upgrade migration hook with its own Secret. The PostgreSQL policy backend preserves the signed publication and hash-chain checks, denies runtime updates and deletes, and accepts a verified restore only into an empty tenant store. See the [policy store PostgreSQL operations guide](../../../docs/operations/postgres-policy-store.md) for role setup, backup, restore, and multi-replica requirements.
+
+## Scheduled impact-review retention
+
+Optional scheduled impact-review retention uses `api.tenantKeys.existingSecret` to mount the API's versioned tenant-key JSON file and one `api.impactReviews.retention.tenants` entry per tenant schedule. The file uses the [`tenant-api-keys.schema.json`](../../../schemas/tenant-api-keys.schema.json) format; grant each retention token `policy:prepare` only. Store each plaintext token in a separate Kubernetes Secret and list its name in that tenant's schedule. Do not put token values or digests in Helm values or `--set` arguments.
+
+Example protected values:
+
+```yaml
+api:
+  tenantKeys:
+    existingSecret:
+      name: grounded-tenant-api-keys
+      key: tenant-keys.json
+  impactReviews:
+    retention:
+      tenants:
+        - name: tenant-alpha
+          schedule: "0 3 * * *"
+          maxAgeDays: 90
+          batchLimit: 10000
+          maxPagesPerRun: 11
+          tokenSecretName: tenant-alpha-retention-token
+          tokenSecretKey: token
+```
+
+The chart rejects retention schedules when tenant-key-file authentication is absent or combined with OIDC/shared-key authentication. Each CronJob uses UTC scheduling, derives its UTC cutoff from `maxAgeDays`, deletes at most `batchLimit` rows per API request, and stops after `maxPagesPerRun`; if the last page is full, the Job fails because more records may remain. The next scheduled run retries the same cutoff policy idempotently. Set `schedule`, `maxAgeDays` (1–36500), `batchLimit` (1–10000), and `maxPagesPerRun` (1–100) independently per tenant. Use Kubernetes Secret rotation and rollout procedures to rotate the tenant key file and job token together. Legal holds require `policy:retention` and are excluded from retention; placement and release are recorded in append-only audit history.
+
+### Scheduled impact review audit export
+
+Configure `api.impactReviews.auditExport.s3.enabled: true`, require Object Lock, and supply either an existing AWS credentials Secret (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_SESSION_TOKEN`) or a workload identity service account. Add one `api.impactReviews.auditExport.tenants` entry per tenant with a UTC cron `schedule`, the expected API `tenantId`, a tenant-scoped `tokenSecretName` (scope `policy:retention`), and tenant-specific `s3Prefix` such as `s3://audit-bucket/tenant-alpha`. Before each page export, the CLI reads authenticated identity and fails if the token tenant does not match `tenantId`; each immutable page records its tenant ID. The CronJob exports both hold and deletion audit histories into separate prefixes, using content-addressed objects and verifying the bucket's default Object Lock retention and each uploaded object's active retention. Optional `pageLimit` (1–1000) and `maxPagesPerRun` (1–1000) bound each run, with a combined ceiling of one million rows. A full final page fails the Job; because each run starts at offset zero, this signals that the configured page budget needs adjustment or the audit history needs operator reconciliation. Audit page contents are not printed to logs.
+
+This is a repeated offset-based scan of append-only history, not a transactional snapshot or independently monitored audit service. Concurrent event creation can cause overlap between pages; content addressing makes identical page retries safe, and later scheduled scans revisit the history. The API currently limits offsets to one million, so larger audit histories require a future cursor API. Operators must alert on failed Jobs, verify Object Lock retention remains effective for the required period, and reconcile exported pages against the source audit API. For a manual one-off export, use `grounded impact-review-hold-audit` and `grounded impact-review-retention-audit` with `--s3-prefix`.
+
+Validate a downloaded local page with `grounded verify-impact-review-audit page.json --expected-tenant-id tenant-alpha`. Pass the content-addressed `s3://` object URI instead to verify its filename hash, S3 metadata hash, active Object Lock retention, page contents, and tenant ID.
 
 An optional Helm pre-install/pre-upgrade hook can run the idempotent batch migration. Create a separate migration Secret containing the schema-owner URL under `migrationUrlKey`, set `api.batchJobs.database.migration.enabled: true` and `api.batchJobs.database.migration.existingSecretName`, then install or upgrade. The hook passes only the migration role names and migration URL to its short-lived Job; neither the API nor worker receives the schema-owner URL. Leave this disabled when migrations are managed by a separate deployment pipeline.
 
@@ -216,7 +275,7 @@ api:
 The chart mounts the embedding model PVC read-only and configures `GROUNDED_EMBEDDING_MODEL_DIR`. BM25 indexes continue to work without this image or volume. For optional candidate ordering, build the API image with `INSTALL_RETRIEVAL_EXTRA=true`, set `api.rerankerModel.enabled: true`, point `api.rerankerModel.existingClaim` to a read-only model PVC, and configure its mount/model paths. This sets `GROUNDED_RERANKER_MODEL_DIR`; the model loads on CPU and reorders at most 100 retrieved clauses. Both model paths require API memory sized for the model and workload. Dense, hybrid, and reranker evaluation remains a candidate-quality signal and needs reviewed retrieval labels.
 
 - API and dashboard pods use non-root UIDs, read-only root filesystems, dropped capabilities, RuntimeDefault seccomp, no service-account token, resource requests/limits, and HTTP health probes.
-- API uses a Recreate update strategy and one replica to avoid two writers sharing the same policy volume.
+- The API uses a Recreate update strategy with one replica and a zero-unavailable RollingUpdate strategy with multiple replicas; the chart enforces the shared-storage or database-only requirements above.
 - API and dashboard write scratch/configuration data only to bounded memory-backed `emptyDir` mounts. The policy-store lock wait defaults to 5 seconds (`api.policyStoreLockTimeoutSeconds`); API lock timeouts return HTTP 503 with `Retry-After: 1`.
-- The chart exposes staged policy-store restore through `api.policyStoreRestoreDir` and optional scheduled verified backups on a separate PVC and S3-compatible object storage. Remote retention and immutability policies are configured in the storage account. External telemetry, network policies, SAML, and tenant isolation remain required before a multi-tenant or regulated production rollout.
-- The chart does not publish or sign images. Use the repository's container SBOM and vulnerability scan workflow, and add image signing/provenance in the release pipeline before production distribution.
+- The chart exposes staged policy-store restore through `api.policyStoreRestoreDir` and optional scheduled verified backups on a separate PVC and S3-compatible object storage. Remote retention and immutability policies are configured in the storage account. Before production, qualify the CNI-enforced network policy rules, external telemetry, SAML, tenant isolation, and other controls required by the deployment.
+- The chart does not publish images. On a published `v<project-version>` GitHub release, the repository release workflow builds the API and dashboard images, attaches SBOM and maximum-mode provenance attestations, signs each image digest with Cosign keyless signing, and verifies the signature. Pin the resulting immutable digest in Helm values and verify it against the `release-images.yml` GitHub Actions identity before deployment. The image release workflow requires the tagged commit to be on `main` and its CI, CodeQL, and secret-scan runs to pass. This release automation establishes artifact provenance; it does not replace pilot acceptance, production qualification, or an operator's image approval process.

@@ -14,7 +14,6 @@ from grounded.contracts import validate_request
 
 def validate_replay_inputs(
     request: object, *, policy_text: str | None = None, allow_policy: bool = True,
-    allow_clause_ids: bool = True,
 ) -> dict[str, Any]:
     """Validate replay context through the shared request contract."""
     if not isinstance(request, dict):
@@ -22,29 +21,16 @@ def validate_replay_inputs(
     allowed = {"answer", "question", "customer_context", "conversation", "use_tier_a_decomposer"}
     if allow_policy:
         allowed.add("policy")
-    if allow_clause_ids:
-        allowed.add("policy_clause_ids")
     if set(request) - allowed:
         raise ValueError("Replay request has unsupported fields.")
     policy = request.get("policy", policy_text)
     if not isinstance(policy, str) or not policy:
         raise ValueError("Replay request needs a nonempty policy.")
-    policy_clause_ids = request.get("policy_clause_ids")
-    if policy_clause_ids is not None and (
-        not isinstance(policy_clause_ids, list)
-        or any(not isinstance(clause_id, str) or not clause_id.strip() for clause_id in policy_clause_ids)
-        or len(policy_clause_ids) != len(set(policy_clause_ids))
-    ):
-        raise ValueError("Replay policy_clause_ids must be an array of unique nonempty strings.")
-    contract_request = {
-        key: value for key, value in request.items() if key not in {"policy", "policy_clause_ids"}
-    }
+    contract_request = {key: value for key, value in request.items() if key != "policy"}
     contract_request["policy_set"] = policy
     validated = validate_request(contract_request)
     result = validated.model_dump(exclude_none=True)
     result["policy"] = result.pop("policy_set")
-    if policy_clause_ids is not None:
-        result["policy_clause_ids"] = policy_clause_ids
     return result
 
 

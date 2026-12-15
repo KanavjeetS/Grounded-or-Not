@@ -1,4 +1,5 @@
-{{- if .Values.api.persistence.enabled }}
+{{- $databaseOnlyApi := and .Values.api.policyStore.database.enabled .Values.api.impactReviews.database.enabled (not .Values.api.batchJobs.enabled) (not .Values.mcp.enabled) (not .Values.api.backups.enabled) -}}
+{{- if and .Values.api.persistence.enabled (not $databaseOnlyApi) }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

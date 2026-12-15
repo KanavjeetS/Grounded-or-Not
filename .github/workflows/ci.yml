@@ -23,8 +23,8 @@ jobs:
         run: uv run --locked --extra dev --extra server --extra decomposer pip-audit --progress-spinner off --skip-editable
       - name: Lint Python
         run: uv run --locked --extra dev --extra server ruff check .
-      - name: Type-check Python core
-        run: uv run --locked --extra dev --extra server mypy --strict packages/core/grounded
+      - name: Type-check Python packages
+        run: uv run --locked --extra dev --extra server mypy --strict packages/core/grounded apps/mcp_server/grounded_mcp
       - name: Check CLI interface contract
         run: uv run --locked --extra dev --extra server python scripts/generate_cli_contract.py --check
       - name: Check wheel package artifacts
@@ -57,6 +57,12 @@ jobs:
       GROUNDED_BATCH_MIGRATION_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/grounded
       GROUNDED_BATCH_RUNTIME_DATABASE_ROLE: grounded_app
       GROUNDED_BATCH_WORKER_DATABASE_ROLE: grounded_worker
+      GROUNDED_IMPACT_REVIEW_DATABASE_URL: postgresql://grounded_app:app-password@localhost:5432/grounded_impact_reviews
+      GROUNDED_IMPACT_REVIEW_MIGRATION_DATABASE_URL: postgresql://grounded_impact_migrator:impact-migrator-password@localhost:5432/grounded_impact_reviews
+      GROUNDED_IMPACT_REVIEW_RUNTIME_DATABASE_ROLE: grounded_app
+      GROUNDED_POLICY_STORE_DATABASE_URL: postgresql://grounded_policy_runtime:policy-app-password@localhost:5432/grounded_policy
+      GROUNDED_POLICY_STORE_MIGRATION_DATABASE_URL: postgresql://grounded_policy_migrator:policy-migrator-password@localhost:5432/grounded_policy
+      GROUNDED_POLICY_STORE_RUNTIME_DATABASE_ROLE: grounded_policy_runtime
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -73,13 +79,36 @@ jobs:
           with psycopg.connect(os.environ["GROUNDED_BATCH_MIGRATION_DATABASE_URL"], autocommit=True) as db:
               db.execute("CREATE ROLE grounded_app LOGIN PASSWORD 'app-password'")
               db.execute("CREATE ROLE grounded_worker LOGIN NOBYPASSRLS PASSWORD 'worker-password'")
+              db.execute("CREATE ROLE grounded_impact_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD 'impact-migrator-password'")
+              db.execute("CREATE DATABASE grounded_impact_reviews OWNER grounded_impact_migrator")
+              db.execute("REVOKE CONNECT ON DATABASE grounded_impact_reviews FROM PUBLIC")
+              db.execute("GRANT CONNECT ON DATABASE grounded_impact_reviews TO grounded_app")
+              db.execute("CREATE ROLE grounded_policy_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD 'policy-migrator-password'")
+              db.execute("CREATE ROLE grounded_policy_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD 'policy-app-password'")
+              db.execute("CREATE DATABASE grounded_policy OWNER grounded_policy_migrator")
+              db.execute("REVOKE CONNECT ON DATABASE grounded_policy FROM PUBLIC")
+              db.execute("GRANT CONNECT ON DATABASE grounded_policy TO grounded_policy_runtime")
+          with psycopg.connect(os.environ["GROUNDED_IMPACT_REVIEW_MIGRATION_DATABASE_URL"].replace(
+              "grounded_impact_migrator:impact-migrator-password", "postgres:postgres"), autocommit=True) as db:
+              db.execute("ALTER SCHEMA public OWNER TO grounded_impact_migrator")
+          with psycopg.connect(os.environ["GROUNDED_POLICY_STORE_MIGRATION_DATABASE_URL"].replace(
+              "grounded_policy_migrator:policy-migrator-password", "postgres:postgres"), autocommit=True) as db:
+              db.execute("ALTER SCHEMA public OWNER TO grounded_policy_migrator")
           PY
       - name: Apply the PostgreSQL batch schema
         run: uv run --locked --extra server python -m grounded.batch_postgres migrate
       - name: Verify PostgreSQL batch migration is idempotent
         run: uv run --locked --extra server python -m grounded.batch_postgres migrate
-      - name: Verify PostgreSQL row security and durable worker behavior
-        run: uv run --locked --extra dev --extra server pytest -q tests/test_batch_jobs_postgres.py
+      - name: Apply the PostgreSQL impact review schema
+        run: uv run --locked --extra server python -m grounded.impact_store_postgres migrate
+      - name: Verify PostgreSQL impact review migration is idempotent
+        run: uv run --locked --extra server python -m grounded.impact_store_postgres migrate
+      - name: Apply the PostgreSQL policy store schema
+        run: uv run --locked --extra server python -m grounded.policy_store_postgres migrate
+      - name: Verify PostgreSQL policy store migration is idempotent
+        run: uv run --locked --extra server python -m grounded.policy_store_postgres migrate
+      - name: Verify PostgreSQL tenant storage and durable worker behavior
+        run: uv run --locked --extra dev --extra server pytest -q tests/test_batch_jobs_postgres.py tests/test_impact_store_postgres.py tests/test_policy_store_postgres.py
   dashboard:
     runs-on: ubuntu-latest
     defaults:
@@ -123,6 +152,14 @@ jobs:
           echo "$PWD/linux-amd64" >> "$GITHUB_PATH"
       - name: Lint Kubernetes chart
         run: helm lint --strict deploy/helm/grounded-or-not
+      - name: Lint chart-scoped network isolation
+        run: |
+          helm lint --strict deploy/helm/grounded-or-not --set networkPolicy.enabled=true
+          helm lint --strict deploy/helm/grounded-or-not --values deploy/helm/grounded-or-not/examples/network-policy-values.yaml
+          if helm lint --strict deploy/helm/grounded-or-not --set networkPolicy.enabled=true --set-json 'networkPolicy.ingress=[{"typo":"invalid"}]'; then
+            echo "The chart accepted an unknown NetworkPolicy ingress field."
+            exit 1
+          fi
       - name: Render private cluster deployment
         run: helm template grounded deploy/helm/grounded-or-not --namespace grounded --output-dir rendered
       - name: Render durable verification batch storage
@@ -134,6 +171,100 @@ jobs:
           helm template grounded deploy/helm/grounded-or-not --namespace grounded
           --set api.batchJobs.enabled=true
           --set api.batchJobs.database.existingSecret.name=grounded-batch-database
+      - name: Render PostgreSQL-backed impact review storage
+        run: |
+          set -euo pipefail
+          rendered="$(helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.impactReviews.database.enabled=true \
+            --set api.impactReviews.database.existingSecret.name=grounded-impact-review-database \
+            --set api.impactReviews.database.migration.enabled=true \
+            --set api.impactReviews.database.migration.existingSecretName=grounded-impact-review-migration)"
+          grep -Fq 'name: GROUNDED_IMPACT_REVIEW_DATABASE_URL' <<< "$rendered"
+          grep -Fq 'name: GROUNDED_IMPACT_REVIEW_MIGRATION_DATABASE_URL' <<< "$rendered"
+          grep -Fq 'command: ["python", "-m", "grounded.impact_store_postgres", "migrate"]' <<< "$rendered"
+          grep -Fq 'helm.sh/hook: pre-install,pre-upgrade' <<< "$rendered"
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.impactReviews.database.enabled=true; then
+            echo 'PostgreSQL impact review storage must require a runtime Secret.' >&2
+            exit 1
+          fi
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.impactReviews.database.migration.enabled=true \
+            --set api.impactReviews.database.migration.existingSecretName=grounded-impact-review-migration; then
+            echo 'Impact review migration must require PostgreSQL storage and a runtime Secret.' >&2
+            exit 1
+          fi
+      - name: Render tenant-scoped impact review retention schedules
+        run: |
+          set -euo pipefail
+          rendered="$(helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.tenantKeys.existingSecret.name=grounded-tenant-keys \
+            --set api.impactReviews.retention.tenants[0].name=tenant-alpha \
+            --set api.impactReviews.retention.tenants[0].schedule='0 2 * * *' \
+            --set api.impactReviews.retention.tenants[0].tokenSecretName=tenant-alpha-retention-token \
+            --set api.impactReviews.retention.tenants[0].maxAgeDays=90 \
+            --set api.impactReviews.retention.tenants[0].batchLimit=10000 \
+            --set api.impactReviews.retention.tenants[0].maxPagesPerRun=10 \
+            --set api.impactReviews.retention.tenants[1].name=tenant-beta \
+            --set api.impactReviews.retention.tenants[1].schedule='30 2 * * *' \
+            --set api.impactReviews.retention.tenants[1].tokenSecretName=tenant-beta-retention-token)"
+          test "$(grep -c '^kind: CronJob$' <<< "$rendered")" -eq 2
+          grep -Fq 'name: GROUNDED_API_TENANT_KEYS_FILE' <<< "$rendered"
+          grep -Fq 'name: GROUNDED_API_BEARER_TOKEN' <<< "$rendered"
+          grep -Fq 'grounded impact-review-prune' <<< "$rendered"
+          grep -Fq -- '--confirm' <<< "$rendered"
+          grep -Fq 'timeZone: Etc/UTC' <<< "$rendered"
+          grep -Fq 'backoffLimit: 0' <<< "$rendered"
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.tenantKeys.existingSecret.name=grounded-tenant-keys \
+            --set api.impactReviews.retention.tenants[0].name=tenant-alpha \
+            --set api.impactReviews.retention.tenants[0].schedule='0 2 * * *' \
+            --set api.impactReviews.retention.tenants[0].tokenSecretName=tenant-alpha-retention-token \
+            --set api.impactReviews.retention.tenants[0].maxAgeDays=0; then
+            echo 'Scheduled tenant retention must reject nonpositive ages.' >&2
+            exit 1
+          fi
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.impactReviews.retention.tenants[0].name=tenant-alpha \
+            --set api.impactReviews.retention.tenants[0].schedule='0 2 * * *' \
+            --set api.impactReviews.retention.tenants[0].tokenSecretName=tenant-alpha-retention-token; then
+            echo 'Scheduled tenant retention must require tenant-key-file authentication.' >&2
+            exit 1
+          fi
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.tenantKeys.existingSecret.name=grounded-tenant-keys \
+            --set api.existingApiKeySecret.name=grounded-shared-key; then
+            echo 'Tenant-key-file auth must not be combined with the shared API key.' >&2
+            exit 1
+          fi
+      - name: Render tenant-scoped immutable impact review audit exports
+        run: |
+          set -euo pipefail
+          rendered="$(helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.tenantKeys.existingSecret.name=grounded-tenant-keys \
+            --set api.impactReviews.auditExport.s3.enabled=true \
+            --set api.impactReviews.auditExport.s3.existingCredentialsSecret.name=audit-s3-credentials \
+            --set api.impactReviews.auditExport.tenants[0].name=tenant-alpha \
+            --set api.impactReviews.auditExport.tenants[0].tenantId=tenant-alpha \
+            --set api.impactReviews.auditExport.tenants[0].schedule='15 2 * * *' \
+            --set api.impactReviews.auditExport.tenants[0].tokenSecretName=tenant-alpha-retention-token \
+            --set api.impactReviews.auditExport.tenants[0].s3Prefix=s3://audit-bucket/tenant-alpha)"
+          grep -Fq 'app.kubernetes.io/component: impact-review-audit-export' <<< "$rendered"
+          grep -Fq 'grounded impact-review-hold-audit' <<< "$rendered"
+          grep -Fq 'grounded impact-review-retention-audit' <<< "$rendered"
+          grep -Fq -- '--expected-tenant-id' <<< "$rendered"
+          grep -Fq 'GROUNDED_BACKUP_S3_REQUIRE_OBJECT_LOCK' <<< "$rendered"
+          grep -Fq 'timeZone: Etc/UTC' <<< "$rendered"
+          if helm template grounded deploy/helm/grounded-or-not --namespace grounded \
+            --set api.tenantKeys.existingSecret.name=grounded-tenant-keys \
+            --set api.impactReviews.auditExport.tenants[0].name=tenant-alpha \
+            --set api.impactReviews.auditExport.tenants[0].tenantId=tenant-alpha \
+            --set api.impactReviews.auditExport.tenants[0].schedule='15 2 * * *' \
+            --set api.impactReviews.auditExport.tenants[0].tokenSecretName=tenant-alpha-retention-token \
+            --set api.impactReviews.auditExport.tenants[0].s3Prefix=s3://audit-bucket/tenant-alpha; then
+            echo 'Scheduled audit export must require Object Lock enabled.' >&2
+            exit 1
+          fi
       - name: Render external verification batch workers
         run: |
           set -euo pipefail
