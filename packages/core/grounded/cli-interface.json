@@ -3704,7 +3704,7 @@
     },
     {
       "name": "install-publication",
-      "help": "Verify and install a signed publication into local immutable history.",
+      "help": "Verify and install a signed publication into local or API policy history.",
       "parameters": [
         {
           "name": "artifact",
@@ -3761,7 +3761,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Local publication store directory.",
           "constraints": {
@@ -3774,16 +3774,45 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
+          "default": null
+        },
+        {
+          "name": "idempotency_key",
+          "kind": "option",
+          "flags": [
+            "--idempotency-key"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Reuse this key when retrying the same install.",
+          "default": null
         }
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
       "name": "activate-publication",
-      "help": "Activate a verified prior publication to roll a local store back.",
+      "help": "Activate a verified prior publication in local or API policy history.",
       "parameters": [
         {
           "name": "publication_hash",
@@ -3831,7 +3860,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -3844,16 +3873,45 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
+          "default": null
+        },
+        {
+          "name": "idempotency_key",
+          "kind": "option",
+          "flags": [
+            "--idempotency-key"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Reuse this key when retrying the same activation.",
+          "default": null
         }
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
       "name": "inspect-policy-store",
-      "help": "Verify local policy history and report its active publication.",
+      "help": "Verify policy history and report its active publication.",
       "parameters": [
         {
           "name": "keyring",
@@ -3887,7 +3945,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -3899,17 +3957,32 @@
               "writable": false
             }
           },
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
           "default": null
         }
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
       "name": "backup-policy-store",
-      "help": "Verify and export the complete local publication archive and event ledger.",
+      "help": "Verify and export a local or API publication archive and event ledger.",
       "parameters": [
         {
           "name": "keyring",
@@ -3943,7 +4016,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -3955,6 +4028,20 @@
               "writable": false
             }
           },
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
           "default": null
         },
         {
@@ -3997,7 +4084,8 @@
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
@@ -4036,7 +4124,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -4048,6 +4136,20 @@
               "writable": false
             }
           },
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
           "default": null
         },
         {
@@ -4104,12 +4206,13 @@
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
       "name": "verify-policy-store-anchor",
-      "help": "Verify an externally retained daily ledger checkpoint against local history.",
+      "help": "Verify an externally retained daily ledger checkpoint against policy history.",
       "parameters": [
         {
           "name": "anchor",
@@ -4157,7 +4260,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -4170,16 +4273,31 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
+          "default": null
         }
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
       "name": "restore-policy-store",
-      "help": "Restore a verified backup atomically into a new local policy store.",
+      "help": "Restore a verified backup locally or stage it through the tenant API.",
       "parameters": [
         {
           "name": "backup",
@@ -4227,7 +4345,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "New destination directory; it must not exist.",
           "constraints": {
@@ -4240,11 +4358,40 @@
             }
           },
           "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
+          "default": null
+        },
+        {
+          "name": "idempotency_key",
+          "kind": "option",
+          "flags": [
+            "--idempotency-key"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Reuse this key when retrying the same restore.",
+          "default": null
         }
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
@@ -4330,7 +4477,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -4342,6 +4489,20 @@
               "writable": false
             }
           },
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
           "default": null
         },
         {
@@ -4361,7 +4522,8 @@
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
@@ -4446,7 +4608,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -4458,6 +4620,20 @@
               "writable": false
             }
           },
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
           "default": null
         },
         {
@@ -4500,7 +4676,8 @@
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {
@@ -4562,7 +4739,7 @@
           "python_types": [
             "path"
           ],
-          "required": true,
+          "required": false,
           "multiple": false,
           "help": "Existing local publication store.",
           "constraints": {
@@ -4574,6 +4751,20 @@
               "writable": false
             }
           },
+          "default": null
+        },
+        {
+          "name": "base_url",
+          "kind": "option",
+          "flags": [
+            "--base-url"
+          ],
+          "python_types": [
+            "string"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Authenticated API URL for a tenant policy store.",
           "default": null
         },
         {
@@ -4616,7 +4807,8 @@
       ],
       "exit_codes": {
         "success": 0,
-        "invalid_input": 2
+        "invalid_input": 2,
+        "runtime_failure": 3
       }
     },
     {

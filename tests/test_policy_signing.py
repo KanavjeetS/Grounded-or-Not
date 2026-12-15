@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from grounded.api import app
+import grounded.cli as cli_module
 from grounded.cli import app as cli_app
 from grounded.policy import compile_text_policies
 from grounded.policy_signing import approval_message, canonical_bundle_bytes, create_publication, prepare_approval, verify_publication
@@ -946,6 +947,85 @@ def test_policy_store_cli_installs_and_inspects_publication(signed_policy_case, 
     ])
     assert resolved.exit_code == 0, resolved.output
     assert json.loads(resolved.output)["publication"]["publication_hash"] == artifact["publication_hash"]
+
+
+def test_policy_store_cli_routes_history_operations_to_authenticated_api(monkeypatch, tmp_path):
+    keyring_path = tmp_path / "keyring.json"
+    publication_path = tmp_path / "publication.json"
+    anchor_input_path = tmp_path / "anchor-input.json"
+    backup_input_path = tmp_path / "backup-input.json"
+    claim_path = tmp_path / "claim.json"
+    registry_path = tmp_path / "registry.json"
+    answer_path = tmp_path / "answer.txt"
+    keyring_path.write_text(json.dumps({"reviewers": {}}), encoding="utf-8")
+    publication_path.write_text(json.dumps({"publication_hash": "sha256:" + "a" * 64}), encoding="utf-8")
+    anchor = {"schema_version": "0.1", "anchor_hash": "sha256:" + "b" * 64,
+              "event_count": 0, "event_hash": "sha256:" + "c" * 64, "anchor_date": "2026-12-14"}
+    backup = {"schema_version": "0.1", "backup_hash": "sha256:" + "d" * 64,
+              "events": [], "publications": []}
+    anchor_input_path.write_text(json.dumps(anchor), encoding="utf-8")
+    backup_input_path.write_text(json.dumps(backup), encoding="utf-8")
+    claim_path.write_text(json.dumps({"claim": "Refunds are available."}), encoding="utf-8")
+    registry_path.write_text(json.dumps({"schema_version": "0.1", "facts": []}), encoding="utf-8")
+    answer_path.write_text("Refunds are available.\n", encoding="utf-8")
+
+    class RemotePolicyClient:
+        calls = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def __getattr__(self, name):
+            def invoke(*args, **kwargs):
+                self.calls.append((name, args, kwargs))
+                if name == "backup_policy_store":
+                    return backup
+                if name == "create_policy_store_anchor":
+                    return anchor
+                return {"operation": name}
+            return invoke
+
+    monkeypatch.delenv("GROUNDED_API_URL", raising=False)
+    monkeypatch.setattr(cli_module, "_batch_client", lambda url: RemotePolicyClient())
+    runner = CliRunner()
+    base = ["--keyring", str(keyring_path), "--base-url", "https://grounded.example/"]
+    commands = [
+        ["install-publication", str(publication_path), *base, "--idempotency-key", "install-1"],
+        ["activate-publication", "sha256:" + "a" * 64, *base, "--idempotency-key", "activate-1"],
+        ["inspect-policy-store", *base],
+        ["backup-policy-store", *base, "--out", str(tmp_path / "backup-output.json")],
+        ["anchor-policy-store", *base, "--date", "2026-12-14", "--out", str(tmp_path / "anchor-output.json")],
+        ["verify-policy-store-anchor", str(anchor_input_path), *base],
+        ["restore-policy-store", str(backup_input_path), *base, "--idempotency-key", "restore-1"],
+        ["resolve-publication", *base, "--at", "2026-12-14T12:00:00Z"],
+        ["diagnose-published-claim", "--claim", str(claim_path), "--registry", str(registry_path),
+         *base, "--at", "2026-12-14T12:00:00Z"],
+        ["diagnose-published-phrase", "--answer", str(answer_path), *base, "--at", "2026-12-14T12:00:00Z"],
+    ]
+    for command in commands:
+        result = runner.invoke(cli_app, command)
+        assert result.exit_code == 0, f"{command[0]}: {result.output}"
+
+    assert [name for name, _, _ in RemotePolicyClient.calls] == [
+        "install_policy_publication", "activate_policy_publication", "inspect_policy_store",
+        "backup_policy_store", "create_policy_store_anchor", "verify_policy_store_anchor",
+        "restore_policy_store", "resolve_policy_publication", "diagnose_published_claim",
+        "diagnose_published_phrase",
+    ]
+    assert RemotePolicyClient.calls[0][2]["idempotency_key"] == "install-1"
+    assert RemotePolicyClient.calls[6][2]["idempotency_key"] == "restore-1"
+
+    class UnavailablePolicyClient(RemotePolicyClient):
+        def inspect_policy_store(self, *_):
+            raise cli_module.GroundedTransportError("service unavailable")
+
+    monkeypatch.setattr(cli_module, "_batch_client", lambda url: UnavailablePolicyClient())
+    failed = runner.invoke(cli_app, ["inspect-policy-store", *base])
+    assert failed.exit_code == 3
+    assert "service unavailable" in failed.output
 
 
 def test_policy_store_api_uses_only_configured_absolute_directory(signed_policy_case, tmp_path, monkeypatch):

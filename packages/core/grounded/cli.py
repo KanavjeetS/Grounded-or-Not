@@ -96,6 +96,41 @@ def _batch_output(operation: Any) -> None:
         typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 
+def _policy_store_target(store: Path | None, base_url: str | None) -> bool:
+    """Require one policy-history target and return whether it is the remote API."""
+    if (store is None) == (base_url is None):
+        raise typer.BadParameter("provide exactly one of --store or --base-url")
+    return base_url is not None
+
+
+def _policy_store_path(store: Path | None) -> Path:
+    if store is None:
+        raise typer.BadParameter("--store is required for local policy-history mode")
+    return store
+
+
+def _policy_api_url(base_url: str | None) -> str:
+    if base_url is None:
+        raise typer.BadParameter("--base-url is required for API policy-history mode")
+    return base_url
+
+
+def _policy_api_request(base_url: str, operation: Any) -> Any:
+    """Run one authenticated policy-history operation and map failures to CLI exits."""
+    try:
+        with _batch_client(base_url) as client:
+            return operation(client)
+    except GroundedAPIError as error:
+        typer.echo(f"Policy API request failed: {error}", err=True)
+        raise typer.Exit(2 if error.status_code in {400, 409, 422} else 3) from error
+    except (GroundedProtocolError, GroundedTransportError, OSError) as error:
+        typer.echo(f"Policy API request failed: {error}", err=True)
+        raise typer.Exit(3) from error
+    except (ValueError, TypeError) as error:
+        typer.echo(f"Invalid policy API request: {error}", err=True)
+        raise typer.Exit(2) from error
+
+
 @app.command("batch-submit")
 def submit_batch(
     path: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True),
@@ -1287,11 +1322,26 @@ def verify_policy_proof(
 def install_stored_publication(
     artifact: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
-    store: Path = typer.Option(..., "--store", file_okay=False, help="Local publication store directory."),
+    store: Path | None = typer.Option(None, "--store", file_okay=False, help="Local publication store directory."),
+    base_url: str | None = typer.Option(None, "--base-url", envvar="GROUNDED_API_URL", help="Authenticated API URL for a tenant policy store."),
+    idempotency_key: str | None = typer.Option(None, "--idempotency-key", help="Reuse this key when retrying the same install."),
 ) -> None:
-    """Verify and install a signed publication into local immutable history."""
+    """Verify and install a signed publication into local or API policy history."""
+    remote = _policy_store_target(store, base_url)
+    if remote:
+        assert base_url is not None
+    else:
+        assert store is not None
     try:
-        result = install_publication(store, _read_json(artifact), _read_json(keyring))
+        publication, trusted_keys = _read_json(artifact), _read_json(keyring)
+        if remote:
+            result = _policy_api_request(_policy_api_url(base_url), lambda client: client.install_policy_publication(
+                publication, trusted_keys, idempotency_key=idempotency_key,
+            ))
+        else:
+            result = install_publication(_policy_store_path(store), publication, trusted_keys)
+    except typer.Exit:
+        raise
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to install policy publication: {error}", err=True)
         raise typer.Exit(2) from error
@@ -1302,11 +1352,26 @@ def install_stored_publication(
 def activate_stored_publication(
     publication_hash: str = typer.Argument(...),
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
-    store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    store: Path | None = typer.Option(None, "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    base_url: str | None = typer.Option(None, "--base-url", envvar="GROUNDED_API_URL", help="Authenticated API URL for a tenant policy store."),
+    idempotency_key: str | None = typer.Option(None, "--idempotency-key", help="Reuse this key when retrying the same activation."),
 ) -> None:
-    """Activate a verified prior publication to roll a local store back."""
+    """Activate a verified prior publication in local or API policy history."""
+    remote = _policy_store_target(store, base_url)
+    if remote:
+        assert base_url is not None
+    else:
+        assert store is not None
     try:
-        result = activate_publication(store, publication_hash, _read_json(keyring))
+        trusted_keys = _read_json(keyring)
+        if remote:
+            result = _policy_api_request(_policy_api_url(base_url), lambda client: client.activate_policy_publication(
+                publication_hash, trusted_keys, idempotency_key=idempotency_key,
+            ))
+        else:
+            result = activate_publication(_policy_store_path(store), publication_hash, trusted_keys)
+    except typer.Exit:
+        raise
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to activate stored publication: {error}", err=True)
         raise typer.Exit(2) from error
@@ -1316,11 +1381,21 @@ def activate_stored_publication(
 @app.command("inspect-policy-store")
 def inspect_stored_policies(
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
-    store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    store: Path | None = typer.Option(None, "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    base_url: str | None = typer.Option(None, "--base-url", envvar="GROUNDED_API_URL", help="Authenticated API URL for a tenant policy store."),
 ) -> None:
-    """Verify local policy history and report its active publication."""
+    """Verify policy history and report its active publication."""
+    remote = _policy_store_target(store, base_url)
+    if remote:
+        assert base_url is not None
+    else:
+        assert store is not None
     try:
-        result = inspect_policy_store(store, _read_json(keyring))
+        trusted_keys = _read_json(keyring)
+        result = (_policy_api_request(_policy_api_url(base_url), lambda client: client.inspect_policy_store(trusted_keys))
+                  if remote else inspect_policy_store(_policy_store_path(store), trusted_keys))
+    except typer.Exit:
+        raise
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to verify policy store: {error}", err=True)
         raise typer.Exit(2) from error
@@ -1330,16 +1405,26 @@ def inspect_stored_policies(
 @app.command("backup-policy-store")
 def backup_stored_policies(
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
-    store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    store: Path | None = typer.Option(None, "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    base_url: str | None = typer.Option(None, "--base-url", envvar="GROUNDED_API_URL", help="Authenticated API URL for a tenant policy store."),
     out: Path = typer.Option(..., "--out", help="New content-hashed backup file path."),
     s3_uri: str | None = typer.Option(None, "--s3-uri", help="Optional S3 prefix for an immutable off-cluster copy (s3://bucket/prefix/)."),
 ) -> None:
-    """Verify and export the complete local publication archive and event ledger."""
+    """Verify and export a local or API publication archive and event ledger."""
+    remote = _policy_store_target(store, base_url)
+    if remote:
+        assert base_url is not None
+    else:
+        assert store is not None
     try:
-        backup = export_policy_store(store, _read_json(keyring))
+        trusted_keys = _read_json(keyring)
+        backup = (_policy_api_request(_policy_api_url(base_url), lambda client: client.backup_policy_store(trusted_keys))
+                  if remote else export_policy_store(_policy_store_path(store), trusted_keys))
         payload = (json.dumps(backup, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         create_new_file_atomic(out, payload)
         remote_uri = upload_policy_backup(s3_uri, backup, payload) if s3_uri else None
+    except typer.Exit:
+        raise
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to back up policy store: {error}", err=True)
         raise typer.Exit(2) from error
@@ -1352,17 +1437,26 @@ def backup_stored_policies(
 @app.command("anchor-policy-store")
 def anchor_stored_policy_ledger(
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
-    store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    store: Path | None = typer.Option(None, "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    base_url: str | None = typer.Option(None, "--base-url", envvar="GROUNDED_API_URL", help="Authenticated API URL for a tenant policy store."),
     anchor_date: str = typer.Option(..., "--date", help="UTC day to checkpoint in YYYY-MM-DD format."),
     out: Path = typer.Option(..., "--out", help="New path for the daily anchor artifact."),
     s3_uri: str | None = typer.Option(None, "--s3-uri", help="Optional S3-compatible prefix for an immutable off-cluster copy (s3://bucket/prefix/)."),
 ) -> None:
     """Write a verified daily ledger checkpoint for external write-once storage."""
+    remote = _policy_store_target(store, base_url)
+    if remote:
+        assert base_url is not None
+    else:
+        assert store is not None
     try:
         parsed_date = date.fromisoformat(anchor_date)
         if parsed_date.isoformat() != anchor_date:
             raise ValueError("--date must use canonical YYYY-MM-DD format.")
-        anchor = create_policy_store_anchor(store, parsed_date, _read_json(keyring))
+        trusted_keys = _read_json(keyring)
+        anchor = (_policy_api_request(_policy_api_url(base_url), lambda client: client.create_policy_store_anchor(
+            anchor_date, trusted_keys,
+        )) if remote else create_policy_store_anchor(_policy_store_path(store), parsed_date, trusted_keys))
         payload = (json.dumps(anchor, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         if os.path.lexists(out):
             if out.is_symlink() or not out.is_file() or out.read_bytes() != payload:
@@ -1370,6 +1464,8 @@ def anchor_stored_policy_ledger(
         else:
             create_new_file_atomic(out, payload)
         remote_uri = upload_policy_anchor(s3_uri, anchor, payload) if s3_uri else None
+    except typer.Exit:
+        raise
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to create policy store anchor: {error}", err=True)
         raise typer.Exit(2) from error
@@ -1382,14 +1478,25 @@ def anchor_stored_policy_ledger(
 def verify_stored_policy_anchor(
     anchor: str = typer.Argument(..., help="Local anchor JSON file or exact s3://bucket/key object."),
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
-    store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    store: Path | None = typer.Option(None, "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    base_url: str | None = typer.Option(None, "--base-url", envvar="GROUNDED_API_URL", help="Authenticated API URL for a tenant policy store."),
 ) -> None:
-    """Verify an externally retained daily ledger checkpoint against local history."""
+    """Verify an externally retained daily ledger checkpoint against policy history."""
+    remote = _policy_store_target(store, base_url)
+    if remote:
+        assert base_url is not None
+    else:
+        assert store is not None
     try:
         anchor_data = load_json(download_policy_backup(
             anchor, max_bytes=65_536, label="Policy store anchor",
         )) if anchor.startswith("s3://") else _read_json(Path(anchor))
-        result = verify_policy_store_anchor(store, anchor_data, _read_json(keyring))
+        trusted_keys = _read_json(keyring)
+        result = (_policy_api_request(_policy_api_url(base_url), lambda client: client.verify_policy_store_anchor(
+            anchor_data, trusted_keys,
+        )) if remote else verify_policy_store_anchor(_policy_store_path(store), anchor_data, trusted_keys))
+    except typer.Exit:
+        raise
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to verify policy store anchor: {error}", err=True)
         raise typer.Exit(2) from error
@@ -1400,15 +1507,27 @@ def verify_stored_policy_anchor(
 def restore_stored_policies(
     backup: str = typer.Argument(..., help="Local backup JSON file or s3://bucket/key object."),
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
-    store: Path = typer.Option(..., "--store", file_okay=False, help="New destination directory; it must not exist."),
+    store: Path | None = typer.Option(None, "--store", file_okay=False, help="New destination directory; it must not exist."),
+    base_url: str | None = typer.Option(None, "--base-url", envvar="GROUNDED_API_URL", help="Authenticated API URL for a tenant policy store."),
+    idempotency_key: str | None = typer.Option(None, "--idempotency-key", help="Reuse this key when retrying the same restore."),
 ) -> None:
-    """Restore a verified backup atomically into a new local policy store."""
+    """Restore a verified backup locally or stage it through the tenant API."""
+    remote = _policy_store_target(store, base_url)
+    if remote:
+        assert base_url is not None
+    else:
+        assert store is not None
     try:
         if backup.startswith("s3://"):
             backup_data = load_json(download_policy_backup(backup))
         else:
             backup_data = _read_json(Path(backup))
-        result = restore_policy_store(store, backup_data, _read_json(keyring))
+        trusted_keys = _read_json(keyring)
+        result = (_policy_api_request(_policy_api_url(base_url), lambda client: client.restore_policy_store(
+            backup_data, trusted_keys, idempotency_key=idempotency_key,
+        )) if remote else restore_policy_store(_policy_store_path(store), backup_data, trusted_keys))
+    except typer.Exit:
+        raise
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to restore policy store: {error}", err=True)
         raise typer.Exit(2) from error
@@ -1436,12 +1555,22 @@ def verify_stored_policy_backup(
 @app.command("resolve-publication")
 def resolve_stored_publication(
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
-    store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    store: Path | None = typer.Option(None, "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    base_url: str | None = typer.Option(None, "--base-url", envvar="GROUNDED_API_URL", help="Authenticated API URL for a tenant policy store."),
     at: str = typer.Option(..., "--at", help="ISO-8601 UTC activation timestamp, such as 2026-12-10T12:00:00Z."),
 ) -> None:
     """Resolve and return the signed policy publication active at a UTC instant."""
+    remote = _policy_store_target(store, base_url)
+    if remote:
+        assert base_url is not None
+    else:
+        assert store is not None
     try:
-        result = resolve_publication_at(store, at, _read_json(keyring))
+        trusted_keys = _read_json(keyring)
+        result = (_policy_api_request(_policy_api_url(base_url), lambda client: client.resolve_policy_publication(at, trusted_keys))
+                  if remote else resolve_publication_at(_policy_store_path(store), at, trusted_keys))
+    except typer.Exit:
+        raise
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to resolve historical policy publication: {error}", err=True)
         raise typer.Exit(2) from error
@@ -1453,14 +1582,28 @@ def diagnose_claim_against_stored_policy(
     claim: Path = typer.Option(..., "--claim", exists=True, dir_okay=False, readable=True),
     registry: Path = typer.Option(..., "--registry", exists=True, dir_okay=False, readable=True),
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
-    store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    store: Path | None = typer.Option(None, "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    base_url: str | None = typer.Option(None, "--base-url", envvar="GROUNDED_API_URL", help="Authenticated API URL for a tenant policy store."),
     at: str = typer.Option(..., "--at", help="ISO-8601 UTC instant for policy activation and evaluation."),
     context: Path = typer.Option(None, "--context", exists=True, dir_okay=False, readable=True),
 ) -> None:
     """Diagnose a structured claim against the signed publication active at a time."""
+    remote = _policy_store_target(store, base_url)
+    if remote:
+        assert base_url is not None
+    else:
+        assert store is not None
     try:
-        result = diagnose_published_claim_at(store, at, _read_json(keyring), _read_json(claim),
-                                            _read_json(registry), _read_json(context) if context else {})
+        trusted_keys = _read_json(keyring)
+        claim_data, registry_data = _read_json(claim), _read_json(registry)
+        customer_context = _read_json(context) if context else {}
+        result = (_policy_api_request(_policy_api_url(base_url), lambda client: client.diagnose_published_claim(
+            at, trusted_keys, claim_data, registry_data, customer_context=customer_context,
+        )) if remote else diagnose_published_claim_at(
+            _policy_store_path(store), at, trusted_keys, claim_data, registry_data, customer_context,
+        ))
+    except typer.Exit:
+        raise
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to diagnose claim against historical policy: {error}", err=True)
         raise typer.Exit(2) from error
@@ -1472,16 +1615,28 @@ def diagnose_phrase_against_stored_policy(
     answer: Path = typer.Option(..., "--answer", exists=True, dir_okay=False, readable=True,
                                 help="Complete single-claim answer text to match exactly."),
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
-    store: Path = typer.Option(..., "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    store: Path | None = typer.Option(None, "--store", file_okay=False, exists=True, help="Existing local publication store."),
+    base_url: str | None = typer.Option(None, "--base-url", envvar="GROUNDED_API_URL", help="Authenticated API URL for a tenant policy store."),
     at: str = typer.Option(..., "--at", help="ISO-8601 UTC instant for policy activation and evaluation."),
     context: Path = typer.Option(None, "--context", exists=True, dir_okay=False, readable=True),
 ) -> None:
     """Diagnose an exactly bound phrase against the signed publication active at a time."""
+    remote = _policy_store_target(store, base_url)
+    if remote:
+        assert base_url is not None
+    else:
+        assert store is not None
     try:
-        result = diagnose_published_phrase_at(
-            store, at, _read_json(keyring), answer.read_bytes().decode("utf-8"),
-            _read_json(context) if context else {},
-        )
+        trusted_keys = _read_json(keyring)
+        answer_text = answer.read_bytes().decode("utf-8")
+        customer_context = _read_json(context) if context else {}
+        result = (_policy_api_request(_policy_api_url(base_url), lambda client: client.diagnose_published_phrase(
+            at, trusted_keys, answer_text, customer_context=customer_context,
+        )) if remote else diagnose_published_phrase_at(
+            _policy_store_path(store), at, trusted_keys, answer_text, customer_context,
+        ))
+    except typer.Exit:
+        raise
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError, LockTimeout) as error:
         typer.echo(f"Unable to diagnose phrase against historical policy: {error}", err=True)
         raise typer.Exit(2) from error
