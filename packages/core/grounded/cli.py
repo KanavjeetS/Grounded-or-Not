@@ -13,6 +13,7 @@ import tempfile
 from typing import Any, Literal
 
 from filelock import Timeout as LockTimeout
+from click.core import ParameterSource
 import typer
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
@@ -96,8 +97,10 @@ def _batch_output(operation: Any) -> None:
         typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 
-def _policy_store_target(store: Path | None, base_url: str | None) -> bool:
-    """Require one policy-history target and return whether it is the remote API."""
+def _policy_store_target(ctx: typer.Context, store: Path | None, base_url: str | None) -> bool:
+    """Resolve an explicit target, letting --store override only the shared URL default."""
+    if store is not None and ctx.get_parameter_source("base_url") is ParameterSource.ENVIRONMENT:
+        return False
     if (store is None) == (base_url is None):
         raise typer.BadParameter("provide exactly one of --store or --base-url")
     return base_url is not None
@@ -1320,6 +1323,7 @@ def verify_policy_proof(
 
 @app.command("install-publication")
 def install_stored_publication(
+    ctx: typer.Context,
     artifact: Path = typer.Argument(exists=True, dir_okay=False, readable=True),
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
     store: Path | None = typer.Option(None, "--store", file_okay=False, help="Local publication store directory."),
@@ -1327,7 +1331,7 @@ def install_stored_publication(
     idempotency_key: str | None = typer.Option(None, "--idempotency-key", help="Reuse this key when retrying the same install."),
 ) -> None:
     """Verify and install a signed publication into local or API policy history."""
-    remote = _policy_store_target(store, base_url)
+    remote = _policy_store_target(ctx, store, base_url)
     if remote:
         assert base_url is not None
     else:
@@ -1350,6 +1354,7 @@ def install_stored_publication(
 
 @app.command("activate-publication")
 def activate_stored_publication(
+    ctx: typer.Context,
     publication_hash: str = typer.Argument(...),
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
     store: Path | None = typer.Option(None, "--store", file_okay=False, exists=True, help="Existing local publication store."),
@@ -1357,7 +1362,7 @@ def activate_stored_publication(
     idempotency_key: str | None = typer.Option(None, "--idempotency-key", help="Reuse this key when retrying the same activation."),
 ) -> None:
     """Activate a verified prior publication in local or API policy history."""
-    remote = _policy_store_target(store, base_url)
+    remote = _policy_store_target(ctx, store, base_url)
     if remote:
         assert base_url is not None
     else:
@@ -1380,12 +1385,13 @@ def activate_stored_publication(
 
 @app.command("inspect-policy-store")
 def inspect_stored_policies(
+    ctx: typer.Context,
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
     store: Path | None = typer.Option(None, "--store", file_okay=False, exists=True, help="Existing local publication store."),
     base_url: str | None = typer.Option(None, "--base-url", envvar="GROUNDED_API_URL", help="Authenticated API URL for a tenant policy store."),
 ) -> None:
     """Verify policy history and report its active publication."""
-    remote = _policy_store_target(store, base_url)
+    remote = _policy_store_target(ctx, store, base_url)
     if remote:
         assert base_url is not None
     else:
@@ -1404,6 +1410,7 @@ def inspect_stored_policies(
 
 @app.command("backup-policy-store")
 def backup_stored_policies(
+    ctx: typer.Context,
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
     store: Path | None = typer.Option(None, "--store", file_okay=False, exists=True, help="Existing local publication store."),
     base_url: str | None = typer.Option(None, "--base-url", envvar="GROUNDED_API_URL", help="Authenticated API URL for a tenant policy store."),
@@ -1411,7 +1418,7 @@ def backup_stored_policies(
     s3_uri: str | None = typer.Option(None, "--s3-uri", help="Optional S3 prefix for an immutable off-cluster copy (s3://bucket/prefix/)."),
 ) -> None:
     """Verify and export a local or API publication archive and event ledger."""
-    remote = _policy_store_target(store, base_url)
+    remote = _policy_store_target(ctx, store, base_url)
     if remote:
         assert base_url is not None
     else:
@@ -1436,6 +1443,7 @@ def backup_stored_policies(
 
 @app.command("anchor-policy-store")
 def anchor_stored_policy_ledger(
+    ctx: typer.Context,
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
     store: Path | None = typer.Option(None, "--store", file_okay=False, exists=True, help="Existing local publication store."),
     base_url: str | None = typer.Option(None, "--base-url", envvar="GROUNDED_API_URL", help="Authenticated API URL for a tenant policy store."),
@@ -1444,7 +1452,7 @@ def anchor_stored_policy_ledger(
     s3_uri: str | None = typer.Option(None, "--s3-uri", help="Optional S3-compatible prefix for an immutable off-cluster copy (s3://bucket/prefix/)."),
 ) -> None:
     """Write a verified daily ledger checkpoint for external write-once storage."""
-    remote = _policy_store_target(store, base_url)
+    remote = _policy_store_target(ctx, store, base_url)
     if remote:
         assert base_url is not None
     else:
@@ -1476,13 +1484,14 @@ def anchor_stored_policy_ledger(
 
 @app.command("verify-policy-store-anchor")
 def verify_stored_policy_anchor(
+    ctx: typer.Context,
     anchor: str = typer.Argument(..., help="Local anchor JSON file or exact s3://bucket/key object."),
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
     store: Path | None = typer.Option(None, "--store", file_okay=False, exists=True, help="Existing local publication store."),
     base_url: str | None = typer.Option(None, "--base-url", envvar="GROUNDED_API_URL", help="Authenticated API URL for a tenant policy store."),
 ) -> None:
     """Verify an externally retained daily ledger checkpoint against policy history."""
-    remote = _policy_store_target(store, base_url)
+    remote = _policy_store_target(ctx, store, base_url)
     if remote:
         assert base_url is not None
     else:
@@ -1505,6 +1514,7 @@ def verify_stored_policy_anchor(
 
 @app.command("restore-policy-store")
 def restore_stored_policies(
+    ctx: typer.Context,
     backup: str = typer.Argument(..., help="Local backup JSON file or s3://bucket/key object."),
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
     store: Path | None = typer.Option(None, "--store", file_okay=False, help="New destination directory; it must not exist."),
@@ -1512,7 +1522,7 @@ def restore_stored_policies(
     idempotency_key: str | None = typer.Option(None, "--idempotency-key", help="Reuse this key when retrying the same restore."),
 ) -> None:
     """Restore a verified backup locally or stage it through the tenant API."""
-    remote = _policy_store_target(store, base_url)
+    remote = _policy_store_target(ctx, store, base_url)
     if remote:
         assert base_url is not None
     else:
@@ -1554,13 +1564,14 @@ def verify_stored_policy_backup(
 
 @app.command("resolve-publication")
 def resolve_stored_publication(
+    ctx: typer.Context,
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
     store: Path | None = typer.Option(None, "--store", file_okay=False, exists=True, help="Existing local publication store."),
     base_url: str | None = typer.Option(None, "--base-url", envvar="GROUNDED_API_URL", help="Authenticated API URL for a tenant policy store."),
     at: str = typer.Option(..., "--at", help="ISO-8601 UTC activation timestamp, such as 2026-12-10T12:00:00Z."),
 ) -> None:
     """Resolve and return the signed policy publication active at a UTC instant."""
-    remote = _policy_store_target(store, base_url)
+    remote = _policy_store_target(ctx, store, base_url)
     if remote:
         assert base_url is not None
     else:
@@ -1579,6 +1590,7 @@ def resolve_stored_publication(
 
 @app.command("diagnose-published-claim")
 def diagnose_claim_against_stored_policy(
+    ctx: typer.Context,
     claim: Path = typer.Option(..., "--claim", exists=True, dir_okay=False, readable=True),
     registry: Path = typer.Option(..., "--registry", exists=True, dir_okay=False, readable=True),
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
@@ -1588,7 +1600,7 @@ def diagnose_claim_against_stored_policy(
     context: Path = typer.Option(None, "--context", exists=True, dir_okay=False, readable=True),
 ) -> None:
     """Diagnose a structured claim against the signed publication active at a time."""
-    remote = _policy_store_target(store, base_url)
+    remote = _policy_store_target(ctx, store, base_url)
     if remote:
         assert base_url is not None
     else:
@@ -1612,6 +1624,7 @@ def diagnose_claim_against_stored_policy(
 
 @app.command("diagnose-published-phrase")
 def diagnose_phrase_against_stored_policy(
+    ctx: typer.Context,
     answer: Path = typer.Option(..., "--answer", exists=True, dir_okay=False, readable=True,
                                 help="Complete single-claim answer text to match exactly."),
     keyring: Path = typer.Option(..., "--keyring", exists=True, dir_okay=False, readable=True),
@@ -1621,7 +1634,7 @@ def diagnose_phrase_against_stored_policy(
     context: Path = typer.Option(None, "--context", exists=True, dir_okay=False, readable=True),
 ) -> None:
     """Diagnose an exactly bound phrase against the signed publication active at a time."""
-    remote = _policy_store_target(store, base_url)
+    remote = _policy_store_target(ctx, store, base_url)
     if remote:
         assert base_url is not None
     else:

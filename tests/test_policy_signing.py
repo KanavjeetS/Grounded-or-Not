@@ -920,12 +920,13 @@ def test_published_claim_diagnostic_uses_verified_historical_policy(signed_polic
     assert json.loads(cli_result.output)["claim_diagnostic"]["diagnostic_verdict"] == "SUPPORTED"
 
 
-def test_policy_store_cli_installs_and_inspects_publication(signed_policy_case, tmp_path):
+def test_policy_store_cli_installs_and_inspects_publication(signed_policy_case, tmp_path, monkeypatch):
     snapshot, rule_set, keyring, approvals, _ = signed_policy_case
     artifact = create_publication(snapshot, rule_set, approvals, keyring)
     artifact_path = tmp_path / "publication.json"
     keyring_path = tmp_path / "keyring.json"
     store_path = tmp_path / "store"
+    monkeypatch.setenv("GROUNDED_API_URL", "https://unused.example/")
     artifact_path.write_text(json.dumps(artifact), encoding="utf-8")
     keyring_path.write_text(json.dumps(keyring), encoding="utf-8")
     runner = CliRunner()
