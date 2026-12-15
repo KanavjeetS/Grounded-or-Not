@@ -4,7 +4,7 @@ Grounded or Not is pre-1.0. This matrix records declared minimums and the enviro
 
 | Component | Declared or pinned version | CI coverage | Coverage limits |
 | --- | --- | --- | --- |
-| Python CLI, API, core, and MCP service | Python `>=3.12,<3.13`; repository pin is 3.12 | `ubuntu-latest` and `windows-latest`; locked environment, lint, type checks, and Python suite | macOS is not covered by CI. Only Python 3.12 is tested. |
+| Python CLI, API, and core; MCP service | Python `>=3.12,<3.13`; repository pin is 3.12 | `ubuntu-latest` and `windows-latest` Python suites; strict mypy checks for core and MCP on Linux | macOS is not covered by CI. Only Python 3.12 is tested. The MCP service has no dedicated runtime test job. |
 | Dashboard build | Node.js `>=22.19`; `npm ci` from the committed lockfile | `ubuntu-latest`, Node.js 22; contract generation and production build | Other Node major versions are not tested. |
 | Dashboard browser workflow | Chromium installed by Playwright | Dashboard end-to-end suite on `ubuntu-latest` | Firefox, WebKit, and specific end-user browser versions are not covered. |
 | TypeScript SDK | Node.js `>=22` | `ubuntu-latest`, Node.js 22; package tests and packing check | Other Node major versions and operating systems are not covered by CI. |
