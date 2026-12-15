@@ -13,6 +13,17 @@ api:
   maxRequestBytes: 16777216
   policyStoreLockTimeoutSeconds: 5
   policyStoreRestoreDir: /var/lib/grounded/policy-recovery
+  policyStore:
+    database:
+      enabled: false
+      existingSecret:
+        name: ""
+        runtimeUrlKey: database-url
+      migration:
+        enabled: false
+        existingSecretName: ""
+        migrationUrlKey: migration-database-url
+        runtimeRoleName: grounded_policy_store_runtime
   telemetry:
     otlpEndpoint: ""
     tracesEndpoint: ""

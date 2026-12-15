@@ -56,9 +56,11 @@ from grounded.snapshot_review import review_snapshot
 from grounded.policy_signing import prepare_approval, create_publication, verify_publication
 from grounded.merkle import create_inclusion_proof, verify_inclusion_proof
 from grounded.policy_store import (
+    PostgresPolicyStoreRoot,
     activate_publication, create_policy_store_anchor, export_policy_store, install_publication,
     inspect_policy_store, resolve_publication_at, restore_policy_store, verify_policy_store_anchor,
 )
+from grounded.policy_store_postgres import PostgresPolicyStoreError, PostgresPolicyStoreLockTimeout
 from grounded.review_agreement import adjudicate_reviews, compare_reviews, verify_adjudication_artifact
 from grounded.contracts import (
     ActiveGuardrailRequest, ActiveGuardrailResponse, ConversationTurn, GroundedVerificationRequest, GuardrailResponse,
@@ -866,7 +868,14 @@ def auth_identity(request: Request) -> dict[str, Any]:
     }
 
 
-def _policy_store_root(request: Request) -> Path:
+def _policy_store_root(request: Request) -> Path | PostgresPolicyStoreRoot:
+    if os.environ.get("GROUNDED_POLICY_STORE_DATABASE_URL", "").strip():
+        if not getattr(request.state, "tenant_scoped", False):
+            raise HTTPException(status_code=403, detail="PostgreSQL policy history requires tenant-scoped authentication.")
+        tenant_id = getattr(request.state, "tenant_id", None)
+        if not isinstance(tenant_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", tenant_id):
+            raise HTTPException(status_code=401, detail="Authenticated tenant identity is missing or invalid.")
+        return PostgresPolicyStoreRoot(tenant_id)
     configured = os.environ.get("GROUNDED_POLICY_STORE_DIR")
     if not configured:
         raise HTTPException(status_code=503, detail="Set GROUNDED_POLICY_STORE_DIR to enable local policy history.")
@@ -903,7 +912,10 @@ def _policy_store_restore_root(request: Request) -> tuple[Path, Path]:
         raise HTTPException(status_code=503, detail="GROUNDED_POLICY_STORE_RESTORE_DIR must be an absolute path.")
     if restore_base.is_symlink():
         raise HTTPException(status_code=503, detail="GROUNDED_POLICY_STORE_RESTORE_DIR must not be a symbolic link.")
-    active_root = _policy_store_root(request).resolve(strict=False)
+    active_root_value = _policy_store_root(request)
+    if not isinstance(active_root_value, Path):
+        raise HTTPException(status_code=409, detail="PostgreSQL restores do not use a filesystem recovery directory.")
+    active_root = active_root_value.resolve(strict=False)
     tenant_scoped = getattr(request.state, "tenant_scoped", False)
     tenant_id = getattr(request.state, "tenant_id", None)
     if tenant_scoped and (not isinstance(tenant_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", tenant_id)):
@@ -1114,6 +1126,10 @@ def replay_active_policy(request: ActivePolicyReplayRequest, http_request: Reque
         )
     except HTTPException:
         raise
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.") from error
+    except OSError as error:
+        raise HTTPException(status_code=503, detail="The historical policy store is temporarily unavailable.") from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except RuntimeError as error:
@@ -1771,12 +1787,15 @@ def verify_policy_publication_proof(request: VerifyPublicationProofRequest) -> d
 
 @app.post("/v1/policy-store/install")
 def install_policy_store_publication(request: PolicyStoreInstallRequest, http_request: Request) -> dict[str, Any]:
-    """Install a signed publication into the explicitly configured local store."""
+    """Install a signed publication into the configured policy store."""
     root = _policy_store_root(http_request)
     try:
         return install_publication(root, request.publication, request.keyring)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1784,12 +1803,15 @@ def install_policy_store_publication(request: PolicyStoreInstallRequest, http_re
 
 @app.post("/v1/policy-store/inspect")
 def inspect_policy_store_history(request: PolicyStoreInspectRequest, http_request: Request) -> dict[str, Any]:
-    """Verify configured local policy history with the supplied reviewer keyring."""
+    """Verify configured policy history with the supplied reviewer keyring."""
     root = _policy_store_root(http_request)
     try:
         return inspect_policy_store(root, request.keyring)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1802,7 +1824,10 @@ def backup_policy_store_history(request: PolicyStoreBackupRequest, http_request:
     try:
         return export_policy_store(root, request.keyring)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1817,7 +1842,10 @@ def create_policy_store_history_anchor(request: PolicyStoreAnchorRequest, http_r
             raise ValueError("Policy store anchor date must use canonical YYYY-MM-DD format.")
         return create_policy_store_anchor(_policy_store_root(http_request), anchor_date, request.keyring)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1827,11 +1855,14 @@ def create_policy_store_history_anchor(request: PolicyStoreAnchorRequest, http_r
 def verify_policy_store_history_anchor(
     request: PolicyStoreAnchorVerifyRequest, http_request: Request,
 ) -> dict[str, Any]:
-    """Verify an externally retained policy-history checkpoint against the local ledger."""
+    """Verify an externally retained policy-history checkpoint against the policy ledger."""
     try:
         return verify_policy_store_anchor(_policy_store_root(http_request), request.anchor, request.keyring)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1839,15 +1870,28 @@ def verify_policy_store_history_anchor(
 
 @app.post("/v1/policy-store/restore")
 def restore_policy_store_history(request: PolicyStoreRestoreRequest, http_request: Request) -> dict[str, Any]:
-    """Verify a backup into the separately configured recovery directory; activation requires operator action."""
-    restore_base, target = _policy_store_restore_root(http_request)
+    """Restore into an empty PostgreSQL tenant store or stage a filesystem restore."""
+    active_root = _policy_store_root(http_request)
     try:
+        if isinstance(active_root, PostgresPolicyStoreRoot):
+            result = restore_policy_store(active_root, request.backup, request.keyring)
+            return {**result, "restart_required": False}
+        restore_base, target = _policy_store_restore_root(http_request)
         result = restore_policy_store(target, request.backup, request.keyring)
         return {**result, "configured_store_dir": str(restore_base), "restart_required": True}
     except FileExistsError as error:
-        raise HTTPException(status_code=409, detail="The configured recovery directory already contains a store.") from error
+        detail = ("The PostgreSQL tenant policy store must be empty before restore."
+                  if isinstance(active_root, PostgresPolicyStoreRoot)
+                  else "The configured recovery directory already contains a store.")
+        raise HTTPException(status_code=409, detail=detail) from error
+    except PostgresPolicyStoreLockTimeout as error:
+        raise HTTPException(status_code=503, detail="PostgreSQL policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
     except PolicyStoreLockTimeout as error:
         raise HTTPException(status_code=503, detail="Policy store recovery is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1855,12 +1899,15 @@ def restore_policy_store_history(request: PolicyStoreRestoreRequest, http_reques
 
 @app.post("/v1/policy-store/activate")
 def activate_policy_store_publication(request: PolicyStoreActivateRequest, http_request: Request) -> dict[str, Any]:
-    """Activate a previously stored publication in the configured local store."""
+    """Activate a previously stored publication in the configured policy store."""
     root = _policy_store_root(http_request)
     try:
         return activate_publication(root, request.publication_hash, request.keyring)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1873,7 +1920,10 @@ def resolve_policy_store_publication(request: PolicyStoreResolveRequest, http_re
     try:
         return resolve_publication_at(root, request.timestamp, request.keyring)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1887,7 +1937,10 @@ def diagnose_claim_against_historical_policy(
         return diagnose_published_claim_at(_policy_store_root(http_request), request.timestamp, request.keyring,
                                            request.claim, request.registry, request.customer_context)
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1903,7 +1956,10 @@ def diagnose_phrase_against_published_policy(
             request.answer, request.customer_context,
         )
     except PolicyStoreLockTimeout as error:
-        raise HTTPException(status_code=503, detail="Local policy store is busy; retry the request.",
+        raise HTTPException(status_code=503, detail="Policy store is busy; retry the request.",
+                            headers={"Retry-After": "1"}) from error
+    except PostgresPolicyStoreError as error:
+        raise HTTPException(status_code=503, detail="The PostgreSQL policy store is unavailable.",
                             headers={"Retry-After": "1"}) from error
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

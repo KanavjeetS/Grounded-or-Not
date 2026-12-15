@@ -1,6 +1,7 @@
 """Local content-addressed policy history with a verifiable activation ledger."""
 
 from datetime import UTC, date, datetime, time, timedelta
+from dataclasses import dataclass
 from functools import lru_cache
 from hashlib import sha256
 from importlib.resources import files
@@ -28,6 +29,13 @@ _EVENT_FIELDS = {
 _STORE_LOCK_TIMEOUT_ENV = "GROUNDED_POLICY_STORE_LOCK_TIMEOUT_SECONDS"
 _DEFAULT_STORE_LOCK_TIMEOUT_SECONDS = 5.0
 _MAX_STORE_LOCK_TIMEOUT_SECONDS = 300.0
+
+
+@dataclass(frozen=True)
+class PostgresPolicyStoreRoot:
+    """Authenticated tenant context for the PostgreSQL policy store."""
+
+    tenant_id: str
 
 
 @lru_cache(maxsize=1)
@@ -191,8 +199,12 @@ def _refresh_hot_cache(root: Path, events: list[dict[str, Any]]) -> bool:
         return False
 
 
-def export_policy_store(root: Path, keyring: object) -> dict[str, Any]:
+def export_policy_store(root: Path | PostgresPolicyStoreRoot, keyring: object) -> dict[str, Any]:
     """Create a content-hashed backup of every publication object and ledger event."""
+    if isinstance(root, PostgresPolicyStoreRoot):
+        from grounded.policy_store_postgres import export_policy_store_postgres
+
+        return export_policy_store_postgres(root, keyring)
     with _store_lock(root):
         events = _read_events(root)
         _verify_referenced_publications(root, events, keyring)
@@ -222,8 +234,12 @@ def export_policy_store(root: Path, keyring: object) -> dict[str, Any]:
         return body
 
 
-def restore_policy_store(root: Path, backup: object, keyring: object) -> dict[str, Any]:
+def restore_policy_store(root: Path | PostgresPolicyStoreRoot, backup: object, keyring: object) -> dict[str, Any]:
     """Validate and atomically restore a complete policy-store backup to a new path."""
+    if isinstance(root, PostgresPolicyStoreRoot):
+        from grounded.policy_store_postgres import restore_policy_store_postgres
+
+        return restore_policy_store_postgres(root, backup, keyring)
     errors = list(Draft202012Validator(
         _policy_store_backup_schema(), format_checker=FormatChecker(),
     ).iter_errors(backup))
@@ -324,14 +340,22 @@ def _anchor_for_date(root: Path, anchor_date: date, keyring: object) -> dict[str
     return body
 
 
-def create_policy_store_anchor(root: Path, anchor_date: date, keyring: object) -> dict[str, Any]:
+def create_policy_store_anchor(root: Path | PostgresPolicyStoreRoot, anchor_date: date, keyring: object) -> dict[str, Any]:
     """Create a deterministic daily checkpoint suitable for external WORM storage."""
+    if isinstance(root, PostgresPolicyStoreRoot):
+        from grounded.policy_store_postgres import create_policy_store_anchor_postgres
+
+        return create_policy_store_anchor_postgres(root, anchor_date, keyring)
     with _store_lock(root):
         return _anchor_for_date(root, anchor_date, keyring)
 
 
-def verify_policy_store_anchor(root: Path, anchor: object, keyring: object) -> dict[str, Any]:
+def verify_policy_store_anchor(root: Path | PostgresPolicyStoreRoot, anchor: object, keyring: object) -> dict[str, Any]:
     """Verify an externally retained daily anchor against the local event chain."""
+    if isinstance(root, PostgresPolicyStoreRoot):
+        from grounded.policy_store_postgres import verify_policy_store_anchor_postgres
+
+        return verify_policy_store_anchor_postgres(root, anchor, keyring)
     fields = {"schema_version", "anchor_date", "event_count", "event_hash", "publication_count", "anchor_hash"}
     if not isinstance(anchor, dict) or set(anchor) != fields or anchor.get("schema_version") != "0.1":
         raise ValueError("Policy store anchor has an invalid structure or schema version.")
@@ -371,8 +395,12 @@ def verify_policy_store_anchor(root: Path, anchor: object, keyring: object) -> d
             "anchor_hash": anchor["anchor_hash"]}
 
 
-def install_publication(root: Path, artifact: dict[str, Any], keyring: object) -> dict[str, Any]:
+def install_publication(root: Path | PostgresPolicyStoreRoot, artifact: dict[str, Any], keyring: object) -> dict[str, Any]:
     """Verify and immutably install a signed publication, activating it locally."""
+    if isinstance(root, PostgresPolicyStoreRoot):
+        from grounded.policy_store_postgres import install_publication_postgres
+
+        return install_publication_postgres(root, artifact, keyring)
     summary = verify_publication(artifact, keyring)
     root.mkdir(parents=True, exist_ok=True)
     (root / "objects").mkdir(exist_ok=True)
@@ -401,8 +429,12 @@ def install_publication(root: Path, artifact: dict[str, Any], keyring: object) -
                 "hot_cache_refreshed": hot_ready}
 
 
-def activate_publication(root: Path, publication_hash: str, keyring: object) -> dict[str, Any]:
+def activate_publication(root: Path | PostgresPolicyStoreRoot, publication_hash: str, keyring: object) -> dict[str, Any]:
     """Activate a previously installed publication, recording a rollback event."""
+    if isinstance(root, PostgresPolicyStoreRoot):
+        from grounded.policy_store_postgres import activate_publication_postgres
+
+        return activate_publication_postgres(root, publication_hash, keyring)
     root.mkdir(parents=True, exist_ok=True)
     with _store_lock(root):
         events = _read_events(root)
@@ -426,8 +458,12 @@ def activate_publication(root: Path, publication_hash: str, keyring: object) -> 
                 "activated_publication_hash": summary["publication_hash"], "hot_cache_refreshed": hot_ready}
 
 
-def inspect_policy_store(root: Path, keyring: object) -> dict[str, Any]:
+def inspect_policy_store(root: Path | PostgresPolicyStoreRoot, keyring: object) -> dict[str, Any]:
     """Verify the event hash chain and every publication referenced by it."""
+    if isinstance(root, PostgresPolicyStoreRoot):
+        from grounded.policy_store_postgres import inspect_policy_store_postgres
+
+        return inspect_policy_store_postgres(root, keyring)
     with _store_lock(root):
         events = _read_events(root)
         verified = _verify_referenced_publications(root, events, keyring)
@@ -439,8 +475,12 @@ def inspect_policy_store(root: Path, keyring: object) -> dict[str, Any]:
                            for event in events]}
 
 
-def resolve_publication_at(root: Path, timestamp: str, keyring: object) -> dict[str, Any]:
+def resolve_publication_at(root: Path | PostgresPolicyStoreRoot, timestamp: str, keyring: object) -> dict[str, Any]:
     """Resolve the publication activated at a historical UTC instant."""
+    if isinstance(root, PostgresPolicyStoreRoot):
+        from grounded.policy_store_postgres import resolve_publication_at_postgres
+
+        return resolve_publication_at_postgres(root, timestamp, keyring)
     target = _utc_timestamp(timestamp, "Resolution timestamp")
     with _store_lock(root):
         events = _read_events(root)

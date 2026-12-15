@@ -10,8 +10,31 @@
 {{- if or (lt (int .Values.api.replicas) 1) (gt (int .Values.api.replicas) 100) -}}
 {{- fail "api.replicas must be between 1 and 100" -}}
 {{- end -}}
-{{- if and (gt (int .Values.api.replicas) 1) (or (not .Values.api.persistence.enabled) (not (has "ReadWriteMany" .Values.api.persistence.accessModes))) -}}
+{{- $policyStoreDatabase := .Values.api.policyStore.database.enabled -}}
+{{- $databaseOnlyApi := and $policyStoreDatabase .Values.api.impactReviews.database.enabled (not .Values.api.batchJobs.enabled) (not .Values.mcp.enabled) (not .Values.api.backups.enabled) -}}
+{{- if and (gt (int .Values.api.replicas) 1) (not $databaseOnlyApi) (or (not .Values.api.persistence.enabled) (not (has "ReadWriteMany" .Values.api.persistence.accessModes))) -}}
 {{- fail "api.persistence.enabled with ReadWriteMany access is required for multiple API replicas" -}}
+{{- end -}}
+{{- if and $policyStoreDatabase (empty .Values.api.policyStore.database.existingSecret.name) -}}
+{{- fail "api.policyStore.database.existingSecret.name is required when PostgreSQL policy history is enabled" -}}
+{{- end -}}
+{{- if and .Values.api.policyStore.database.migration.enabled (or (not $policyStoreDatabase) (empty .Values.api.policyStore.database.migration.existingSecretName)) -}}
+{{- fail "policy-store migration requires PostgreSQL policy history and a separate migration Secret" -}}
+{{- end -}}
+{{- if and $policyStoreDatabase .Values.api.backups.enabled -}}
+{{- fail "api.backups.enabled currently backs up filesystem policy history; use PostgreSQL-native backups for the database backend" -}}
+{{- end -}}
+{{- if and $policyStoreDatabase .Values.mcp.enabled -}}
+{{- fail "mcp.enabled currently requires filesystem-backed policy history" -}}
+{{- end -}}
+{{- if and $policyStoreDatabase (not .Values.api.impactReviews.database.enabled) (gt (int .Values.api.replicas) 1) -}}
+{{- fail "multiple API replicas with PostgreSQL policy history require PostgreSQL impact review storage" -}}
+{{- end -}}
+{{- if and $policyStoreDatabase (not .Values.api.policyStore.database.migration.enabled) (gt (int .Values.api.replicas) 1) -}}
+{{- fail "multiple API replicas with PostgreSQL policy history require the schema migration hook" -}}
+{{- end -}}
+{{- if and $databaseOnlyApi (not .Values.api.impactReviews.database.migration.enabled) (gt (int .Values.api.replicas) 1) -}}
+{{- fail "multiple API replicas with database-only storage require the impact review schema migration hook" -}}
 {{- end -}}
 {{- if and (gt (int .Values.api.replicas) 1) .Values.api.batchJobs.enabled (or (not .Values.api.batchJobs.worker.enabled) (empty .Values.api.batchJobs.database.existingSecret.name)) -}}
 {{- fail "multiple API replicas with batch jobs require the external PostgreSQL batch worker" -}}
@@ -21,6 +44,9 @@
 {{- end -}}
 {{- if and .Values.api.impactReviews.database.migration.enabled (or (not .Values.api.impactReviews.database.enabled) (empty .Values.api.impactReviews.database.migration.existingSecretName)) -}}
 {{- fail "the impact review migration hook requires the PostgreSQL impact store and a separate migration Secret" -}}
+{{- end -}}
+{{- if and .Values.api.policyStore.database.migration.enabled (or (not (regexMatch "^[A-Za-z_][A-Za-z0-9_]{0,62}$" .Values.api.policyStore.database.migration.runtimeRoleName)) (empty .Values.api.policyStore.database.migration.migrationUrlKey)) -}}
+{{- fail "policy-store migration requires a valid runtime role and migration URL key" -}}
 {{- end -}}
 {{- if not (has .Values.api.telemetry.tracesExporter (list "otlp" "none")) -}}
 {{- fail "api.telemetry.tracesExporter must be otlp or none" -}}
@@ -140,7 +166,7 @@
 {{- if and .Values.api.trustedPolicyKeyrings (not $oidcConfigured) -}}
 {{- fail "api.oidc must be configured when trusted active-policy keyrings are mounted" -}}
 {{- end -}}
-{{- if and .Values.api.trustedPolicyKeyrings (not .Values.api.persistence.enabled) -}}
+{{- if and .Values.api.trustedPolicyKeyrings (not .Values.api.persistence.enabled) (not $policyStoreDatabase) -}}
 {{- fail "api.persistence.enabled is required when trusted active-policy keyrings are mounted" -}}
 {{- end -}}
 {{- $apiTenantKeyringIds := dict -}}
@@ -266,10 +292,22 @@ spec:
                   key: {{ .Values.api.telemetry.existingHeadersSecret.key | quote }}
                   optional: false
             {{- end }}
+            {{- if not $policyStoreDatabase }}
             - name: GROUNDED_POLICY_STORE_DIR
               value: /var/lib/grounded/policies
+            {{- end }}
             - name: GROUNDED_IMPACT_REVIEW_STORE_DIR
               value: /var/lib/grounded/impact-reviews
+            {{- if $policyStoreDatabase }}
+            - name: GROUNDED_POLICY_STORE_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.policyStore.database.existingSecret.name | quote }}
+                  key: {{ .Values.api.policyStore.database.existingSecret.runtimeUrlKey | quote }}
+                  optional: false
+            - name: GROUNDED_POLICY_STORE_RUNTIME_DATABASE_ROLE
+              value: {{ .Values.api.policyStore.database.migration.runtimeRoleName | quote }}
+            {{- end }}
             {{- if .Values.api.impactReviews.database.enabled }}
             - name: GROUNDED_IMPACT_REVIEW_DATABASE_URL
               valueFrom:
@@ -456,7 +494,7 @@ spec:
               mountPath: /tmp
       volumes:
         - name: policy-store
-          {{- if .Values.api.persistence.enabled }}
+          {{- if and .Values.api.persistence.enabled (not $databaseOnlyApi) }}
           persistentVolumeClaim:
             claimName: {{ include "grounded-or-not.fullname" . }}-policy
           {{- else }}

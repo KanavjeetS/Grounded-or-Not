@@ -9,7 +9,7 @@ from grounded.contracts import ActiveGuardrailRequest, validate_report
 from grounded.aggregation import aggregate_answer
 from grounded.claim_binding import normalize_bound_phrase
 from grounded.claim_reasoning import diagnose_claim
-from grounded.policy_store import resolve_publication_at
+from grounded.policy_store import PostgresPolicyStoreRoot, resolve_publication_at
 from grounded.serialization import load_json
 from grounded.policy import text_paragraphs
 from grounded.replay import report_hash
@@ -53,7 +53,7 @@ def load_tenant_policy_keyring(directory: Path, tenant_id: str) -> dict[str, Any
 
 
 def verify_active_publication(
-    policy_root: Path,
+    policy_root: Path | PostgresPolicyStoreRoot,
     keyring: dict[str, Any],
     answer: str,
     question: str = "",
