@@ -60,6 +60,9 @@ jobs:
       GROUNDED_IMPACT_REVIEW_DATABASE_URL: postgresql://grounded_app:app-password@localhost:5432/grounded_impact_reviews
       GROUNDED_IMPACT_REVIEW_MIGRATION_DATABASE_URL: postgresql://grounded_impact_migrator:impact-migrator-password@localhost:5432/grounded_impact_reviews
       GROUNDED_IMPACT_REVIEW_RUNTIME_DATABASE_ROLE: grounded_app
+      GROUNDED_POLICY_STORE_DATABASE_URL: postgresql://grounded_policy_runtime:policy-app-password@localhost:5432/grounded_policy
+      GROUNDED_POLICY_STORE_MIGRATION_DATABASE_URL: postgresql://grounded_policy_migrator:policy-migrator-password@localhost:5432/grounded_policy
+      GROUNDED_POLICY_STORE_RUNTIME_DATABASE_ROLE: grounded_policy_runtime
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -80,9 +83,17 @@ jobs:
               db.execute("CREATE DATABASE grounded_impact_reviews OWNER grounded_impact_migrator")
               db.execute("REVOKE CONNECT ON DATABASE grounded_impact_reviews FROM PUBLIC")
               db.execute("GRANT CONNECT ON DATABASE grounded_impact_reviews TO grounded_app")
+              db.execute("CREATE ROLE grounded_policy_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD 'policy-migrator-password'")
+              db.execute("CREATE ROLE grounded_policy_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD 'policy-app-password'")
+              db.execute("CREATE DATABASE grounded_policy OWNER grounded_policy_migrator")
+              db.execute("REVOKE CONNECT ON DATABASE grounded_policy FROM PUBLIC")
+              db.execute("GRANT CONNECT ON DATABASE grounded_policy TO grounded_policy_runtime")
           with psycopg.connect(os.environ["GROUNDED_IMPACT_REVIEW_MIGRATION_DATABASE_URL"].replace(
               "grounded_impact_migrator:impact-migrator-password", "postgres:postgres"), autocommit=True) as db:
               db.execute("ALTER SCHEMA public OWNER TO grounded_impact_migrator")
+          with psycopg.connect(os.environ["GROUNDED_POLICY_STORE_MIGRATION_DATABASE_URL"].replace(
+              "grounded_policy_migrator:policy-migrator-password", "postgres:postgres"), autocommit=True) as db:
+              db.execute("ALTER SCHEMA public OWNER TO grounded_policy_migrator")
           PY
       - name: Apply the PostgreSQL batch schema
         run: uv run --locked --extra server python -m grounded.batch_postgres migrate
@@ -92,8 +103,12 @@ jobs:
         run: uv run --locked --extra server python -m grounded.impact_store_postgres migrate
       - name: Verify PostgreSQL impact review migration is idempotent
         run: uv run --locked --extra server python -m grounded.impact_store_postgres migrate
-      - name: Verify PostgreSQL row security and durable worker behavior
-        run: uv run --locked --extra dev --extra server pytest -q tests/test_batch_jobs_postgres.py tests/test_impact_store_postgres.py
+      - name: Apply the PostgreSQL policy store schema
+        run: uv run --locked --extra server python -m grounded.policy_store_postgres migrate
+      - name: Verify PostgreSQL policy store migration is idempotent
+        run: uv run --locked --extra server python -m grounded.policy_store_postgres migrate
+      - name: Verify PostgreSQL tenant storage and durable worker behavior
+        run: uv run --locked --extra dev --extra server pytest -q tests/test_batch_jobs_postgres.py tests/test_impact_store_postgres.py tests/test_policy_store_postgres.py
   dashboard:
     runs-on: ubuntu-latest
     defaults:
