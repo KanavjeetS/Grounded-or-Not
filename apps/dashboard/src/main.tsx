@@ -490,7 +490,7 @@ function App() {
         <div className="topbar-status">
           {IS_PUBLIC_DEMO
             ? <span className="service-status preview-status"><i aria-hidden="true"/>STATIC PREVIEW</span>
-            : <span className={`service-status ${serviceReadiness?.status === 'ready' ? 'service-ready' : 'service-down'}`} aria-live="polite" aria-label="API readiness"><i aria-hidden="true"/>{serviceReadiness?.status === 'ready' ? 'API CONNECTED' : serviceReadiness ? 'API UNAVAILABLE' : 'CONNECTING'}</span>}
+          : <span className={`service-status ${serviceReadiness?.status === 'ready' ? 'service-ready' : 'service-down'}`} aria-live="polite" aria-label="API readiness"><i aria-hidden="true"/>{serviceReadiness?.status === 'ready' ? 'LOCAL API READY' : serviceReadiness ? 'LOCAL API UNAVAILABLE' : 'CONNECTING TO API'}</span>}
           <span className={`sample ${isSample ? 'sample-mode' : 'live-mode'}`}>{isSample ? 'SAMPLE REPORT' : 'LIVE REVIEW'}</span>
         </div>
       </header>
@@ -517,9 +517,9 @@ function App() {
             </div>
           </section>
           <section className="summary-grid" aria-label="Current report summary">
-            <article className="summary-card summary-verdict"><span className="summary-label">ANSWER VERDICT</span><strong>{label(report.answer_verdict)}</strong><small>{isSample ? 'Illustrative sample · review required' : 'Current verification report'}</small></article>
+            <article className="summary-card summary-verdict"><span className="summary-label">ANSWER VERDICT</span><strong>Summary · {label(report.answer_verdict)}</strong><small>{isSample ? 'Illustrative sample · review required' : 'Current verification report'}</small></article>
             <article className="summary-card"><span className="summary-label">CLAIMS REVIEWED</span><strong>{String(report.claims.length).padStart(2, '0')}</strong><small>Source-spanned candidates</small></article>
-            <article className="summary-card"><span className="summary-label">MISSING REQUIRED FACTS</span><strong>{String(report.missing_required_facts.length).padStart(2, '0')}</strong><small>Exact phrase checks only</small></article>
+            <article className="summary-card"><span className="summary-label">REQUIRED FACTS OPEN</span><strong>{String(report.missing_required_facts.length).padStart(2, '0')}</strong><small>Exact phrase checks only</small></article>
           </section>
           <div className="layout"><section className="card"><div className="cardhead"><div><p className="eyebrow">PLAYGROUND</p><h2>Check an answer</h2></div></div>
       <form onSubmit={check}>

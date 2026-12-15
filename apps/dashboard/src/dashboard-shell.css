@@ -134,7 +134,7 @@ button:disabled { cursor: not-allowed; }
 .app-main .card { min-width: 0; padding: 23px; border-color: #e0e7df; border-radius: 17px; box-shadow: 0 7px 24px #1b332708; }
 .app-main .cardhead { align-items: center; }
 .app-main .cardhead h2 { margin: 5px 0 0; color: #1c3027; font-size: 19px; letter-spacing: -.035em; }
-.app-main .eyebrow { margin: 0; color: #65746a; font-size: 8px; letter-spacing: .15em; }
+.app-main .eyebrow { margin: 0; color: #58695e; font-size: 8px; letter-spacing: .15em; }
 .app-main .label { color: #5b6b61; font-size: 9px; letter-spacing: .1em; }
 .app-main form>label:not(.checkbox-toggle) { margin: 17px 0 7px; color: #5f7066; font-size: 9px; letter-spacing: .11em; }
 .app-main textarea,.app-main input:not([type="checkbox"]):not([type="file"]),.app-main select { border: 1px solid #dce5dc; border-radius: 10px; color: #1f3128; background: #fbfcfa; font-family: inherit; font-size: 12px; box-shadow: inset 0 1px 2px #1b342507; }
@@ -150,8 +150,8 @@ button:disabled { cursor: not-allowed; }
 .app-main .evidence { border-color: #dce9d9; border-radius: 11px; background: #f3f8f0; }
 .app-main blockquote { color: #304b3b; font-size: 18px; }
 .app-main .claim { gap: 10px; padding-top: 18px; }
-.app-main .claim p,.app-main .sub { color: #68786e; font-size: 11px; line-height: 1.6; }
-.app-main .foot,.app-main .disclaimer { color: #859087; font-size: 10px; line-height: 1.6; }
+.app-main .claim p,.app-main .sub { color: #52645a; font-size: 11px; line-height: 1.6; }
+.app-main .foot,.app-main .disclaimer { color: #59685e; font-size: 10px; line-height: 1.6; }
 .app-main .disclaimer { max-width: 920px; margin: 16px 2px 0; }
 .app-main .error { color: #a3392a; font-size: 12px; }
 
