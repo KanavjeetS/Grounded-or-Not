@@ -91,6 +91,8 @@ Signed active-policy claim bindings may register answer-level `must_mention` fac
 
 ## General availability and post-pilot work
 
+Security reporting is configured through GitHub private vulnerability reporting and documented in [SECURITY.md](SECURITY.md). The project is pre-1.0; the default branch is the only supported development line until stable releases are published.
+
 Release the installable CLI, versioned dashboard and service images, and reproducible GitHub releases after pilot gates and operational sign-off. Check clean installs on each declared platform, with Windows included in developer CI, and verify a new user's path from installation to first check, review, and replay. Publish a quickstart with synthetic policies, API and SDK docs, a compatibility matrix, self-hosting and upgrade instructions, security reporting, and support and rollback runbooks. SaaS and single-tenant VPC are the initial production deployment targets.
 
 Post-pilot work covers the signed offline bundle with local compile models and an egress-free acceptance test, evaluation-backed cross-lingual verification, adjudicator tuning, and the optional grounded repair suggestion behind a tenant flag. A reviewer assistant, if enabled, has read-only access. The A2A agent card is a P2 follow-on.

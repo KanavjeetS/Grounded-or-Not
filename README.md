@@ -8,7 +8,7 @@ Inspect recent hold changes with `grounded impact-review-hold-audit`; the API an
 
 Per-review deletion events are available from `grounded impact-review-retention-audit` and `GET /v1/impact-reviews/retention/audit`; the dashboard can inspect the same tenant scoped history. The CLI accepts the same `--out` and Object-Locked `--s3-prefix` options for bounded exports. Hold and deletion audit pages are separate objects so their different event schemas remain explicit.
 
-Grounded or Not is a policy verification project for customer support AI. This repository contains an early CLI, local API, dashboard, draft-policy tools, and experimental model diagnostics. The live verifier routes factual claims to review; only exact standalone greetings, empathy, and procedural phrases from a small allowlist are currently marked non-checkworthy. Repository and CLI code is licensed under Apache-2.0; optional model artifacts retain their documented upstream licenses. The production roadmap and release gates are in [BUILD_PLAN.md](BUILD_PLAN.md).
+Grounded or Not is a policy verification project for customer support AI. This repository contains an early CLI, local API, dashboard, draft-policy tools, and experimental model diagnostics. The live verifier routes factual claims to review; only exact standalone greetings, empathy, and procedural phrases from a small allowlist are currently marked non-checkworthy. Repository and CLI code is licensed under Apache-2.0; optional model artifacts retain their documented upstream licenses. See [SECURITY.md](SECURITY.md) to report a vulnerability and [BUILD_PLAN.md](BUILD_PLAN.md) for the production roadmap and release gates.
 
 ## Review the project in five minutes
 
