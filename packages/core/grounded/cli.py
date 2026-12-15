@@ -13,7 +13,6 @@ import tempfile
 from typing import Any, Literal
 
 from filelock import Timeout as LockTimeout
-from click.core import ParameterSource
 import typer
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
@@ -99,7 +98,8 @@ def _batch_output(operation: Any) -> None:
 
 def _policy_store_target(ctx: typer.Context, store: Path | None, base_url: str | None) -> bool:
     """Resolve an explicit target, letting --store override only the shared URL default."""
-    if store is not None and ctx.get_parameter_source("base_url") is ParameterSource.ENVIRONMENT:
+    source = ctx.get_parameter_source("base_url")
+    if store is not None and source is not None and source.name == "ENVIRONMENT":
         return False
     if (store is None) == (base_url is None):
         raise typer.BadParameter("provide exactly one of --store or --base-url")
