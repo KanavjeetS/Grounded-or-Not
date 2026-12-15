@@ -13,6 +13,16 @@ services:
     pids_limit: ${GROUNDED_API_PIDS:-256}
     init: true
     read_only: true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health/ready', timeout=2).read()"
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+      retries: 3
     cap_drop:
       - ALL
     security_opt:
