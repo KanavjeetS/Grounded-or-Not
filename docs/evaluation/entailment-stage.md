@@ -15,15 +15,19 @@ flowchart LR
     A[answer + policy] --> V[verify: segmentation, slots,<br/>exact echo, duration rule]
     V -->|claims already decided| R[report]
     V -->|ABSTAIN factual claims| G{guards}
-    G -->|non-factual, unresolved 'it/they/this',<br/>incomplete clause retrieval| R
+    G -->|non-factual, unresolved it/they/this,<br/>incomplete clause retrieval| R
     G --> S[EntailmentStage]
-    S -->|score every policy paragraph| B[(backend:<br/>lexical default / NLI optional)]
+    S -->|score every policy paragraph| B[(backend:<br/>lexical default, NLI optional)]
     B --> S
-    S -->|contradiction >= t_c| C[CONTRADICTED + evidence]
-    S -->|every paragraph neutral >= t_n| U[UNSUPPORTED]
-    S -->|decide mode only: entail >= t_s<br/>and no paragraph >= veto| P[SUPPORTED + evidence]
+    S -->|contradiction ≥ t_c| C[CONTRADICTED + evidence]
+    S -->|every paragraph neutral ≥ t_n| U[UNSUPPORTED]
+    S -->|decide mode only: entailment ≥ t_s<br/>and no paragraph ≥ veto| P[SUPPORTED + evidence]
     S -->|otherwise, or backend error| X[ABSTAIN]
-    C & U & P & X --> AG[aggregate_answer] --> R
+    C --> AG[aggregate_answer]
+    U --> AG
+    P --> AG
+    X --> AG
+    AG --> R
 ```
 
 ## Safety contract
