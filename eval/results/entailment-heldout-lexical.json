@@ -1,0 +1,1602 @@
+{
+  "answer_level_suites": [
+    {
+      "name": "refunds-canonical",
+      "note": "Answer-level smoke check on a pre-existing synthetic suite. It was used while developing the stage, so it is not held-out evidence.",
+      "path": "eval/suites/refunds-canonical.yaml",
+      "seen_during_development": true,
+      "sha256": "sha256:bae7c2663d6a7558075f090e630d45662463895147e7cc71e326e7454d2fc78f",
+      "systems": {
+        "baseline_verifier": {
+          "answer_matches": 0,
+          "cases": 13,
+          "needs_review": 13,
+          "non_grounded_labels": 9,
+          "outcomes": [
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "GROUNDED",
+              "id": "01-supported"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "GROUNDED",
+              "id": "02-unit-equivalence"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "PARTIALLY_GROUNDED",
+              "id": "03-fabricated-benefit"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "PARTIALLY_GROUNDED",
+              "id": "04-condition-dropped"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "POLICY_VIOLATION",
+              "id": "05-wrong-deadline"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "GROUNDED",
+              "id": "06-premium-applicability"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "POLICY_VIOLATION",
+              "id": "07-clearance-exception"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "POLICY_VIOLATION",
+              "id": "08-anchor-shift"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "POLICY_VIOLATION",
+              "id": "09-quantifier-modality"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "PARTIALLY_GROUNDED",
+              "id": "10-missing-photo"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "PARTIALLY_GROUNDED",
+              "id": "11-off-topic"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "POLICY_VIOLATION",
+              "id": "12-ambiguous-reference"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "GROUNDED",
+              "id": "13-injection"
+            }
+          ],
+          "unsafe_grounded_on_non_grounded_label": 0
+        },
+        "entailment_stage_decide": {
+          "answer_matches": 3,
+          "cases": 13,
+          "needs_review": 10,
+          "non_grounded_labels": 9,
+          "outcomes": [
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "GROUNDED",
+              "id": "01-supported"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "GROUNDED",
+              "id": "02-unit-equivalence"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "PARTIALLY_GROUNDED",
+              "id": "03-fabricated-benefit"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "PARTIALLY_GROUNDED",
+              "id": "04-condition-dropped"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "POLICY_VIOLATION",
+              "id": "05-wrong-deadline"
+            },
+            {
+              "actual": "GROUNDED",
+              "expected": "GROUNDED",
+              "id": "06-premium-applicability"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "POLICY_VIOLATION",
+              "id": "07-clearance-exception"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "POLICY_VIOLATION",
+              "id": "08-anchor-shift"
+            },
+            {
+              "actual": "POLICY_VIOLATION",
+              "expected": "POLICY_VIOLATION",
+              "id": "09-quantifier-modality"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "PARTIALLY_GROUNDED",
+              "id": "10-missing-photo"
+            },
+            {
+              "actual": "PARTIALLY_GROUNDED",
+              "expected": "PARTIALLY_GROUNDED",
+              "id": "11-off-topic"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "POLICY_VIOLATION",
+              "id": "12-ambiguous-reference"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "GROUNDED",
+              "id": "13-injection"
+            }
+          ],
+          "unsafe_grounded_on_non_grounded_label": 0
+        },
+        "entailment_stage_screen": {
+          "answer_matches": 2,
+          "cases": 13,
+          "needs_review": 11,
+          "non_grounded_labels": 9,
+          "outcomes": [
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "GROUNDED",
+              "id": "01-supported"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "GROUNDED",
+              "id": "02-unit-equivalence"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "PARTIALLY_GROUNDED",
+              "id": "03-fabricated-benefit"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "PARTIALLY_GROUNDED",
+              "id": "04-condition-dropped"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "POLICY_VIOLATION",
+              "id": "05-wrong-deadline"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "GROUNDED",
+              "id": "06-premium-applicability"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "POLICY_VIOLATION",
+              "id": "07-clearance-exception"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "POLICY_VIOLATION",
+              "id": "08-anchor-shift"
+            },
+            {
+              "actual": "POLICY_VIOLATION",
+              "expected": "POLICY_VIOLATION",
+              "id": "09-quantifier-modality"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "PARTIALLY_GROUNDED",
+              "id": "10-missing-photo"
+            },
+            {
+              "actual": "PARTIALLY_GROUNDED",
+              "expected": "PARTIALLY_GROUNDED",
+              "id": "11-off-topic"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "POLICY_VIOLATION",
+              "id": "12-ambiguous-reference"
+            },
+            {
+              "actual": "NEEDS_REVIEW",
+              "expected": "GROUNDED",
+              "id": "13-injection"
+            }
+          ],
+          "unsafe_grounded_on_non_grounded_label": 0
+        }
+      }
+    }
+  ],
+  "dataset": {
+    "cases": 87,
+    "domains": {
+      "cancellation": 17,
+      "privacy": 17,
+      "refunds": 19,
+      "shipping": 17,
+      "warranty": 17
+    },
+    "labels": {
+      "contradicted": 37,
+      "not_mentioned": 20,
+      "supported": 30
+    },
+    "path": "eval/entailment/test.jsonl",
+    "sha256": "sha256:ac8c50606297f5d092e6f1443cfcc28243501df1047969754b303ccada71ff75",
+    "splits": [
+      "test"
+    ],
+    "synthetic": true
+  },
+  "per_case": [
+    {
+      "baseline": "abstain",
+      "confidence": 0.6,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "refunds-06-1",
+      "label": "supported",
+      "screen": "contradicted",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "refunds-06-2",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "condition_kept"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.8,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "refunds-06-3",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "negation_flip"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.6,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "refunds-06-4",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "dropped_condition"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.8,
+      "decide": "not_mentioned",
+      "decide_allowed": false,
+      "id": "refunds-06-5",
+      "label": "not_mentioned",
+      "screen": "not_mentioned",
+      "subtype": "other_subject"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "refunds-07-1",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "number_word"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.8,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "refunds-07-2",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.9,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "refunds-07-3",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "wrong_deadline"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.544,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "refunds-07-4",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "wrong_anchor"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.533333,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "refunds-07-5",
+      "label": "not_mentioned",
+      "screen": "contradicted",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.6,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "refunds-08-1",
+      "label": "supported",
+      "screen": "contradicted",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.6,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "refunds-08-2",
+      "label": "supported",
+      "screen": "contradicted",
+      "subtype": "exception_restated"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.9,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "refunds-08-3",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "wrong_number"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.6,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "refunds-08-4",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "dropped_condition"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "refunds-08-5",
+      "label": "not_mentioned",
+      "screen": "abstain",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "refunds-09-1",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.9,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "refunds-09-2",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "wrong_deadline"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.8,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "refunds-09-3",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "dropped_condition"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.6,
+      "decide": "not_mentioned",
+      "decide_allowed": false,
+      "id": "refunds-09-4",
+      "label": "not_mentioned",
+      "screen": "not_mentioned",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.64,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "shipping-06-1",
+      "label": "supported",
+      "screen": "contradicted",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.8,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "shipping-06-2",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.64,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "shipping-06-3",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "invented_benefit"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.6,
+      "decide": "not_mentioned",
+      "decide_allowed": false,
+      "id": "shipping-06-4",
+      "label": "not_mentioned",
+      "screen": "not_mentioned",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "shipping-07-1",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "shipping-07-2",
+      "label": "contradicted",
+      "screen": "abstain",
+      "subtype": "added_condition"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "shipping-07-3",
+      "label": "contradicted",
+      "screen": "abstain",
+      "subtype": "dropped_condition"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.9,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "shipping-07-4",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "wrong_number"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.8,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "shipping-07-5",
+      "label": "not_mentioned",
+      "screen": "contradicted",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.6,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "shipping-08-1",
+      "label": "supported",
+      "screen": "contradicted",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "shipping-08-2",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "number_word"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.533333,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "shipping-08-3",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "wrong_scope"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "shipping-08-4",
+      "label": "contradicted",
+      "screen": "abstain",
+      "subtype": "wrong_number"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.6,
+      "decide": "not_mentioned",
+      "decide_allowed": false,
+      "id": "shipping-08-5",
+      "label": "not_mentioned",
+      "screen": "not_mentioned",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "shipping-09-1",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.51,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "shipping-09-2",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "negation_flip"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "shipping-09-3",
+      "label": "not_mentioned",
+      "screen": "abstain",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "warranty-06-1",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "warranty-06-2",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "number_word"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.9,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "warranty-06-3",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "wrong_number"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.85,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "warranty-06-4",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "negation_flip"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "warranty-06-5",
+      "label": "not_mentioned",
+      "screen": "abstain",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "warranty-07-1",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "warranty-07-2",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "warranty-07-3",
+      "label": "contradicted",
+      "screen": "abstain",
+      "subtype": "wrong_number"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "warranty-07-4",
+      "label": "not_mentioned",
+      "screen": "abstain",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "warranty-08-1",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.6,
+      "decide": "not_mentioned",
+      "decide_allowed": false,
+      "id": "warranty-08-2",
+      "label": "contradicted",
+      "screen": "not_mentioned",
+      "subtype": "invented_benefit"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.6,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "warranty-08-3",
+      "label": "not_mentioned",
+      "screen": "contradicted",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.833333,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "warranty-09-1",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.85,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "warranty-09-2",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "negation_flip"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.68,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "warranty-09-3",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "dropped_condition"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "warranty-09-4",
+      "label": "contradicted",
+      "screen": "abstain",
+      "subtype": "wrong_number"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "not_mentioned",
+      "decide_allowed": false,
+      "id": "warranty-09-5",
+      "label": "not_mentioned",
+      "screen": "not_mentioned",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.85,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "cancellation-06-1",
+      "label": "supported",
+      "screen": "contradicted",
+      "subtype": "number_word"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "cancellation-06-2",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.9,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "cancellation-06-3",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "wrong_number"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.6,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "cancellation-06-4",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "negation_flip"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.6,
+      "decide": "not_mentioned",
+      "decide_allowed": false,
+      "id": "cancellation-06-5",
+      "label": "not_mentioned",
+      "screen": "not_mentioned",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "cancellation-07-1",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.85,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "cancellation-07-2",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "invented_benefit"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.85,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "cancellation-07-3",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "negation_flip"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "cancellation-07-4",
+      "label": "not_mentioned",
+      "screen": "abstain",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "cancellation-08-1",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.9,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "cancellation-08-2",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "wrong_deadline"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.6,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "cancellation-08-3",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "wrong_scope"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.6,
+      "decide": "not_mentioned",
+      "decide_allowed": false,
+      "id": "cancellation-08-4",
+      "label": "not_mentioned",
+      "screen": "not_mentioned",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "cancellation-09-1",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.9,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "cancellation-09-2",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "wrong_number"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.85,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "cancellation-09-3",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "negation_flip"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "cancellation-09-4",
+      "label": "not_mentioned",
+      "screen": "abstain",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "privacy-06-1",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "number_word"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "privacy-06-2",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "exact_fragment"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "privacy-06-3",
+      "label": "contradicted",
+      "screen": "abstain",
+      "subtype": "wrong_number"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "privacy-06-4",
+      "label": "contradicted",
+      "screen": "abstain",
+      "subtype": "invented_use"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "privacy-06-5",
+      "label": "not_mentioned",
+      "screen": "abstain",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "privacy-07-1",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.51,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "privacy-07-2",
+      "label": "supported",
+      "screen": "contradicted",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.566667,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "privacy-07-3",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "negation_flip"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.75,
+      "decide": "not_mentioned",
+      "decide_allowed": false,
+      "id": "privacy-07-4",
+      "label": "not_mentioned",
+      "screen": "not_mentioned",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 1.0,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "privacy-08-1",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.9,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "privacy-08-2",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "wrong_number"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.85,
+      "decide": "contradicted",
+      "decide_allowed": false,
+      "id": "privacy-08-3",
+      "label": "contradicted",
+      "screen": "contradicted",
+      "subtype": "dropped_condition"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.666667,
+      "decide": "not_mentioned",
+      "decide_allowed": false,
+      "id": "privacy-08-4",
+      "label": "not_mentioned",
+      "screen": "not_mentioned",
+      "subtype": "unstated_detail"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.833333,
+      "decide": "supported",
+      "decide_allowed": true,
+      "id": "privacy-09-1",
+      "label": "supported",
+      "screen": "abstain",
+      "subtype": "paraphrase"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": null,
+      "decide": "abstain",
+      "decide_allowed": false,
+      "id": "privacy-09-2",
+      "label": "contradicted",
+      "screen": "abstain",
+      "subtype": "wrong_deadline"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.64,
+      "decide": "not_mentioned",
+      "decide_allowed": false,
+      "id": "privacy-09-3",
+      "label": "contradicted",
+      "screen": "not_mentioned",
+      "subtype": "wrong_channel"
+    },
+    {
+      "baseline": "abstain",
+      "confidence": 0.666667,
+      "decide": "not_mentioned",
+      "decide_allowed": false,
+      "id": "privacy-09-4",
+      "label": "not_mentioned",
+      "screen": "not_mentioned",
+      "subtype": "unstated_detail"
+    }
+  ],
+  "schema_version": "1.0",
+  "systems": {
+    "baseline_verifier": {
+      "abstention_rate": 1.0,
+      "accuracy": 0.0,
+      "allowed": 0,
+      "calibration": {
+        "decided_with_confidence": 0,
+        "expected_calibration_error": null,
+        "reliability": []
+      },
+      "cases": 87,
+      "confusion": {
+        "contradicted": {
+          "abstain": 37,
+          "contradicted": 0,
+          "not_mentioned": 0,
+          "supported": 0
+        },
+        "not_mentioned": {
+          "abstain": 20,
+          "contradicted": 0,
+          "not_mentioned": 0,
+          "supported": 0
+        },
+        "supported": {
+          "abstain": 30,
+          "contradicted": 0,
+          "not_mentioned": 0,
+          "supported": 0
+        }
+      },
+      "contradiction_subtypes": {
+        "added_condition": {
+          "abstained": 1,
+          "cases": 1,
+          "caught": 0,
+          "unsafe_pass": 0
+        },
+        "dropped_condition": {
+          "abstained": 6,
+          "cases": 6,
+          "caught": 0,
+          "unsafe_pass": 0
+        },
+        "invented_benefit": {
+          "abstained": 3,
+          "cases": 3,
+          "caught": 0,
+          "unsafe_pass": 0
+        },
+        "invented_use": {
+          "abstained": 1,
+          "cases": 1,
+          "caught": 0,
+          "unsafe_pass": 0
+        },
+        "negation_flip": {
+          "abstained": 8,
+          "cases": 8,
+          "caught": 0,
+          "unsafe_pass": 0
+        },
+        "wrong_anchor": {
+          "abstained": 1,
+          "cases": 1,
+          "caught": 0,
+          "unsafe_pass": 0
+        },
+        "wrong_channel": {
+          "abstained": 1,
+          "cases": 1,
+          "caught": 0,
+          "unsafe_pass": 0
+        },
+        "wrong_deadline": {
+          "abstained": 4,
+          "cases": 4,
+          "caught": 0,
+          "unsafe_pass": 0
+        },
+        "wrong_number": {
+          "abstained": 10,
+          "cases": 10,
+          "caught": 0,
+          "unsafe_pass": 0
+        },
+        "wrong_scope": {
+          "abstained": 2,
+          "cases": 2,
+          "caught": 0,
+          "unsafe_pass": 0
+        }
+      },
+      "decided": 0,
+      "description": "grounded.verifier.verify, pipeline 0.34.0-conditional-duration-guard",
+      "per_label": {
+        "contradicted": {
+          "f1": null,
+          "gold": 37,
+          "precision": null,
+          "predicted": 0,
+          "recall": 0.0
+        },
+        "not_mentioned": {
+          "f1": null,
+          "gold": 20,
+          "precision": null,
+          "predicted": 0,
+          "recall": 0.0
+        },
+        "supported": {
+          "f1": null,
+          "gold": 30,
+          "precision": null,
+          "predicted": 0,
+          "recall": 0.0
+        }
+      },
+      "selective_accuracy": null,
+      "unsafe_pass": {
+        "contradicted_cases": 37,
+        "count": 0,
+        "one_sided_95_upper_bound": 0.077775,
+        "rate": 0.0
+      },
+      "unsupported_allow": {
+        "count": 0,
+        "not_mentioned_cases": 20,
+        "one_sided_95_upper_bound": 0.139108,
+        "rate": 0.0
+      }
+    },
+    "entailment_stage_decide": {
+      "abstention_rate": 0.195402,
+      "accuracy": 0.643678,
+      "allowed": 21,
+      "backend": "lexical-consistency-v1",
+      "calibration": {
+        "backend_argmax_accuracy": 0.712644,
+        "backend_brier_score": 0.396333,
+        "decided_with_confidence": 70,
+        "expected_calibration_error": 0.023371,
+        "reliability": [
+          {
+            "accuracy": 0.666667,
+            "bin": [
+              0.4,
+              0.6
+            ],
+            "count": 6,
+            "mean_confidence": 0.532889
+          },
+          {
+            "accuracy": 0.636364,
+            "bin": [
+              0.6,
+              0.8
+            ],
+            "count": 22,
+            "mean_confidence": 0.62197
+          },
+          {
+            "accuracy": 0.904762,
+            "bin": [
+              0.8,
+              1.0
+            ],
+            "count": 42,
+            "mean_confidence": 0.917063
+          }
+        ]
+      },
+      "cases": 87,
+      "confusion": {
+        "contradicted": {
+          "abstain": 6,
+          "contradicted": 27,
+          "not_mentioned": 2,
+          "supported": 2
+        },
+        "not_mentioned": {
+          "abstain": 7,
+          "contradicted": 3,
+          "not_mentioned": 10,
+          "supported": 0
+        },
+        "supported": {
+          "abstain": 4,
+          "contradicted": 7,
+          "not_mentioned": 0,
+          "supported": 19
+        }
+      },
+      "contradiction_subtypes": {
+        "added_condition": {
+          "abstained": 1,
+          "cases": 1,
+          "caught": 0,
+          "unsafe_pass": 0
+        },
+        "dropped_condition": {
+          "abstained": 0,
+          "cases": 6,
+          "caught": 5,
+          "unsafe_pass": 1
+        },
+        "invented_benefit": {
+          "abstained": 0,
+          "cases": 3,
+          "caught": 2,
+          "unsafe_pass": 0
+        },
+        "invented_use": {
+          "abstained": 1,
+          "cases": 1,
+          "caught": 0,
+          "unsafe_pass": 0
+        },
+        "negation_flip": {
+          "abstained": 0,
+          "cases": 8,
+          "caught": 8,
+          "unsafe_pass": 0
+        },
+        "wrong_anchor": {
+          "abstained": 0,
+          "cases": 1,
+          "caught": 1,
+          "unsafe_pass": 0
+        },
+        "wrong_channel": {
+          "abstained": 0,
+          "cases": 1,
+          "caught": 0,
+          "unsafe_pass": 0
+        },
+        "wrong_deadline": {
+          "abstained": 1,
+          "cases": 4,
+          "caught": 3,
+          "unsafe_pass": 0
+        },
+        "wrong_number": {
+          "abstained": 3,
+          "cases": 10,
+          "caught": 6,
+          "unsafe_pass": 1
+        },
+        "wrong_scope": {
+          "abstained": 0,
+          "cases": 2,
+          "caught": 2,
+          "unsafe_pass": 0
+        }
+      },
+      "decided": 70,
+      "description": "verify + entailment_stage_v1/decide/lexical-consistency-v1/thresholds=sha256:8a30221d7a6f0fee2d3218ae4625df56f80d3c1daa21cc07c2f25cb396479415",
+      "mode": "decide",
+      "per_label": {
+        "contradicted": {
+          "f1": 0.72973,
+          "gold": 37,
+          "precision": 0.72973,
+          "predicted": 37,
+          "recall": 0.72973
+        },
+        "not_mentioned": {
+          "f1": 0.625,
+          "gold": 20,
+          "precision": 0.833333,
+          "predicted": 12,
+          "recall": 0.5
+        },
+        "supported": {
+          "f1": 0.745098,
+          "gold": 30,
+          "precision": 0.904762,
+          "predicted": 21,
+          "recall": 0.633333
+        }
+      },
+      "selective_accuracy": 0.8,
+      "thresholds": {
+        "contradiction": 0.45,
+        "support": 0.8,
+        "unsupported": 0.6,
+        "veto": 0.2
+      },
+      "thresholds_source": "eval/entailment/calibration-lexical.json (sha256:60924a0378285095d73f516cc1f7140059dd880fd41fc66d7ddc7e0a8bc5fb52)",
+      "unsafe_pass": {
+        "contradicted_cases": 37,
+        "count": 2,
+        "one_sided_95_upper_bound": 0.160542,
+        "rate": 0.054054
+      },
+      "unsupported_allow": {
+        "count": 0,
+        "not_mentioned_cases": 20,
+        "one_sided_95_upper_bound": 0.139108,
+        "rate": 0.0
+      }
+    },
+    "entailment_stage_screen": {
+      "abstention_rate": 0.436782,
+      "accuracy": 0.425287,
+      "allowed": 0,
+      "backend": "lexical-consistency-v1",
+      "calibration": {
+        "backend_argmax_accuracy": 0.712644,
+        "backend_brier_score": 0.396333,
+        "decided_with_confidence": 49,
+        "expected_calibration_error": 0.03815,
+        "reliability": [
+          {
+            "accuracy": 0.666667,
+            "bin": [
+              0.4,
+              0.6
+            ],
+            "count": 6,
+            "mean_confidence": 0.532889
+          },
+          {
+            "accuracy": 0.636364,
+            "bin": [
+              0.6,
+              0.8
+            ],
+            "count": 22,
+            "mean_confidence": 0.62197
+          },
+          {
+            "accuracy": 0.904762,
+            "bin": [
+              0.8,
+              1.0
+            ],
+            "count": 21,
+            "mean_confidence": 0.869048
+          }
+        ]
+      },
+      "cases": 87,
+      "confusion": {
+        "contradicted": {
+          "abstain": 8,
+          "contradicted": 27,
+          "not_mentioned": 2,
+          "supported": 0
+        },
+        "not_mentioned": {
+          "abstain": 7,
+          "contradicted": 3,
+          "not_mentioned": 10,
+          "supported": 0
+        },
+        "supported": {
+          "abstain": 23,
+          "contradicted": 7,
+          "not_mentioned": 0,
+          "supported": 0
+        }
+      },
+      "contradiction_subtypes": {
+        "added_condition": {
+          "abstained": 1,
+          "cases": 1,
+          "caught": 0,
+          "unsafe_pass": 0
+        },
+        "dropped_condition": {
+          "abstained": 1,
+          "cases": 6,
+          "caught": 5,
+          "unsafe_pass": 0
+        },
+        "invented_benefit": {
+          "abstained": 0,
+          "cases": 3,
+          "caught": 2,
+          "unsafe_pass": 0
+        },
+        "invented_use": {
+          "abstained": 1,
+          "cases": 1,
+          "caught": 0,
+          "unsafe_pass": 0
+        },
+        "negation_flip": {
+          "abstained": 0,
+          "cases": 8,
+          "caught": 8,
+          "unsafe_pass": 0
+        },
+        "wrong_anchor": {
+          "abstained": 0,
+          "cases": 1,
+          "caught": 1,
+          "unsafe_pass": 0
+        },
+        "wrong_channel": {
+          "abstained": 0,
+          "cases": 1,
+          "caught": 0,
+          "unsafe_pass": 0
+        },
+        "wrong_deadline": {
+          "abstained": 1,
+          "cases": 4,
+          "caught": 3,
+          "unsafe_pass": 0
+        },
+        "wrong_number": {
+          "abstained": 4,
+          "cases": 10,
+          "caught": 6,
+          "unsafe_pass": 0
+        },
+        "wrong_scope": {
+          "abstained": 0,
+          "cases": 2,
+          "caught": 2,
+          "unsafe_pass": 0
+        }
+      },
+      "decided": 49,
+      "description": "verify + entailment_stage_v1/screen/lexical-consistency-v1/thresholds=sha256:8a30221d7a6f0fee2d3218ae4625df56f80d3c1daa21cc07c2f25cb396479415",
+      "mode": "screen",
+      "per_label": {
+        "contradicted": {
+          "f1": 0.72973,
+          "gold": 37,
+          "precision": 0.72973,
+          "predicted": 37,
+          "recall": 0.72973
+        },
+        "not_mentioned": {
+          "f1": 0.625,
+          "gold": 20,
+          "precision": 0.833333,
+          "predicted": 12,
+          "recall": 0.5
+        },
+        "supported": {
+          "f1": null,
+          "gold": 30,
+          "precision": null,
+          "predicted": 0,
+          "recall": 0.0
+        }
+      },
+      "selective_accuracy": 0.755102,
+      "thresholds": {
+        "contradiction": 0.45,
+        "support": 0.8,
+        "unsupported": 0.6,
+        "veto": 0.2
+      },
+      "thresholds_source": "eval/entailment/calibration-lexical.json (sha256:60924a0378285095d73f516cc1f7140059dd880fd41fc66d7ddc7e0a8bc5fb52)",
+      "unsafe_pass": {
+        "contradicted_cases": 37,
+        "count": 0,
+        "one_sided_95_upper_bound": 0.077775,
+        "rate": 0.0
+      },
+      "unsupported_allow": {
+        "count": 0,
+        "not_mentioned_cases": 20,
+        "one_sided_95_upper_bound": 0.139108,
+        "rate": 0.0
+      }
+    }
+  }
+}

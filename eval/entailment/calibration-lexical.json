@@ -1,0 +1,221 @@
+{
+  "backend": "lexical-consistency-v1",
+  "dataset": {
+    "cases": 115,
+    "domains": {
+      "cancellation": 23,
+      "privacy": 21,
+      "refunds": 25,
+      "shipping": 24,
+      "warranty": 22
+    },
+    "labels": {
+      "contradicted": 54,
+      "not_mentioned": 25,
+      "supported": 36
+    },
+    "path": "eval/entailment/dev.jsonl",
+    "sha256": "sha256:9cf929c35631850a1661cec717bbd6b8e9f51e1c20f376397b894271267cfdd7",
+    "splits": [
+      "dev"
+    ],
+    "synthetic": true
+  },
+  "dev_metrics": {
+    "abstention_rate": 0.191304,
+    "accuracy": 0.773913,
+    "allowed": 32,
+    "cases": 115,
+    "confusion": {
+      "contradicted": {
+        "abstain": 7,
+        "contradicted": 46,
+        "not_mentioned": 1,
+        "supported": 0
+      },
+      "not_mentioned": {
+        "abstain": 11,
+        "contradicted": 3,
+        "not_mentioned": 11,
+        "supported": 0
+      },
+      "supported": {
+        "abstain": 4,
+        "contradicted": 0,
+        "not_mentioned": 0,
+        "supported": 32
+      }
+    },
+    "contradiction_subtypes": {
+      "dropped_condition": {
+        "abstained": 0,
+        "cases": 8,
+        "caught": 8,
+        "unsafe_pass": 0
+      },
+      "dropped_condition_silent": {
+        "abstained": 1,
+        "cases": 8,
+        "caught": 7,
+        "unsafe_pass": 0
+      },
+      "invented_benefit": {
+        "abstained": 1,
+        "cases": 3,
+        "caught": 1,
+        "unsafe_pass": 0
+      },
+      "negation_flip": {
+        "abstained": 0,
+        "cases": 9,
+        "caught": 9,
+        "unsafe_pass": 0
+      },
+      "wrong_amount": {
+        "abstained": 0,
+        "cases": 4,
+        "caught": 4,
+        "unsafe_pass": 0
+      },
+      "wrong_anchor": {
+        "abstained": 0,
+        "cases": 1,
+        "caught": 1,
+        "unsafe_pass": 0
+      },
+      "wrong_channel": {
+        "abstained": 2,
+        "cases": 2,
+        "caught": 0,
+        "unsafe_pass": 0
+      },
+      "wrong_deadline": {
+        "abstained": 0,
+        "cases": 6,
+        "caught": 6,
+        "unsafe_pass": 0
+      },
+      "wrong_duration": {
+        "abstained": 1,
+        "cases": 1,
+        "caught": 0,
+        "unsafe_pass": 0
+      },
+      "wrong_number": {
+        "abstained": 0,
+        "cases": 9,
+        "caught": 9,
+        "unsafe_pass": 0
+      },
+      "wrong_remedy": {
+        "abstained": 1,
+        "cases": 1,
+        "caught": 0,
+        "unsafe_pass": 0
+      },
+      "wrong_timing": {
+        "abstained": 1,
+        "cases": 1,
+        "caught": 0,
+        "unsafe_pass": 0
+      },
+      "wrong_unit": {
+        "abstained": 0,
+        "cases": 1,
+        "caught": 1,
+        "unsafe_pass": 0
+      }
+    },
+    "decided": 93,
+    "per_label": {
+      "contradicted": {
+        "f1": 0.893204,
+        "gold": 54,
+        "precision": 0.938776,
+        "predicted": 49,
+        "recall": 0.851852
+      },
+      "not_mentioned": {
+        "f1": 0.594595,
+        "gold": 25,
+        "precision": 0.916667,
+        "predicted": 12,
+        "recall": 0.44
+      },
+      "supported": {
+        "f1": 0.941177,
+        "gold": 36,
+        "precision": 1.0,
+        "predicted": 32,
+        "recall": 0.888889
+      }
+    },
+    "selective_accuracy": 0.956989,
+    "unsafe_pass": {
+      "contradicted_cases": 54,
+      "count": 0,
+      "one_sided_95_upper_bound": 0.053966,
+      "rate": 0.0
+    },
+    "unsupported_allow": {
+      "count": 0,
+      "not_mentioned_cases": 25,
+      "one_sided_95_upper_bound": 0.112928,
+      "rate": 0.0
+    }
+  },
+  "feasible_grid_points": 1375,
+  "grid": {
+    "contradiction": [
+      0.4,
+      0.45,
+      0.5,
+      0.55,
+      0.6,
+      0.65,
+      0.7,
+      0.75,
+      0.8,
+      0.85,
+      0.9
+    ],
+    "support": [
+      0.7,
+      0.75,
+      0.8,
+      0.85,
+      0.9,
+      0.95,
+      1.0
+    ],
+    "unsupported": [
+      0.4,
+      0.45,
+      0.5,
+      0.55,
+      0.6,
+      0.65,
+      0.7,
+      0.75,
+      0.8,
+      0.85,
+      0.9
+    ],
+    "veto": [
+      0.2,
+      0.25,
+      0.3,
+      0.35,
+      0.4
+    ]
+  },
+  "objective": "Among grid points with zero dev allows for contradicted or not-mentioned cases and precision >= 0.9 for every emitted label, maximize correct dev decisions; ties prefer higher decision thresholds and a lower veto (both more conservative).",
+  "schema_version": "1.0",
+  "thresholds": {
+    "contradiction": 0.45,
+    "support": 0.8,
+    "unsupported": 0.6,
+    "veto": 0.2
+  },
+  "thresholds_digest": "sha256:8a30221d7a6f0fee2d3218ae4625df56f80d3c1daa21cc07c2f25cb396479415"
+}

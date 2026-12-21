@@ -2,3 +2,7 @@
 examples/refunds/policies/*.txt text eol=lf
 *.pdf binary
 *.docx binary
+# Evaluation data and results record SHA-256 digests of these exact bytes.
+eval/entailment/* text eol=lf
+eval/results/*.json text eol=lf
+eval/suites/*.yaml text eol=lf
