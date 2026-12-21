@@ -1,38 +1,33 @@
 # Grounded or Not
 
-Grounded or Not is a policy verification project for customer support AI. This repository contains an early CLI, local API, dashboard, draft-policy tools, and experimental model diagnostics. The live verifier routes factual claims to review; only exact standalone greetings, empathy, and procedural phrases from a small allowlist are currently marked non-checkworthy. Repository and CLI code is licensed under Apache-2.0; optional model artifacts retain their documented upstream licenses. The production roadmap and release gates are in [BUILD_PLAN.md](BUILD_PLAN.md).
+Support chatbots misquote refund windows, fees, and conditions. Grounded or Not checks each claim in an AI answer against the company's policy text and fails closed: an answer is delivered only when every factual claim is supported, contradictions are blocked, and everything else goes to a human.
 
-## Review the project in five minutes
+**Measured result (synthetic, held-out).** On 87 claim/policy pairs from policies never used in development, the deterministic verifier alone abstains on all 87. With the new entailment stage in its default screen mode it catches 27 of 37 contradicted claims and flags 10 of 20 claims the policy never mentions, while allowing none (accuracy 0% → 42.5%). The opt-in decide mode reaches 64.4% but allowed 2 of 37 contradictions, so it stays behind human review. [Method, precision/recall, calibration, and failure analysis](docs/evaluation/entailment-stage.md).
 
-1. Open the [synthetic sample report](packages/core/grounded/sample_report.json) to see the structured output.
-2. Read the [labeled refund cases](eval/suites/refunds-canonical.yaml). They cover an invented shipping benefit, a dropped condition, and an incorrect deadline.
-3. Compare the labeled expectations to the verifier's actual verdicts. The current pipeline abstains on most candidate claims and routes them to human review; factual support is limited to exact policy echoes and a narrowly scoped duration-subset rule. A failing synthetic gate is a visible limitation, not a production accuracy result.
+```mermaid
+flowchart LR
+    Q[AI answer] --> S[Claims + slots<br/>money, durations, conditions]
+    P[Policy text or<br/>signed publication] --> V
+    S --> V[Deterministic rules<br/>exact echo, durations]
+    V -->|ABSTAIN| E[Entailment stage<br/>lexical default, NLI optional]
+    V --> G[Aggregate verdicts]
+    E --> G
+    G -->|GROUNDED| A[allow]
+    G -->|POLICY_VIOLATION| B[block]
+    G -->|partial or needs review| H[human handoff]
+```
 
-**Try the local CLI** with Python 3.12 and [uv](https://docs.astral.sh/uv/getting-started/installation/):
+**Run it in two minutes** (Python 3.12 and [uv](https://docs.astral.sh/uv/getting-started/installation/)):
 
 ```bash
 uv sync --locked
-uv run --locked grounded sample
-uv run --locked grounded validate packages/core/grounded/sample_report.json
-uv run --locked grounded eval eval/suites/refunds-canonical.yaml --format table
-uv run --locked grounded check --policy POLICY.txt --answer ANSWER.txt --delivery-decision
-uv run --locked grounded check --answer ANSWER.txt --active-policy-store ./policy-store --keyring ./tenant-keyring.json
+printf 'Final-sale items can be refunded.\n' > answer.txt
+uv run --locked python -m grounded.entailment --policy examples/refunds/policies/refunds.txt --answer answer.txt
+uv run --locked python -m grounded.entailment_eval evaluate --cases eval/entailment/test.jsonl \
+  --thresholds eval/entailment/calibration-lexical.json --format table
 ```
 
-`grounded check --delivery-decision` emits a JSON envelope containing the report and the same provisional, fail-closed delivery action as the API. It requires JSON output and exits `0` for allow, `20` for block, and `30` for handoff. This is a local integration preview, not a tenant-configured production gateway.
-
-To run the synthetic signed-policy walkthrough, generate an isolated publication with throwaway Ed25519 signers, then verify the bundled 30-day clearance answer:
-
-```bash
-uv run --locked python scripts/create_synthetic_active_policy_demo.py --out ./.grounded-demo
-uv run --locked grounded check --answer ./.grounded-demo/answer.txt --context ./.grounded-demo/context.json --active-policy-store ./.grounded-demo/policy-store/synthetic-tenant --keyring ./.grounded-demo/keyring.json
-```
-
-The generator refuses to overwrite an existing output directory and discards private signing keys after publishing. The artifacts are synthetic and do not measure verifier quality. The report is `POLICY_VIOLATION`; the command exits `30` because delivery remains provisional and hands off while provenance is degraded. The generated directory also has the tenant-scoped store and keyring layout for the API; point `GROUNDED_POLICY_STORE_DIR` to `./.grounded-demo/policy-store` and `GROUNDED_POLICY_KEYRINGS_DIR` to `./.grounded-demo/tenant-keyrings`, then use a tenant-scoped identity for `synthetic-tenant` with `policy:read` and `verification:run`. The API integration test exercises this route. Do not treat the synthetic reviewer IDs as real people.
-
-`grounded check --active-policy-store STORE --keyring KEYRING` resolves the currently active signed publication, verifies its signatures, and uses its clauses as verifier input. Add `--resolved-at 2026-12-10T12:00:00Z` to resolve the signed publication active at a historical UTC instant. It emits the report, decision, activation timestamp, snapshot ID, publication hash, and a candidate `impact_review`. Add `--impact-review-out reviews.json` to save that review as a one-item array for `grounded diff BEFORE AFTER --impact-reviews reviews.json`; provide both before and after rule sets to compare changed phrase bindings too. Dependency coverage remains unverified, so a candidate match is not a safety proof and no match does not establish that an answer is unaffected. When every source clause has a complete signed governing/non-governing review, every answer claim matches one exact approved phrase binding, and each structured diagnosis is decisive with policy evidence (plus a counterexample for contradictions), the core applies those mapped claim verdicts and hashes the final report for replay. Incomplete coverage stays `NEEDS_REVIEW`; delivery remains provisional and fails closed while report provenance is degraded. Tenant intent defaults and broader evaluation gates remain open.
-
-The evaluation command can exit nonzero when a labeled case fails. Read the output to inspect the gap instead of treating the suite as a passing benchmark. Use synthetic policy and customer data when testing the local dashboard.
+Status: alpha. The CLI, API, dashboard, and guardrail still run the deterministic verifier only; the entailment stage is a Python entry point until it is wired into them. Start with the [project tour](docs/getting-started.md); the roadmap and release gates are in [BUILD_PLAN.md](BUILD_PLAN.md). Code is Apache-2.0; optional model artifacts keep their documented upstream licenses.
 
 ## Run the project checks
 
@@ -465,6 +460,8 @@ Set `GROUNDED_MCP_RESOURCE_URL` to the exact public `/mcp` URL. For the loopback
 MCP batch Tasks are optional and use the API's durable tenant-scoped batch store. Enable batch storage and `mcp.batchTasks.enabled: true` in Helm, or set `GROUNDED_MCP_BATCH_TASKS_ENABLED=1` with the Compose `mcp` profile. The API and MCP server must accept the same OIDC audience because MCP forwards the caller's scoped bearer token to the internal API. The MCP task capability is advertised only when this option is enabled. A client must declare `io.modelcontextprotocol/tasks` on its `tools/call` request to queue `verify_batch`; that tool verifies up to 100 answers against the active signed publication. Poll with `tasks/get`, cancel with `tasks/cancel`, and retrieve tenant-scoped report pages through `get_batch_results`. Task IDs are durable API batch IDs, so polling survives MCP process restarts; the API remains a single SQLite-backed worker. The MCP Tasks extension contract defines capability negotiation and task polling semantics: [official Tasks specification](https://tasks.extensions.modelcontextprotocol.io/specification/2026-07-28/tasks).
 
 ## Evaluate the verifier
+
+To measure the entailment stage claim by claim, run `python -m grounded.entailment_eval calibrate` on the dev split and `python -m grounded.entailment_eval evaluate` on the held-out split; it reports per-label precision and recall, unsafe-pass rate with a one-sided 95% bound, abstention, and calibration against the current verifier. The data, results, and limits are in [eval/entailment/README.md](eval/entailment/README.md) and [docs/evaluation/entailment-stage.md](docs/evaluation/entailment-stage.md).
 
 Run the synthetic canonical cases with `grounded eval eval/suites/refunds-canonical.yaml --format table`. Use `--format json` for machine-readable case outcomes and the confusion matrix, or `--format junit` for CI. The command exits with 10 when a case fails or is skipped, and 2 for an invalid suite or configuration. The replay case is skipped until a two-replica replay harness exists.
 
