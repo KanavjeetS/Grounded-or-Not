@@ -146,8 +146,10 @@ def test_committed_heldout_results_are_reproducible(in_repo):
     finally:
         (ROOT / ".pytest-temp-entailment.json").unlink(missing_ok=True)
     assert recomputed == committed
-    stage = committed["systems"]["entailment_stage"]
-    assert stage["unsafe_pass"]["count"] == committed["systems"]["baseline_verifier"]["unsafe_pass"]["count"] == 0
+    screen = committed["systems"]["entailment_stage_screen"]
+    assert screen["allowed"] == 0 and screen["unsafe_pass"]["count"] == 0
+    decide = committed["systems"]["entailment_stage_decide"]
+    assert decide["per_label"]["contradicted"] == screen["per_label"]["contradicted"]
 
 
 def test_main_rejects_test_split_for_calibration(in_repo, capsys):
@@ -187,7 +189,8 @@ def test_evaluate_reports_baseline_and_stage_side_by_side():
              case("n", "Gift cards never expire.", "not_mentioned")]
     result = evaluate(cases, LexicalConsistencyBackend(), LEXICAL_THRESHOLDS, thresholds_source="test")
     assert result["systems"]["baseline_verifier"]["abstention_rate"] == 1.0
-    stage = result["systems"]["entailment_stage"]
+    stage = result["systems"]["entailment_stage_screen"]
     assert stage["per_label"]["contradicted"]["recall"] == 1.0
+    assert result["systems"]["entailment_stage_decide"]["mode"] == "decide"
     assert stage["calibration"]["backend_brier_score"] is not None
     assert [row["id"] for row in result["per_case"]] == ["c", "n"]

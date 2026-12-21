@@ -51,8 +51,9 @@ class RaisingBackend:
         raise RuntimeError("model unavailable")
 
 
-def stage(backend: object, thresholds: StageThresholds = LEXICAL_THRESHOLDS) -> EntailmentStage:
-    return EntailmentStage(backend, thresholds)  # type: ignore[arg-type]
+def stage(backend: object, thresholds: StageThresholds = LEXICAL_THRESHOLDS, *,
+          emit_support: bool = True) -> EntailmentStage:
+    return EntailmentStage(backend, thresholds, emit_support=emit_support)  # type: ignore[arg-type]
 
 
 # --- lexical backend --------------------------------------------------------------------------
@@ -220,6 +221,18 @@ def test_stage_never_allows_below_thresholds_for_random_scores():
         assert stage(FixedBackend(table)).decide("Claim.", paragraphs, allow_support=False).verdict != "SUPPORTED"
 
 
+def test_default_screen_mode_never_emits_support():
+    backend = FixedBackend(scores(1.0, 0.0, 0.0))
+    screen = EntailmentStage(backend, LEXICAL_THRESHOLDS)
+    assert screen.mode == "screen" and "/screen/" in screen.identity
+    assert screen.decide("Claim.", ["A"]).verdict == "ABSTAIN"
+    assert stage(backend).decide("Claim.", ["A"]).verdict == "SUPPORTED"
+    contradiction = FixedBackend(scores(0.0, 0.1, 0.9))
+    assert EntailmentStage(contradiction, LEXICAL_THRESHOLDS).decide("Claim.", ["A"]).verdict == "CONTRADICTED"
+    claim = "You can return unused items in original packaging within thirty days of delivery for a full refund."
+    assert verify_with_entailment(claim, POLICY)["answer_verdict"] == "NEEDS_REVIEW"
+
+
 def test_stage_rejects_empty_inputs():
     assert stage(LEXICAL).decide(" ", [POLICY]).verdict == "ABSTAIN"
     assert stage(LEXICAL).decide("Claim.", []).verdict == "ABSTAIN"
@@ -239,7 +252,7 @@ def test_report_integration_decides_and_keeps_contract():
     assert "number_mismatch:duration" in claim["rule_trace"]["rules"]
     assert report["answer_verdict"] == "POLICY_VIOLATION"
     assert report["provenance"]["degraded"] is True
-    assert report["provenance"]["models"]["entailment_stage"].startswith("entailment_stage_v1/lexical")
+    assert report["provenance"]["models"]["entailment_stage"].startswith("entailment_stage_v1/screen/lexical")
     assert report["provenance"]["report_hash"] == report_hash(report)
     assert report["report_id"] != verify("You can return unused items within 60 days of delivery for a full "
                                          "refund.", POLICY)["report_id"]
@@ -247,7 +260,7 @@ def test_report_integration_decides_and_keeps_contract():
 
 def test_report_integration_supports_and_marks_unsupported():
     supported = verify_with_entailment("You can return unused items in original packaging within thirty days "
-                                       "of delivery for a full refund.", POLICY)
+                                       "of delivery for a full refund.", POLICY, stage=stage(LEXICAL))
     assert supported["answer_verdict"] == "GROUNDED"
     assert 0 < supported["claims"][0]["confidence"] <= 1
     unsupported = verify_with_entailment("Gift cards are sold in three designs.", POLICY)
@@ -342,7 +355,8 @@ def test_nli_backend_adapts_fake_scorer_and_drives_the_stage():
     result = backend.score("premise", "claim")
     assert result.entailment == pytest.approx(0.97)
     report = verify_with_entailment("Refunds are fast.", POLICY,
-                                    stage=EntailmentStage(backend, StageThresholds(0.95, 0.95, 0.95, 0.5)))
+                                    stage=EntailmentStage(backend, StageThresholds(0.95, 0.95, 0.95, 0.5),
+                                                          emit_support=True))
     assert report["claims"][0]["verdict"] == "SUPPORTED"
     assert report["claims"][0]["decided_by"] == "entailment_stage_v1/nli:fake@test"
 
@@ -359,7 +373,8 @@ def test_nli_backend_invalid_outputs_fail_closed(values):
     with pytest.raises(ValueError):
         backend.score("premise", "claim")
     report = verify_with_entailment("Refunds are fast.", POLICY,
-                                    stage=EntailmentStage(backend, StageThresholds(0.5, 0.5, 0.5, 0.2)))
+                                    stage=EntailmentStage(backend, StageThresholds(0.5, 0.5, 0.5, 0.2),
+                                                          emit_support=True))
     assert report["claims"][0]["verdict"] == "ABSTAIN"
     assert report["answer_verdict"] == "NEEDS_REVIEW"
 
@@ -374,3 +389,23 @@ def test_nli_backend_requires_scorer_and_identity():
 def test_nli_backend_from_missing_model_directory_fails(tmp_path):
     with pytest.raises((ValueError, RuntimeError, OSError)):
         NliEntailmentBackend.from_model_directory(str(tmp_path / "missing"))
+
+
+# --- module entry point -----------------------------------------------------------------------
+
+
+def test_module_entry_point_prints_summary_and_json(tmp_path, capsys):
+    from grounded.entailment import main
+
+    policy = tmp_path / "policy.txt"
+    answer = tmp_path / "answer.txt"
+    policy.write_text("Final-sale and clearance items are not refundable.\n", encoding="utf-8")
+    answer.write_text("Final-sale items can be refunded.\n", encoding="utf-8")
+    assert main(["--policy", str(policy), "--answer", str(answer)]) == 0
+    output = capsys.readouterr().out
+    assert output.startswith("Verdict: POLICY_VIOLATION (stage screen mode)")
+    assert "signals: negation_flip" in output
+    assert main(["--policy", str(policy), "--answer", str(answer), "--json", "--decide"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert "/decide/" in report["provenance"]["models"]["entailment_stage"]
+    assert main(["--policy", str(tmp_path / "missing.txt"), "--answer", str(answer)]) == 2

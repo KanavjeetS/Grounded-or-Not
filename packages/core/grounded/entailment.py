@@ -15,6 +15,9 @@ Safety contract (enforced here and covered by tests):
   in the policy blocks an allow.
 * ``UNSUPPORTED`` and ``CONTRADICTED`` are never ``GROUNDED`` under the answer
   aggregation table, so an uncertain stage cannot widen what is delivered.
+* The default *screen* mode never emits ``SUPPORTED`` at all; *decide* mode
+  (``emit_support=True``) is opt-in because the held-out run measured unsafe
+  passes for it (see ``docs/evaluation/entailment-stage.md``).
 * Reports stay marked ``degraded``; the stage is a provisional verifier, not a
   proof of policy compliance.
 
@@ -131,23 +134,37 @@ class StageDecision:
     confidence: float | None
     paragraph_index: int | None
     signals: tuple[str, ...]
-    scores: tuple[dict[str, float], ...] = field(default_factory=tuple)
+    scores: tuple[dict[str, Any], ...] = field(default_factory=tuple)
     reason: str = ""
 
 
 class EntailmentStage:
-    """Map per-paragraph backend scores to one conservative claim verdict."""
+    """Map per-paragraph backend scores to one conservative claim verdict.
 
-    def __init__(self, backend: EntailmentBackend, thresholds: StageThresholds) -> None:
+    By default the stage runs in *screen* mode: it can only add ``CONTRADICTED``
+    or ``UNSUPPORTED`` verdicts, so it never widens what is delivered. Pass
+    ``emit_support=True`` (*decide* mode) to also emit ``SUPPORTED``; the
+    held-out evaluation in ``eval/results`` measured a nonzero unsafe-pass rate
+    for that mode, so enable it only behind your own review gate.
+    """
+
+    def __init__(self, backend: EntailmentBackend, thresholds: StageThresholds, *,
+                 emit_support: bool = False) -> None:
         self.backend = backend
         self.thresholds = thresholds
+        self.emit_support = emit_support
+
+    @property
+    def mode(self) -> str:
+        return "decide" if self.emit_support else "screen"
 
     @property
     def identity(self) -> str:
-        return f"{STAGE_VERSION}/{self.backend.identity}/thresholds={self.thresholds.digest()}"
+        return f"{STAGE_VERSION}/{self.mode}/{self.backend.identity}/thresholds={self.thresholds.digest()}"
 
     def decide(self, claim: str, paragraphs: list[str], *, allow_support: bool = True,
                allow_unsupported: bool = True) -> StageDecision:
+        allow_support = allow_support and self.emit_support
         if not claim.strip() or not paragraphs or any(not paragraph.strip() for paragraph in paragraphs):
             return StageDecision("ABSTAIN", None, None, (), reason="empty_input")
         results: list[EntailmentScores] = []
@@ -159,20 +176,20 @@ class EntailmentStage:
                 results.append(scored)
         except Exception as error:  # noqa: BLE001 - every backend failure must fail closed
             return StageDecision("ABSTAIN", None, None, (), reason=f"backend_error:{type(error).__name__}")
-        score_dicts = tuple(item.as_dict() for item in results)
+        score_dicts = tuple({**item.as_dict(), "signals": list(item.signals)} for item in results)
         signals = tuple(sorted({signal for item in results for signal in item.signals}))
         t = self.thresholds
         contra_index = max(range(len(results)), key=lambda i: results[i].contradiction)
         top_contra = results[contra_index].contradiction
         if top_contra >= t.contradiction and top_contra > results[contra_index].entailment:
-            return StageDecision("CONTRADICTED", top_contra, contra_index, signals, score_dicts,
-                                 "contradiction_threshold")
+            return StageDecision("CONTRADICTED", top_contra, contra_index, results[contra_index].signals,
+                                 score_dicts, "contradiction_threshold")
         support_index = max(range(len(results)), key=lambda i: results[i].entailment)
         top_support = results[support_index].entailment
         if (allow_support and top_support >= t.support and top_contra < t.veto
                 and top_support > results[support_index].neutral):
-            return StageDecision("SUPPORTED", top_support, support_index, signals, score_dicts,
-                                 "support_threshold")
+            return StageDecision("SUPPORTED", top_support, support_index, results[support_index].signals,
+                                 score_dicts, "support_threshold")
         if (allow_unsupported and all(item.neutral >= t.unsupported for item in results)
                 and top_contra < t.veto):
             confidence = min(item.neutral for item in results)
@@ -714,8 +731,51 @@ def apply_entailment_stage(report: dict[str, Any], stage: EntailmentStage) -> di
 
 def verify_with_entailment(answer: str, policy: str, question: str = "", *,
                            stage: EntailmentStage | None = None, **kwargs: Any) -> dict[str, Any]:
-    """Run the deterministic verifier, then the fail-closed entailment stage."""
+    """Run the deterministic verifier, then the fail-closed entailment stage (screen mode by default)."""
     from grounded.verifier import verify
 
-    active = stage or EntailmentStage(LexicalConsistencyBackend(), LEXICAL_THRESHOLDS)
+    active = stage or EntailmentStage(LexicalConsistencyBackend(), LEXICAL_THRESHOLDS)  # screen mode
     return apply_entailment_stage(verify(answer, policy, question, **kwargs), active)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python -m grounded.entailment --policy FILE --answer FILE [--decide] [--json]``."""
+    import argparse
+    from pathlib import Path
+    import sys
+
+    parser = argparse.ArgumentParser(prog="python -m grounded.entailment",
+                                     description="Verify an answer with the entailment stage (screen mode).")
+    parser.add_argument("--policy", required=True, type=Path)
+    parser.add_argument("--answer", required=True, type=Path)
+    parser.add_argument("--decide", action="store_true",
+                        help="Also emit SUPPORTED (decide mode). Measured unsafe passes; keep behind review.")
+    parser.add_argument("--json", action="store_true", help="Print the full report.")
+    args = parser.parse_args(argv)
+    try:
+        stage = EntailmentStage(LexicalConsistencyBackend(), LEXICAL_THRESHOLDS, emit_support=args.decide)
+        report = verify_with_entailment(args.answer.read_text(encoding="utf-8"),
+                                        args.policy.read_text(encoding="utf-8"), stage=stage)
+    except (OSError, ValueError) as error:
+        sys.stderr.write(f"error: {error}\n")
+        return 2
+    if args.json:
+        sys.stdout.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+        return 0
+    lines = [f"Verdict: {report['answer_verdict']} (stage {stage.mode} mode)"]
+    for claim in report["claims"]:
+        lines.append(f"- {claim['verdict']}: {claim['text'].strip()}")
+        if claim.get("decided_by"):
+            lines.append(f"  decided by {claim['decided_by']}")
+        for item in claim["evidence"][:1]:
+            lines.append(f"  evidence: {item['text'].strip()}")
+        rules = (claim.get("rule_trace") or {}).get("rules") or []
+        signals = [rule for rule in rules if isinstance(rule, str) and not rule.startswith("coverage:")]
+        if signals:
+            lines.append(f"  signals: {', '.join(signals)}")
+    sys.stdout.write("\n".join(lines) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

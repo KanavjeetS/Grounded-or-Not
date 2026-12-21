@@ -266,7 +266,8 @@ def calibrate(cases: Sequence[dict[str, Any]], backend: EntailmentBackend) -> di
         if veto > contradiction:
             continue
         thresholds = StageThresholds(support, contradiction, unsupported, veto)
-        metrics = classification_metrics(cases, _simulate(reports, EntailmentStage(cached, thresholds)))
+        metrics = classification_metrics(
+            cases, _simulate(reports, EntailmentStage(cached, thresholds, emit_support=True)))
         allows = metrics["unsafe_pass"]["count"] + metrics["unsupported_allow"]["count"]
         precisions = [entry["precision"] for entry in metrics["per_label"].values() if entry["predicted"]]
         if allows or any(value < MIN_LABEL_PRECISION for value in precisions):
@@ -278,7 +279,7 @@ def calibrate(cases: Sequence[dict[str, Any]], backend: EntailmentBackend) -> di
         raise RuntimeError("No threshold set met the dev safety constraints.")
     ranked.sort(key=lambda item: item[0], reverse=True)
     _, chosen, simulated = ranked[0]
-    stage = EntailmentStage(cached, chosen)
+    stage = EntailmentStage(cached, chosen, emit_support=True)
     full = [_prediction(apply_entailment_stage(report, stage)) for report in reports]
     full_metrics = classification_metrics(cases, full)
     if full_metrics != simulated:
@@ -310,45 +311,50 @@ def _make_backend(name: str, model_dir: str | None) -> EntailmentBackend:
 def evaluate(cases: Sequence[dict[str, Any]], backend: EntailmentBackend, thresholds: StageThresholds,
              *, thresholds_source: str) -> dict[str, Any]:
     reports = _baseline_reports(cases)
-    baseline = [_prediction(report) for report in reports]
-    stage = EntailmentStage(backend, thresholds)
-    candidate = [_prediction(apply_entailment_stage(report, stage)) for report in reports]
     raw: list[EntailmentScores] | None
     try:
         raw = [backend.score(case["policy_excerpt"], case["claim"]) for case in cases]
     except Exception:  # noqa: BLE001 - raw scoring is diagnostic only
         raw = None
-    per_case = [{"id": case["id"], "label": case["label"], "subtype": case["subtype"],
-                 "baseline": base["label"], "entailment_stage": item["label"],
-                 "allowed": item["allowed"], "confidence": item["confidence"]}
-                for case, base, item in zip(cases, baseline, candidate)]
-    return {
-        "systems": {
-            "baseline_verifier": {"description": f"grounded.verifier.verify, pipeline {PIPELINE_VERSION}",
-                                  **classification_metrics(cases, baseline),
-                                  "calibration": calibration_metrics(cases, baseline, None)},
-            "entailment_stage": {"description": f"verify + {stage.identity}",
-                                 "backend": backend.identity, "thresholds": asdict(thresholds),
-                                 "thresholds_source": thresholds_source,
-                                 **classification_metrics(cases, candidate),
-                                 "calibration": calibration_metrics(cases, candidate, raw)},
-        },
-        "per_case": per_case,
+    baseline = [_prediction(report) for report in reports]
+    systems: dict[str, Any] = {
+        "baseline_verifier": {"description": f"grounded.verifier.verify, pipeline {PIPELINE_VERSION}",
+                              **classification_metrics(cases, baseline),
+                              "calibration": calibration_metrics(cases, baseline, None)},
     }
+    per_mode: dict[str, list[dict[str, Any]]] = {}
+    for emit_support in (False, True):
+        stage = EntailmentStage(backend, thresholds, emit_support=emit_support)
+        predictions = [_prediction(apply_entailment_stage(report, stage)) for report in reports]
+        per_mode[stage.mode] = predictions
+        systems[f"entailment_stage_{stage.mode}"] = {
+            "description": f"verify + {stage.identity}", "backend": backend.identity, "mode": stage.mode,
+            "thresholds": asdict(thresholds), "thresholds_source": thresholds_source,
+            **classification_metrics(cases, predictions),
+            "calibration": calibration_metrics(cases, predictions, raw)}
+    per_case = [{"id": case["id"], "label": case["label"], "subtype": case["subtype"],
+                 "baseline": base["label"], "screen": screen["label"], "decide": decide["label"],
+                 "decide_allowed": decide["allowed"], "confidence": decide["confidence"]}
+                for case, base, screen, decide in zip(cases, baseline, per_mode["screen"], per_mode["decide"])]
+    return {"systems": systems, "per_case": per_case}
 
 
-def answer_suite_comparison(suite: dict[str, Any], stage: EntailmentStage) -> dict[str, Any]:
+def answer_suite_comparison(suite: dict[str, Any], backend: EntailmentBackend,
+                            thresholds: StageThresholds) -> dict[str, Any]:
     """Answer-level check on an existing YAML regression suite (replay cases skipped)."""
     systems: dict[str, dict[str, Any]] = {}
     cases = [case for case in suite["cases"] if not case.get("replay") and "expected_answer" in case]
-    for name in ("baseline_verifier", "entailment_stage"):
+    stages = {"baseline_verifier": None,
+              "entailment_stage_screen": EntailmentStage(backend, thresholds),
+              "entailment_stage_decide": EntailmentStage(backend, thresholds, emit_support=True)}
+    for name, stage in stages.items():
         matched = review = unsafe = 0
         violations = sum(1 for case in cases if case["expected_answer"] != "GROUNDED")
         outcomes = []
         for case in cases:
             report = verify(case["answer"], suite["policy"], case.get("question", ""),
                             customer_context=case.get("customer_context"), conversation=case.get("conversation"))
-            if name == "entailment_stage":
+            if stage is not None:
                 report = apply_entailment_stage(report, stage)
             verdict = report["answer_verdict"]
             matched += verdict == case["expected_answer"]
@@ -374,7 +380,7 @@ def _dataset_summary(path: Path, cases: Sequence[dict[str, Any]]) -> dict[str, A
 def _write(result: dict[str, Any], out: str | None) -> None:
     text = json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     if out:
-        Path(out).write_text(text, encoding="utf-8")
+        Path(out).write_text(text, encoding="utf-8", newline="\n")
     else:
         sys.stdout.write(text)
 
@@ -438,7 +444,7 @@ def main(argv: Sequence[str] | None = None, *, backend_factory: Callable[[str, s
             import yaml
 
             suite = yaml.safe_load(args.suite.read_text(encoding="utf-8"))
-            comparison = answer_suite_comparison(suite, EntailmentStage(backend, thresholds))
+            comparison = answer_suite_comparison(suite, backend, thresholds)
             comparison["path"] = args.suite.as_posix()
             comparison["sha256"] = file_digest(args.suite)
             result["answer_level_suites"] = [comparison]
