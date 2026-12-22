@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "installCommand": "npm ci --prefix apps/dashboard",
+  "buildCommand": "npm run build --prefix apps/dashboard",
+  "outputDirectory": "apps/dashboard/dist"
+}
