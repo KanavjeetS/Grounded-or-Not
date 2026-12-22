@@ -1,0 +1,20 @@
+# Gitleaks configuration: the default rules, plus two reviewed false positives.
+# Every allowlisted match below was checked by hand on 22 Dec 2026; none is a credential.
+title = "Grounded-or-Not secret scan"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Reviewed false positives"
+# Pinned SHA-256 digests of public model files (models/*.json, grounded/*.py).
+# They prove which weights were downloaded; they unlock nothing.
+regexTarget = "line"
+regexes = [
+  '''"[\w.-]+\.(json|safetensors|txt|model)"\s*:\s*[\[\("]''',
+]
+# Throwaway keys built inside tests to exercise API-key auth.
+paths = [
+  '''^tests/test_request_auth\.py$''',
+  '''^tests/test_cli_runtime_failures\.py$''',
+]
