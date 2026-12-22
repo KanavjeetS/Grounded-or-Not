@@ -1,0 +1,5 @@
+# Vercel builds only the static dashboard (apps/dashboard); the Python service runs elsewhere.
+models/
+eval/
+tests/
+.venv/
