@@ -532,8 +532,19 @@ def _reschedule_batch_after_turn(
 
 
 def _verify_batch_item(request_json: str) -> dict[str, Any]:
-    request = _validated_request(GroundedVerificationRequest.model_validate_json(request_json))
-    return _run_request_verification(request)
+    data = load_json(request_json)
+    # Old producers serialized every default after validation. Recover that exact stored
+    # shape, without accepting invalid explicit nulls at the public upload boundary.
+    legacy_fields = set(GroundedVerificationRequest.model_fields) - {"entailment_screen"}
+    if isinstance(data, dict) and set(data) == legacy_fields:
+        absent = {"conversation", "customer_context", "bot_context", "as_of", "mode"}
+        data = {k: v for k, v in data.items() if not (k in absent and v is None)}
+    request = _validated_request(GroundedVerificationRequest.model_validate(data))
+    try:
+        return _run_request_verification(request)
+    except ValueError as error:
+        # Match /v1/verify when a validated row exceeds the opt-in screen budget.
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 async def _renew_batch_lease(batch_id: str, tenant_id: str, worker_id: str) -> None:
@@ -1081,6 +1092,11 @@ async def compile_uploaded_policy(
     return {"snapshot": snapshot, "rules": None, "draft_only": True}
 
 
+def _batch_identity_payload(validated: GroundedVerificationRequest) -> str:
+    """Keep pre-screen idempotency keys stable while separating opt-in decisions."""
+    return validated.model_dump_json(exclude=set() if validated.entailment_screen else {"entailment_screen"})
+
+
 @app.post("/v1/batches", status_code=202)
 async def create_verification_batch(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
     """Queue a bounded JSON Lines file for tenant-scoped verification."""
@@ -1096,6 +1112,8 @@ async def create_verification_batch(request: Request, file: UploadFile = File(..
     if len(payload) > _MAX_BATCH_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="The JSON Lines file exceeds the 8 MiB batch limit.")
     requests: list[str] = []
+    idempotency_key = request.headers.get("idempotency-key")
+    key_material: list[str] = []
     for line_number, line in enumerate(payload.splitlines(), start=1):
         if not line.strip():
             continue
@@ -1112,15 +1130,18 @@ async def create_verification_batch(request: Request, file: UploadFile = File(..
                 status_code=422,
                 detail=f"Invalid verification request on JSON Lines line {line_number}.",
             ) from None
-        requests.append(validated.model_dump_json())
+        requests.append(validated.model_dump_json(exclude_unset=True))
+        if idempotency_key:
+            # Hash the prior normalized defaults for legacy/off semantics; omitted and
+            # explicitly disabled screens match existing keys, while enabled is distinct.
+            key_material.append(_batch_identity_payload(validated))
         if len(requests) > _MAX_BATCH_ITEMS:
             raise HTTPException(status_code=413, detail="A verification batch may contain at most 500 items.")
     if not requests:
         raise HTTPException(status_code=422, detail="The JSON Lines file contains no verification requests.")
-    idempotency_key = request.headers.get("idempotency-key")
     key_hash = hashlib.sha256(idempotency_key.encode("ascii")).hexdigest() if idempotency_key else None
     payload_hash = hashlib.sha256(
-        json.dumps(requests, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        json.dumps(key_material, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     ).hexdigest() if key_hash else None
     try:
         batch_id = await asyncio.to_thread(

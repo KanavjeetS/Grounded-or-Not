@@ -20,7 +20,8 @@ def rows():
 class ProtocolTest(unittest.TestCase):
     def test_panel_selection_is_order_and_label_independent(self):
         data = rows()
-        ids = lambda data: [i for i, _ in x.fixed_panel(map(json.dumps, data), 3)]
+        def ids(data):
+            return [i for i, _ in x.fixed_panel(map(json.dumps, data), 3)]
         self.assertEqual(ids(data), ids(reversed(data)))
         self.assertEqual(ids(data), ids([dict(r, gold_label='neutral') for r in data]))
 

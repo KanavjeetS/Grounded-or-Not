@@ -41,7 +41,7 @@ def validate_replay_inputs(
     }
     contract_request["policy_set"] = policy
     validated = validate_request(contract_request)
-    result = validated.model_dump(exclude_none=True)
+    result = validated.model_dump(exclude_none=True, exclude={"entailment_screen"})
     result["policy"] = result.pop("policy_set")
     if policy_clause_ids is not None:
         result["policy_clause_ids"] = policy_clause_ids
