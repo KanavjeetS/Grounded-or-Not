@@ -101,3 +101,32 @@ def test_real_pinned_cpu_worker_api_and_replay():
         assert "/unavailable/" not in report["provenance"]["models"]["entailment_stage"]
         reply = client.post("/v1/replay", json={"report": report, "request": {"answer": ANSWER, "policy": POLICY}})
         assert reply.status_code == 200 and reply.json()["matched"]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Admission file lock is Linux-only.")
+def test_shared_lock_contention_timeout_and_replay_are_fail_closed(tmp_path, monkeypatch):
+    import fcntl
+    import subprocess
+
+    lock = tmp_path / "model.lock"
+    for key, val in zip(MODEL_SETUP, (sys.executable, str(tmp_path), str(lock)), strict=True):
+        monkeypatch.setenv(key, val)
+    calls = []
+
+    def timeout(*args, **kwargs):
+        calls.append(kwargs)
+        raise subprocess.TimeoutExpired(args[0], timeout=kwargs["timeout"])
+
+    monkeypatch.setattr(runtime_nli.subprocess, "run", timeout)
+    with lock.open("a+b") as file:
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        report = verify(ANSWER, POLICY, entailment_model_screen=True)
+        assert report["claims"][0]["verdict"] == "ABSTAIN"
+        assert not calls
+    report = verify(ANSWER, POLICY, entailment_model_screen=True)
+    assert report["claims"][0]["verdict"] == "ABSTAIN"
+    assert len(calls) == 1 and calls[0]["timeout"] == 60
+    assert calls[0]["env"]["HF_HUB_OFFLINE"] == "1"
+    assert calls[0]["env"]["TRANSFORMERS_OFFLINE"] == "1"
+    with pytest.raises(RuntimeError, match="unavailable"):
+        replay_report(report, {"answer": ANSWER, "policy": POLICY})
