@@ -2,12 +2,16 @@
 
 import json
 from pathlib import Path
-import resource
 import sys
 
 # Set hard limits before importing the ML runtime. This file is invoked with -I.
-resource.setrlimit(resource.RLIMIT_AS, (8 * 1024**3, 8 * 1024**3))
-resource.setrlimit(resource.RLIMIT_CPU, (40, 40))
+if sys.platform == "linux":
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_AS, (8 * 1024**3, 8 * 1024**3))
+    resource.setrlimit(resource.RLIMIT_CPU, (40, 40))
+else:
+    raise SystemExit("The isolated model worker is available on Linux only.")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from grounded.modernbert import ModernBertScorer  # noqa: E402

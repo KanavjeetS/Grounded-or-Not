@@ -23,15 +23,69 @@ PAYLOAD = {"answer": "The library opens on Monday.", "policy_set": "The library 
 KEY = sha256(b"synthetic-rollout-rehearsal-key").hexdigest()
 
 
+class DrillCheckFailed(RuntimeError):
+    """The supplied reason is always a fixed, non-sensitive source-code label."""
+
+
 def expect(condition, reason):
     if not condition:
-        raise RuntimeError(reason)
+        raise DrillCheckFailed(reason)
 
+
+SAFE_DIAGNOSTICS = {
+    'PostgreSQL mode requires dedicated hosted CI',
+    'batch count changed',
+    'batch did not finish successfully',
+    'batch schema changed across rollback rehearsal',
+    'batch schema inspection returned no rows',
+    'cross-tenant receipt or report visible',
+    'database operation failed',
+    'disposable cleanup failed',
+    'disposable rows remain',
+    'filesystem failure',
+    'idempotent retry created a duplicate',
+    'import failure',
+    'invalid data',
+    'new receipt lost on rollback',
+    'new report content lost on rollback',
+    'old binary falsely replayed a new profile',
+    'old report did not replay',
+    'old request was not durable',
+    'prior idempotency fingerprint changed',
+    'prior queue lost',
+    'prior receipt changed',
+    'prior report changed',
+    'profile allowed delivery',
+    'profile report crossed tenant',
+    'profile widened delivery',
+    'recovered pre-upgrade job report differs',
+    'refusing any non-CI service',
+    'rollback not completed',
+    'rollback queue not drained',
+    'rollback widened delivery',
+    'runtime failure',
+    'unexpected baseline report',
+    'unexpected exception',
+    'unexpected worker reservation',
+    'wrong imported release package',
+}
 
 def command(args, *, cwd=None, env=None, timeout=90):
     result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, timeout=timeout)
     if result.returncode != 0:
         # Avoid leaking database URLs or environment data in CI error output.
+        if "--phase" in args:
+            phase_name = args[args.index("--phase") + 1]
+            try:
+                issue = json.loads(result.stdout)
+            except (ValueError, UnicodeError):
+                issue = {}
+            # Child emits only a fixed assertion or exception-type and phase; never
+            # forward stdout/stderr or a raw exception string from the database.
+            label = issue.get("label") if isinstance(issue, dict) else None
+            if not isinstance(label, str) or label not in SAFE_DIAGNOSTICS:
+                label = "child failed before structured diagnostics"
+            raise RuntimeError(f"Rehearsal phase {phase_name} failed: {label}")
         raise RuntimeError(f"Rehearsal command failed: {Path(args[0]).name}, exit={result.returncode}")
     return result.stdout
 
@@ -172,7 +226,8 @@ def phase(mode, state_path):
             schema = connection.execute(
                 "SELECT table_name, column_name, ordinal_position, data_type, is_nullable "
                 "FROM information_schema.columns WHERE table_schema = 'public' "
-                "AND table_name LIKE 'verification_%' ORDER BY table_name, ordinal_position"
+                "AND table_name IN ('verification_batches', 'verification_batch_items', "
+                "'verification_batch_webhook_events') ORDER BY table_name, ordinal_position"
             ).fetchall()
         else:
             schema = connection.execute(
@@ -230,6 +285,20 @@ if __name__ == "__main__":
     parser.add_argument("--state", type=Path)
     args = parser.parse_args()
     if args.phase:
-        phase(args.phase, args.state)
+        import sqlite3
+        try:
+            phase(args.phase, args.state)
+        except DrillCheckFailed as error:
+            label = str(error) if str(error) in SAFE_DIAGNOSTICS else "unexpected exception"
+            print(json.dumps({"label": label}))
+            sys.exit(1)
+        except Exception as error:
+            label = ("import failure" if isinstance(error, ImportError) else
+                     "database operation failed" if isinstance(error, sqlite3.Error) else
+                     "filesystem failure" if isinstance(error, OSError) else
+                     "invalid data" if isinstance(error, (ValueError, TypeError)) else
+                     "runtime failure" if isinstance(error, RuntimeError) else "unexpected exception")
+            print(json.dumps({"label": label}))
+            sys.exit(1)
     else:
         print(json.dumps(drill(args.store), indent=2))

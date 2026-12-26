@@ -31,3 +31,14 @@ explicitly excluded the non-PyPI `en-core-web-sm` wheel (3.8.0, unavailable in t
 index) and the editable project distribution. This is not an audit of the optional Docling/image
 extras or the separate CPU-model environment. Exact-head hosted package/container scans remain
 required before claiming the release gate is green.
+
+The full-history secret scan identified exactly three public integrity digests in the genuine
+ModernBERT measurement JSON as generic API-key-like random strings (historical commit
+`148130715c6620f8600fd961114544124263b24e`, lines 9–11). The tokenizer, tokenizer configuration,
+and special-token map SHA-256 values are the public pinned artifact integrity values committed
+in `packages/core/grounded/modernbert.py`; all three were independently recomputed from the
+downloaded pinned files and match exactly. They do not authenticate or grant access to anything.
+The repository-root `.gitleaksignore` uses the [official documented fingerprint syntax](https://github.com/gitleaks/gitleaks#-gitleaksignore)
+for only the three exact historical findings. The report is unchanged; full history scanning,
+default detection rules, and all other findings remain enabled. A moved/copied match or a new
+commit matching the rule is not globally excluded and must be reviewed separately.
