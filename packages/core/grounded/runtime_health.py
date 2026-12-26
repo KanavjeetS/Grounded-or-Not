@@ -64,9 +64,10 @@ def runtime_health() -> dict[str, Any]:
             "limited_automatic_verdicts": True,
             "automatic_verdict_scope": ["exact_policy_echo_v1", "exact_duration_subset_v1"],
             "reason": (
-                "Only exact policy echoes and one narrowly constrained anchored-duration subset rule can emit "
-                "automatic verdicts. Other factual claims abstain because semantic policy binding and evidence "
-                "verification are unavailable; this provisional behavior is not production-qualified."
+                "By default, only exact policy echoes and one narrowly constrained anchored-duration subset rule can emit "
+                "automatic verdicts. Optional lexical or operator-configured local model screens can flag "
+                "contradictions or unsupported claims but cannot add support. Independent real-world policy "
+                "validation and production qualification remain incomplete."
             ),
         },
         "checks": checks,

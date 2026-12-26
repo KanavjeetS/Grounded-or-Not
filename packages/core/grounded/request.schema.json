@@ -41,7 +41,9 @@
     "bot_context": {"type": "array", "items": {"type": "string"}},
     "as_of": {"type": "string", "format": "date-time"},
     "mode": {"enum": ["audit", "inline", "ci"]},
-    "use_tier_a_decomposer": {"type": ["boolean", "null"]}
+    "use_tier_a_decomposer": {"type": ["boolean", "null"]},
+    "entailment_screen": {"type": "boolean"},
+    "entailment_model_screen": {"type": "boolean"}
   },
   "additionalProperties": false
 }

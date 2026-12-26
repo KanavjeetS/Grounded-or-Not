@@ -1,0 +1,51 @@
+{
+  "protocol": "grounded-xnli-dev-v1-english-nli-v1",
+  "archive_sha256": "4ba1d5e1afdb7161f0f23c66dc787802ccfa8a25a3ddd3b165a35e50df346ab1",
+  "member": "XNLI-1.0/xnli.dev.jsonl",
+  "model": "tasksource/ModernBERT-large-nli",
+  "revision": "ca476cb923a8637073d4ceb0f19f7fc236e260d4",
+  "artifact_sha256": {
+    "config.json": "97a0f2b487b248bb2fe2b9b4a7b699b162cccca7649605a92c68f184a7ba0a55",
+    "tokenizer.json": "05c5c40d6a7c23400de4486f6cb365b9a858de6da81bdcbfe1aff016d2a2cc23",
+    "tokenizer_config.json": "9654072f7c873161814043cf08cb5ed72f71d0b935abcd4e267935cb34352c21",
+    "special_tokens_map.json": "ea97ecdbcc73713039d8d64dbb05e3689495c96657fbd9a18f5bed381be81049",
+    "model.safetensors": "f56738ff6d17e2c4b28eac0969290cc5325be886a7be069ddc2c6d69128f1e2a"
+  },
+  "panel_id_sha256": "6c1295547bdccf9089668abefab5b59c046dc538d4a6991d40ac65cbf6ab14c8",
+  "pairs": 64,
+  "language": "en",
+  "scope": "uncalibrated pair argmax, overlap unknown, not production verdict",
+  "runtime": {
+    "python": "3.12.16",
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "processor": "",
+    "torch": "2.15.0+cpu",
+    "transformers": "5.27.1",
+    "artifact_manifest_sha256": "24c19e36b852bca4551d67c64902e19fb7b7bff08b4a55ed478c8c3f3c3c0a36"
+  },
+  "load_seconds_including_hash_check": 11.14431000500008,
+  "first_pair_seconds": 0.81965093800045,
+  "warm_pair_seconds_median": 0.3952924900004291,
+  "warm_pair_seconds_max": 0.7948359099991649,
+  "score_repeat_exact_match": true,
+  "score_digest": "463e361922e72e16d90e4e01d71a776f94aa3aed11c4700f765c0dafff5a4bda",
+  "peak_process_rss_kib_linux": 1821440,
+  "confusion_gold_by_predicted": {
+    "entailment": {
+      "entailment": 10,
+      "neutral": 4,
+      "contradiction": 0
+    },
+    "neutral": {
+      "entailment": 2,
+      "neutral": 24,
+      "contradiction": 1
+    },
+    "contradiction": {
+      "entailment": 1,
+      "neutral": 0,
+      "contradiction": 22
+    }
+  },
+  "accuracy": 0.875
+}

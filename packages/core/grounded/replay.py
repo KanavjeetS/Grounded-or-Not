@@ -41,7 +41,7 @@ def validate_replay_inputs(
     }
     contract_request["policy_set"] = policy
     validated = validate_request(contract_request)
-    result = validated.model_dump(exclude_none=True)
+    result = validated.model_dump(exclude_none=True, exclude={"entailment_screen", "entailment_model_screen"})
     result["policy"] = result.pop("policy_set")
     if policy_clause_ids is not None:
         result["policy_clause_ids"] = policy_clause_ids
@@ -81,6 +81,17 @@ def replay_report(report: dict[str, Any], request: dict[str, Any]) -> dict[str, 
     if report["provenance"].get("pipeline") != PIPELINE_VERSION:
         raise RuntimeError("The report's pipeline version is unavailable in this installation.")
     request = validate_replay_inputs(request)
+    from grounded.entailment import lexical_screen_stage, screen_verified_report
+
+    recorded_models = report["provenance"].get("models") or {}
+    used_screen = "entailment_stage" in recorded_models
+    legacy_screen = used_screen and recorded_models["entailment_stage"] == lexical_screen_stage(legacy=True).identity
+    from grounded.runtime_nli import PROFILE, FAILURE, runtime_model_screen
+
+    identity = recorded_models.get("entailment_stage", "")
+    model_screen = identity.startswith(f"entailment_stage_v1/screen/{PROFILE}/") and FAILURE not in identity
+    if used_screen and not model_screen and not legacy_screen and identity != lexical_screen_stage().identity:
+        raise RuntimeError("The recorded entailment stage is unavailable for deterministic runtime replay.")
     requested_tier_a = request.get("use_tier_a_decomposer")
     policy_clause_ids = request.get("policy_clause_ids")
     models = report.get("provenance", {}).get("models")
@@ -90,6 +101,12 @@ def replay_report(report: dict[str, Any], request: dict[str, Any]) -> dict[str, 
     actual = verify(request["answer"], request["policy"], request.get("question", ""),
                     customer_context=request.get("customer_context"), conversation=request.get("conversation"),
                     use_tier_a=report_used_tier_a, policy_clause_ids=policy_clause_ids)
+    if model_screen:
+        actual = runtime_model_screen(actual)
+        if actual["provenance"]["models"]["entailment_stage"] != identity:
+            raise RuntimeError("The recorded local model runtime is unavailable for replay.")
+    elif used_screen:
+        actual = screen_verified_report(actual, legacy=legacy_screen)
     return {"schema_version": "0.1", "expected_hash": expected,
             "actual_hash": actual["provenance"]["report_hash"],
             "matched": expected == actual["provenance"]["report_hash"],

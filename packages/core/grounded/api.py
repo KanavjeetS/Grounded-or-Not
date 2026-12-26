@@ -532,8 +532,19 @@ def _reschedule_batch_after_turn(
 
 
 def _verify_batch_item(request_json: str) -> dict[str, Any]:
-    request = _validated_request(GroundedVerificationRequest.model_validate_json(request_json))
-    return _run_request_verification(request)
+    data = load_json(request_json)
+    # Old producers serialized every default after validation. Recover that exact stored
+    # shape, without accepting invalid explicit nulls at the public upload boundary.
+    legacy_fields = set(GroundedVerificationRequest.model_fields) - {"entailment_screen", "entailment_model_screen"}
+    if isinstance(data, dict) and set(data) == legacy_fields:
+        absent = {"conversation", "customer_context", "bot_context", "as_of", "mode"}
+        data = {k: v for k, v in data.items() if not (k in absent and v is None)}
+    request = _validated_request(GroundedVerificationRequest.model_validate(data))
+    try:
+        return _run_request_verification(request)
+    except ValueError as error:
+        # Match /v1/verify when a validated row exceeds the opt-in screen budget.
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 async def _renew_batch_lease(batch_id: str, tenant_id: str, worker_id: str) -> None:
@@ -584,33 +595,32 @@ async def _run_verification_batch(
                 ordinal, request_json = item
                 item_started = perf_counter()
                 outcome = "processed"
+                error_code = None
+                result_json = None
                 try:
                     report = await asyncio.to_thread(_verify_batch_item, request_json)
                     result_json = json.dumps(report, ensure_ascii=False, separators=(",", ":"))
-                    await asyncio.to_thread(
-                        batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
-                        result_json=result_json, error_code=None, worker_id=owner,
-                    )
                 except HTTPException as error:
                     outcome = "rejected"
-                    await asyncio.to_thread(
-                        batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
-                        result_json=None, error_code=f"request_rejected_{error.status_code}", worker_id=owner,
-                    )
+                    error_code = f"request_rejected_{error.status_code}"
+                except batch_jobs.BatchStoreError:
+                    raise
                 except Exception:
                     outcome = "failed"
+                    error_code = "verification_failed"
                     logger.warning("Verification failed for one durable batch item.")
-                    await asyncio.to_thread(
-                        batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
-                        result_json=None, error_code="verification_failed", worker_id=owner,
-                    )
-                finally:
-                    record_batch_item_metrics(
-                        getattr(app.state, "grounded_batch_item_counter", None),
-                        getattr(app.state, "grounded_batch_item_duration", None),
-                        outcome,
-                        perf_counter() - item_started,
-                    )
+                # A lost write acknowledgement does not invalidate the verification.
+                # Leave recovery to the lease owner and never persist a conflicting result.
+                await asyncio.to_thread(
+                    batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
+                    result_json=result_json, error_code=error_code, worker_id=owner,
+                )
+                record_batch_item_metrics(
+                    getattr(app.state, "grounded_batch_item_counter", None),
+                    getattr(app.state, "grounded_batch_item_duration", None),
+                    outcome,
+                    perf_counter() - item_started,
+                )
             status = await asyncio.to_thread(batch_jobs.finish_batch, batch_id, tenant_id, worker_id=owner)
             if status in {"succeeded", "completed_with_errors", "cancelled"}:
                 record_batch_job_metric(getattr(app.state, "grounded_batch_job_counter", None), status)
@@ -879,7 +889,7 @@ def verify_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail=str(error)) from error
 
 
-@app.post("/v1/guardrail", response_model=GuardrailResponse)
+@app.post("/v1/guardrail", response_model=GuardrailResponse, response_model_exclude_unset=True)
 def guardrail_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
     """Return a buffered report and conservative provisional delivery action."""
     if request.mode != "inline":
@@ -1082,6 +1092,12 @@ async def compile_uploaded_policy(
     return {"snapshot": snapshot, "rules": None, "draft_only": True}
 
 
+def _batch_identity_payload(validated: GroundedVerificationRequest) -> str:
+    """Keep pre-screen idempotency keys stable while separating opt-in decisions."""
+    exclude = {field for field in ("entailment_screen", "entailment_model_screen") if not getattr(validated, field)}
+    return validated.model_dump_json(exclude=exclude)
+
+
 @app.post("/v1/batches", status_code=202)
 async def create_verification_batch(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
     """Queue a bounded JSON Lines file for tenant-scoped verification."""
@@ -1097,6 +1113,8 @@ async def create_verification_batch(request: Request, file: UploadFile = File(..
     if len(payload) > _MAX_BATCH_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="The JSON Lines file exceeds the 8 MiB batch limit.")
     requests: list[str] = []
+    idempotency_key = request.headers.get("idempotency-key")
+    key_material: list[str] = []
     for line_number, line in enumerate(payload.splitlines(), start=1):
         if not line.strip():
             continue
@@ -1113,15 +1131,18 @@ async def create_verification_batch(request: Request, file: UploadFile = File(..
                 status_code=422,
                 detail=f"Invalid verification request on JSON Lines line {line_number}.",
             ) from None
-        requests.append(validated.model_dump_json())
+        requests.append(validated.model_dump_json(exclude_unset=True))
+        if idempotency_key:
+            # Hash the prior normalized defaults for legacy/off semantics; omitted and
+            # explicitly disabled screens match existing keys, while enabled is distinct.
+            key_material.append(_batch_identity_payload(validated))
         if len(requests) > _MAX_BATCH_ITEMS:
             raise HTTPException(status_code=413, detail="A verification batch may contain at most 500 items.")
     if not requests:
         raise HTTPException(status_code=422, detail="The JSON Lines file contains no verification requests.")
-    idempotency_key = request.headers.get("idempotency-key")
     key_hash = hashlib.sha256(idempotency_key.encode("ascii")).hexdigest() if idempotency_key else None
     payload_hash = hashlib.sha256(
-        json.dumps(requests, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        json.dumps(key_material, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     ).hexdigest() if key_hash else None
     try:
         batch_id = await asyncio.to_thread(
@@ -1216,6 +1237,8 @@ def delete_verification_batch(batch_id: str, request: Request) -> Response:
 @app.post("/v1/model-review")
 def model_review(request: GroundedVerificationRequest) -> dict[str, Any]:
     request = _validated_request(request)
+    if request.entailment_screen or request.entailment_model_screen:
+        raise HTTPException(status_code=422, detail="Use /v1/verify or /v1/guardrail for the lexical screen.")
     try:
         return review_with_models(request.answer, request.policy_text(), request.question, grounding_service, nli_service,
                                   customer_context=request.customer_context,
@@ -1235,6 +1258,8 @@ def _validated_request(
             request = validate_request(request.model_dump(mode="json", exclude_unset=True))
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    if request.entailment_screen and request.entailment_model_screen:
+        raise HTTPException(status_code=422, detail="Choose only one entailment screen.")
     if request.as_of is not None:
         raise HTTPException(status_code=501, detail="Historical policy resolution is not available in the local verifier.")
     if request.mode == "inline" and not allow_inline:
@@ -1258,7 +1283,8 @@ def _run_request_verification(request: GroundedVerificationRequest) -> dict[str,
             request.answer, request.policy_text(), request.question,
             customer_context=request.customer_context,
             conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
-            use_tier_a=use_tier_a,
+            use_tier_a=use_tier_a, entailment_screen=request.entailment_screen,
+            entailment_model_screen=request.entailment_model_screen,
         )
         if span is not None:
             span.set_attribute("grounded.verifier.claim_count", len(report["claims"]))

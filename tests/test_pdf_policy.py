@@ -3,7 +3,8 @@ from hashlib import sha256
 from types import SimpleNamespace
 
 import pytest
-from reportlab.pdfgen import canvas
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from typer.testing import CliRunner
 
 from grounded.cli import app
@@ -17,14 +18,34 @@ from grounded.snapshot_review import review_snapshot
 
 
 def make_pdf(path, pages, title=None):
-    pdf = canvas.Canvas(str(path), invariant=1)
+    # Build the native text-only PDF fixture with our existing production parser's
+    # writer; no image codecs or additional test-only PDF dependency are required.
+    writer = PdfWriter()
     if title is not None:
-        pdf.setTitle(title)
+        writer.add_metadata({"/Title": title})
     for text in pages:
-        if text is not None:
-            pdf.drawString(72, 700, text)
-        pdf.showPage()
-    pdf.save()
+        page = writer.add_blank_page(width=612, height=792)
+        if text is None:
+            continue
+        page[NameObject("/Resources")] = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): DictionaryObject({
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            })}),
+        })
+        operations = ["BT /F1 12 Tf 20 TL 72 700 Td"]
+        for index, line in enumerate(text.splitlines()):
+            if index:
+                operations.append("T*")
+            escaped = line.replace(chr(92), chr(92) * 2).replace("(", chr(92) + "(").replace(")", chr(92) + ")")
+            operations.append(f"({escaped}) Tj")
+        operations.append("ET")
+        stream = DecodedStreamObject()
+        stream.set_data("\n".join(operations).encode("ascii"))
+        page[NameObject("/Contents")] = writer._add_object(stream)
+    writer.write(path)
+    writer.close()
 
 
 def test_docling_converter_pins_layout_revision():
@@ -251,10 +272,7 @@ def test_pdf_page_number_survives_index_search(tmp_path):
 
 def test_pdf_single_newline_sections_keep_page_and_source_spans(tmp_path):
     source = tmp_path / "policy.pdf"
-    pdf = canvas.Canvas(str(source), invariant=1)
-    pdf.drawString(72, 700, "4.2 Refunds are subject to Section 4.3.")
-    pdf.drawString(72, 680, "4.3 Clearance is final sale.")
-    pdf.save()
+    make_pdf(source, ["4.2 Refunds are subject to Section 4.3.\n4.3 Clearance is final sale."])
     snapshot = compile_text_policies(tmp_path, include_pdf=True)
     assert snapshot["compiler"] == "pdf-clauses-0.2"
     assert len(snapshot["clauses"]) == 2

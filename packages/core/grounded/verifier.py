@@ -110,7 +110,7 @@ def _duration_subset_policy_match(
 def verify(answer: str, policy: str, question: str = "", *,
            customer_context: dict[str, Any] | None = None,
            conversation: list[dict[str, Any]] | None = None,
-           use_tier_a: bool = False,
+           use_tier_a: bool = False, entailment_screen: bool = False, entailment_model_screen: bool = False,
            policy_clause_ids: list[str] | None = None) -> dict[str, Any]:
     """Create a review report for an answer against the supplied policy text."""
     if not answer.strip():
@@ -284,4 +284,14 @@ def verify(answer: str, policy: str, question: str = "", *,
     report["answer_verdict"] = aggregate_answer(report["claims"], report["missing_required_facts"])
     report["provenance"]["report_hash"] = report_hash(report)
     validate_report(report)
+    if entailment_screen and entailment_model_screen:
+        raise ValueError("Choose only one entailment screen.")
+    if entailment_model_screen:
+        from grounded.runtime_nli import runtime_model_screen
+
+        return runtime_model_screen(report)
+    if entailment_screen:
+        from grounded.entailment import screen_verified_report
+
+        return screen_verified_report(report)
     return report

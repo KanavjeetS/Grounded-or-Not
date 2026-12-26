@@ -77,6 +77,10 @@ class EntailmentScores:
                 "contradiction": round(self.contradiction, 6)}
 
 
+class UnsupportedLexicalText(ValueError):
+    """Text cannot be represented by the English lexical tokenizer."""
+
+
 class EntailmentBackend(Protocol):
     """Score whether a policy premise entails, ignores, or contradicts a claim."""
 
@@ -174,6 +178,8 @@ class EntailmentStage:
                 if not isinstance(scored, EntailmentScores):
                     raise TypeError("Backend returned an unexpected score type.")
                 results.append(scored)
+        except UnsupportedLexicalText:
+            return StageDecision("ABSTAIN", None, None, (), reason="unsupported_lexical_text")
         except Exception as error:  # noqa: BLE001 - every backend failure must fail closed
             return StageDecision("ABSTAIN", None, None, (), reason=f"backend_error:{type(error).__name__}")
         score_dicts = tuple({**item.as_dict(), "signals": list(item.signals)} for item in results)
@@ -727,6 +733,46 @@ def apply_entailment_stage(report: dict[str, Any], stage: EntailmentStage) -> di
     result["provenance"]["report_hash"] = report_hash(result)
     validate_report(result)
     return result
+
+
+class CoverageCheckedLexicalBackend(LexicalConsistencyBackend):
+    """Reject inputs whose letters the English lexical tokenizer would drop.
+
+    This is a representability check, not a language detector. It cannot distinguish
+    English from ASCII-only text written in another language. Do not transliterate:
+    losing diacritics or words silently could reverse the intended meaning.
+    """
+
+    identity = "lexical-consistency-v1-ascii-coverage-v2"
+
+    def score(self, premise: str, hypothesis: str) -> EntailmentScores:
+        for raw in (premise, hypothesis):
+            letters = [char for char in unicodedata.normalize("NFKC", raw).lower() if char.isalpha()]
+            if not letters or any(not ("a" <= char <= "z") for char in letters):
+                raise UnsupportedLexicalText("The English lexical screen cannot represent all input letters.")
+        return super().score(premise, hypothesis)
+
+
+def lexical_screen_stage(*, legacy: bool = False) -> EntailmentStage:
+    """New requests always use coverage checks; legacy is only for version-pinned replay."""
+    backend = LexicalConsistencyBackend() if legacy else CoverageCheckedLexicalBackend()
+    return EntailmentStage(backend, LEXICAL_THRESHOLDS, emit_support=False)
+
+
+def screen_verified_report(report: dict[str, Any], *, legacy: bool = False) -> dict[str, Any]:
+    """Bound work before scoring; never silently return an unscreened result on overflow."""
+    pending = [c for c in report["claims"]
+               if c["verdict"] == "ABSTAIN" and c["claim_kind"] == "factual_candidate"]
+    retrieval: dict[str, Any] = next((c["candidate_retrieval"] for c in report["claims"]
+                      if isinstance(c.get("candidate_retrieval"), dict)), {})
+    candidates = retrieval.get("candidates", []) if retrieval.get("status") == "complete" else []
+    # Bound both the trace size and repeated tokenization of large source paragraphs/claims.
+    pairs = len(pending) * len(candidates)
+    chars = (len(pending) * sum(len(p["text"]) for p in candidates)
+             + len(candidates) * sum(len(c["text"]) for c in pending))
+    if pairs > 256 or chars > 250_000:
+        raise ValueError("Entailment screen work budget exceeded; split the request for review.")
+    return apply_entailment_stage(report, lexical_screen_stage(legacy=legacy))
 
 
 def verify_with_entailment(answer: str, policy: str, question: str = "", *,

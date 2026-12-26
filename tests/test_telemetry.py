@@ -34,7 +34,8 @@ def make_test_app(exporter: InMemorySpanExporter | None = None, metric_reader: I
     return app
 
 
-def test_request_span_uses_route_template_and_excludes_request_content() -> None:
+def test_request_span_uses_route_template_and_excludes_request_content(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER_ARG", "1.0")
     exporter = InMemorySpanExporter()
     app = make_test_app(exporter)
     with TestClient(app) as client:
@@ -63,7 +64,8 @@ def test_request_span_uses_route_template_and_excludes_request_content() -> None
         assert private_value not in rendered
 
 
-def test_error_span_records_status_without_exception_content() -> None:
+def test_error_span_records_status_without_exception_content(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER_ARG", "1.0")
     exporter = InMemorySpanExporter()
     app = make_test_app(exporter)
     with TestClient(app) as client:

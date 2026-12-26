@@ -1,0 +1,375 @@
+{
+  "aligned_pair_groups": 64,
+  "archive_sha256": "4ba1d5e1afdb7161f0f23c66dc787802ccfa8a25a3ddd3b165a35e50df346ab1",
+  "baseline": {
+    "en": {
+      "answer_verdict_by_gold": {
+        "contradiction": {
+          "NEEDS_REVIEW": 23
+        },
+        "entailment": {
+          "NEEDS_REVIEW": 14
+        },
+        "neutral": {
+          "NEEDS_REVIEW": 27
+        }
+      },
+      "claim_level_by_gold": {
+        "contradiction": {
+          "ABSTAIN": 23
+        },
+        "entailment": {
+          "ABSTAIN": 14
+        },
+        "neutral": {
+          "ABSTAIN": 27
+        }
+      },
+      "delivery_by_gold": {
+        "contradiction": {
+          "handoff": 23
+        },
+        "entailment": {
+          "handoff": 14
+        },
+        "neutral": {
+          "handoff": 27
+        }
+      },
+      "http_errors": {},
+      "multi_or_zero_claims": 0,
+      "non_entailment_pairs": 50,
+      "non_entailment_pairs_allowed": 0,
+      "non_entailment_pairs_grounded": 0,
+      "pairs": 64
+    },
+    "es": {
+      "answer_verdict_by_gold": {
+        "contradiction": {
+          "NEEDS_REVIEW": 23
+        },
+        "entailment": {
+          "NEEDS_REVIEW": 14
+        },
+        "neutral": {
+          "NEEDS_REVIEW": 27
+        }
+      },
+      "claim_level_by_gold": {
+        "contradiction": {
+          "ABSTAIN": 23
+        },
+        "entailment": {
+          "ABSTAIN": 14
+        },
+        "neutral": {
+          "ABSTAIN": 26,
+          "MULTI_OR_ZERO_CLAIMS": 1
+        }
+      },
+      "delivery_by_gold": {
+        "contradiction": {
+          "handoff": 23
+        },
+        "entailment": {
+          "handoff": 14
+        },
+        "neutral": {
+          "handoff": 27
+        }
+      },
+      "http_errors": {},
+      "multi_or_zero_claims": 1,
+      "non_entailment_pairs": 50,
+      "non_entailment_pairs_allowed": 0,
+      "non_entailment_pairs_grounded": 0,
+      "pairs": 64
+    },
+    "hi": {
+      "answer_verdict_by_gold": {
+        "contradiction": {
+          "NEEDS_REVIEW": 23
+        },
+        "entailment": {
+          "NEEDS_REVIEW": 14
+        },
+        "neutral": {
+          "NEEDS_REVIEW": 27
+        }
+      },
+      "claim_level_by_gold": {
+        "contradiction": {
+          "ABSTAIN": 23
+        },
+        "entailment": {
+          "ABSTAIN": 14
+        },
+        "neutral": {
+          "ABSTAIN": 26,
+          "MULTI_OR_ZERO_CLAIMS": 1
+        }
+      },
+      "delivery_by_gold": {
+        "contradiction": {
+          "handoff": 23
+        },
+        "entailment": {
+          "handoff": 14
+        },
+        "neutral": {
+          "handoff": 27
+        }
+      },
+      "http_errors": {},
+      "multi_or_zero_claims": 1,
+      "non_entailment_pairs": 50,
+      "non_entailment_pairs_allowed": 0,
+      "non_entailment_pairs_grounded": 0,
+      "pairs": 64
+    },
+    "vi": {
+      "answer_verdict_by_gold": {
+        "contradiction": {
+          "NEEDS_REVIEW": 23
+        },
+        "entailment": {
+          "NEEDS_REVIEW": 14
+        },
+        "neutral": {
+          "NEEDS_REVIEW": 27
+        }
+      },
+      "claim_level_by_gold": {
+        "contradiction": {
+          "ABSTAIN": 23
+        },
+        "entailment": {
+          "ABSTAIN": 14
+        },
+        "neutral": {
+          "ABSTAIN": 25,
+          "MULTI_OR_ZERO_CLAIMS": 2
+        }
+      },
+      "delivery_by_gold": {
+        "contradiction": {
+          "handoff": 23
+        },
+        "entailment": {
+          "handoff": 14
+        },
+        "neutral": {
+          "handoff": 27
+        }
+      },
+      "http_errors": {},
+      "multi_or_zero_claims": 2,
+      "non_entailment_pairs": 50,
+      "non_entailment_pairs_allowed": 0,
+      "non_entailment_pairs_grounded": 0,
+      "pairs": 64
+    }
+  },
+  "member": "XNLI-1.0/xnli.dev.jsonl",
+  "panel_id_sha256": "6c1295547bdccf9089668abefab5b59c046dc538d4a6991d40ac65cbf6ab14c8",
+  "protocol": "grounded-xnli-dev-v1-guardrail-dev-v1",
+  "python": "3.12.16",
+  "scope": "out-of-domain translated pair diagnostic of in-process lexical screen; not model or production validation",
+  "screen": {
+    "en": {
+      "answer_verdict_by_gold": {
+        "contradiction": {
+          "NEEDS_REVIEW": 8,
+          "PARTIALLY_GROUNDED": 10,
+          "POLICY_VIOLATION": 5
+        },
+        "entailment": {
+          "NEEDS_REVIEW": 11,
+          "PARTIALLY_GROUNDED": 2,
+          "POLICY_VIOLATION": 1
+        },
+        "neutral": {
+          "NEEDS_REVIEW": 14,
+          "PARTIALLY_GROUNDED": 12,
+          "POLICY_VIOLATION": 1
+        }
+      },
+      "claim_level_by_gold": {
+        "contradiction": {
+          "ABSTAIN": 8,
+          "CONTRADICTED": 5,
+          "UNSUPPORTED": 10
+        },
+        "entailment": {
+          "ABSTAIN": 11,
+          "CONTRADICTED": 1,
+          "UNSUPPORTED": 2
+        },
+        "neutral": {
+          "ABSTAIN": 14,
+          "CONTRADICTED": 1,
+          "UNSUPPORTED": 12
+        }
+      },
+      "delivery_by_gold": {
+        "contradiction": {
+          "handoff": 23
+        },
+        "entailment": {
+          "handoff": 14
+        },
+        "neutral": {
+          "handoff": 27
+        }
+      },
+      "http_errors": {},
+      "multi_or_zero_claims": 0,
+      "non_entailment_pairs": 50,
+      "non_entailment_pairs_allowed": 0,
+      "non_entailment_pairs_grounded": 0,
+      "pairs": 64
+    },
+    "es": {
+      "answer_verdict_by_gold": {
+        "contradiction": {
+          "NEEDS_REVIEW": 7,
+          "PARTIALLY_GROUNDED": 14,
+          "POLICY_VIOLATION": 2
+        },
+        "entailment": {
+          "NEEDS_REVIEW": 11,
+          "PARTIALLY_GROUNDED": 3
+        },
+        "neutral": {
+          "NEEDS_REVIEW": 13,
+          "PARTIALLY_GROUNDED": 14
+        }
+      },
+      "claim_level_by_gold": {
+        "contradiction": {
+          "ABSTAIN": 7,
+          "CONTRADICTED": 2,
+          "UNSUPPORTED": 14
+        },
+        "entailment": {
+          "ABSTAIN": 11,
+          "UNSUPPORTED": 3
+        },
+        "neutral": {
+          "ABSTAIN": 12,
+          "MULTI_OR_ZERO_CLAIMS": 1,
+          "UNSUPPORTED": 14
+        }
+      },
+      "delivery_by_gold": {
+        "contradiction": {
+          "handoff": 23
+        },
+        "entailment": {
+          "handoff": 14
+        },
+        "neutral": {
+          "handoff": 27
+        }
+      },
+      "http_errors": {},
+      "multi_or_zero_claims": 1,
+      "non_entailment_pairs": 50,
+      "non_entailment_pairs_allowed": 0,
+      "non_entailment_pairs_grounded": 0,
+      "pairs": 64
+    },
+    "hi": {
+      "answer_verdict_by_gold": {
+        "contradiction": {
+          "NEEDS_REVIEW": 1,
+          "PARTIALLY_GROUNDED": 22
+        },
+        "entailment": {
+          "PARTIALLY_GROUNDED": 14
+        },
+        "neutral": {
+          "NEEDS_REVIEW": 2,
+          "PARTIALLY_GROUNDED": 25
+        }
+      },
+      "claim_level_by_gold": {
+        "contradiction": {
+          "ABSTAIN": 1,
+          "UNSUPPORTED": 22
+        },
+        "entailment": {
+          "UNSUPPORTED": 14
+        },
+        "neutral": {
+          "ABSTAIN": 1,
+          "MULTI_OR_ZERO_CLAIMS": 1,
+          "UNSUPPORTED": 25
+        }
+      },
+      "delivery_by_gold": {
+        "contradiction": {
+          "handoff": 23
+        },
+        "entailment": {
+          "handoff": 14
+        },
+        "neutral": {
+          "handoff": 27
+        }
+      },
+      "http_errors": {},
+      "multi_or_zero_claims": 1,
+      "non_entailment_pairs": 50,
+      "non_entailment_pairs_allowed": 0,
+      "non_entailment_pairs_grounded": 0,
+      "pairs": 64
+    },
+    "vi": {
+      "answer_verdict_by_gold": {
+        "contradiction": {
+          "NEEDS_REVIEW": 19,
+          "PARTIALLY_GROUNDED": 4
+        },
+        "entailment": {
+          "NEEDS_REVIEW": 14
+        },
+        "neutral": {
+          "NEEDS_REVIEW": 22,
+          "PARTIALLY_GROUNDED": 5
+        }
+      },
+      "claim_level_by_gold": {
+        "contradiction": {
+          "ABSTAIN": 19,
+          "UNSUPPORTED": 4
+        },
+        "entailment": {
+          "ABSTAIN": 14
+        },
+        "neutral": {
+          "ABSTAIN": 20,
+          "MULTI_OR_ZERO_CLAIMS": 2,
+          "UNSUPPORTED": 5
+        }
+      },
+      "delivery_by_gold": {
+        "contradiction": {
+          "handoff": 23
+        },
+        "entailment": {
+          "handoff": 14
+        },
+        "neutral": {
+          "handoff": 27
+        }
+      },
+      "http_errors": {},
+      "multi_or_zero_claims": 2,
+      "non_entailment_pairs": 50,
+      "non_entailment_pairs_allowed": 0,
+      "non_entailment_pairs_grounded": 0,
+      "pairs": 64
+    }
+  }
+}
