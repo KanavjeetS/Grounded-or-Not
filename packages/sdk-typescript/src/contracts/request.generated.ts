@@ -32,4 +32,5 @@ export interface GroundedVerificationRequest {
   mode?: "audit" | "inline" | "ci";
   use_tier_a_decomposer?: boolean | null;
   entailment_screen?: boolean;
+  entailment_model_screen?: boolean;
 }

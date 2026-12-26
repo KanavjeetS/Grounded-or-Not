@@ -535,7 +535,7 @@ def _verify_batch_item(request_json: str) -> dict[str, Any]:
     data = load_json(request_json)
     # Old producers serialized every default after validation. Recover that exact stored
     # shape, without accepting invalid explicit nulls at the public upload boundary.
-    legacy_fields = set(GroundedVerificationRequest.model_fields) - {"entailment_screen"}
+    legacy_fields = set(GroundedVerificationRequest.model_fields) - {"entailment_screen", "entailment_model_screen"}
     if isinstance(data, dict) and set(data) == legacy_fields:
         absent = {"conversation", "customer_context", "bot_context", "as_of", "mode"}
         data = {k: v for k, v in data.items() if not (k in absent and v is None)}
@@ -1094,7 +1094,8 @@ async def compile_uploaded_policy(
 
 def _batch_identity_payload(validated: GroundedVerificationRequest) -> str:
     """Keep pre-screen idempotency keys stable while separating opt-in decisions."""
-    return validated.model_dump_json(exclude=set() if validated.entailment_screen else {"entailment_screen"})
+    exclude = {field for field in ("entailment_screen", "entailment_model_screen") if not getattr(validated, field)}
+    return validated.model_dump_json(exclude=exclude)
 
 
 @app.post("/v1/batches", status_code=202)
@@ -1236,7 +1237,7 @@ def delete_verification_batch(batch_id: str, request: Request) -> Response:
 @app.post("/v1/model-review")
 def model_review(request: GroundedVerificationRequest) -> dict[str, Any]:
     request = _validated_request(request)
-    if request.entailment_screen:
+    if request.entailment_screen or request.entailment_model_screen:
         raise HTTPException(status_code=422, detail="Use /v1/verify or /v1/guardrail for the lexical screen.")
     try:
         return review_with_models(request.answer, request.policy_text(), request.question, grounding_service, nli_service,
@@ -1257,6 +1258,8 @@ def _validated_request(
             request = validate_request(request.model_dump(mode="json", exclude_unset=True))
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    if request.entailment_screen and request.entailment_model_screen:
+        raise HTTPException(status_code=422, detail="Choose only one entailment screen.")
     if request.as_of is not None:
         raise HTTPException(status_code=501, detail="Historical policy resolution is not available in the local verifier.")
     if request.mode == "inline" and not allow_inline:
@@ -1281,6 +1284,7 @@ def _run_request_verification(request: GroundedVerificationRequest) -> dict[str,
             customer_context=request.customer_context,
             conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
             use_tier_a=use_tier_a, entailment_screen=request.entailment_screen,
+            entailment_model_screen=request.entailment_model_screen,
         )
         if span is not None:
             span.set_attribute("grounded.verifier.claim_count", len(report["claims"]))

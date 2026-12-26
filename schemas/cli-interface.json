@@ -706,6 +706,20 @@
           "default": false
         },
         {
+          "name": "entailment_model_screen",
+          "kind": "option",
+          "flags": [
+            "--entailment-model-screen"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Opt into a configured pinned local CPU NLI model; never adds support.",
+          "default": false
+        },
+        {
           "name": "impact_review_out",
           "kind": "option",
           "flags": [

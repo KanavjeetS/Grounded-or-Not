@@ -593,6 +593,7 @@ class GroundedVerificationRequest(BaseModel):
     use_tier_a_decomposer: bool | None = Field(default=None, strict=True)
 
     entailment_screen: bool = Field(default=False, strict=True)
+    entailment_model_screen: bool = Field(default=False, strict=True)
 
     @field_validator("policy_set")
     @classmethod
