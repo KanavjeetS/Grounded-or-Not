@@ -729,6 +729,27 @@ def apply_entailment_stage(report: dict[str, Any], stage: EntailmentStage) -> di
     return result
 
 
+def lexical_screen_stage() -> EntailmentStage:
+    """Only this local, deterministic backend is accepted by runtime entrypoints."""
+    return EntailmentStage(LexicalConsistencyBackend(), LEXICAL_THRESHOLDS, emit_support=False)
+
+
+def screen_verified_report(report: dict[str, Any]) -> dict[str, Any]:
+    """Bound work before scoring; never silently return an unscreened result on overflow."""
+    pending = [c for c in report["claims"]
+               if c["verdict"] == "ABSTAIN" and c["claim_kind"] == "factual_candidate"]
+    retrieval: dict[str, Any] = next((c["candidate_retrieval"] for c in report["claims"]
+                      if isinstance(c.get("candidate_retrieval"), dict)), {})
+    candidates = retrieval.get("candidates", []) if retrieval.get("status") == "complete" else []
+    # Bound both the trace size and repeated tokenization of large source paragraphs/claims.
+    pairs = len(pending) * len(candidates)
+    chars = (len(pending) * sum(len(p["text"]) for p in candidates)
+             + len(candidates) * sum(len(c["text"]) for c in pending))
+    if pairs > 256 or chars > 250_000:
+        raise ValueError("Entailment screen work budget exceeded; split the request for review.")
+    return apply_entailment_stage(report, lexical_screen_stage())
+
+
 def verify_with_entailment(answer: str, policy: str, question: str = "", *,
                            stage: EntailmentStage | None = None, **kwargs: Any) -> dict[str, Any]:
     """Run the deterministic verifier, then the fail-closed entailment stage (screen mode by default)."""

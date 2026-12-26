@@ -284,6 +284,8 @@ def check(
     delivery_decision: bool = typer.Option(False, "--delivery-decision", help="Emit a provisional fail-closed delivery decision with the JSON report."),
     use_tier_a: bool = typer.Option(False, "--tier-a-decomposer", help="Use the optional local spaCy dependency parser."),
     resolved_at: str = typer.Option(None, "--resolved-at", help="Resolve the signed publication active at this UTC ISO timestamp (requires --active-policy-store)."),
+    entailment_screen: bool = typer.Option(False, "--entailment-screen",
+        help="Screen abstaining claims with the local lexical backend; never adds support."),
     impact_review_out: Path = typer.Option(None, "--impact-review-out", dir_okay=False,
                                            help="Write candidate signed-policy dependencies as a JSON array for grounded diff."),
 ) -> None:
@@ -308,6 +310,9 @@ def check(
         raise typer.Exit(2)
     if resolved_at is not None and active_policy_store is None:
         typer.echo("--resolved-at requires --active-policy-store.", err=True)
+        raise typer.Exit(2)
+    if entailment_screen and active_policy_store is not None:
+        typer.echo("--entailment-screen is not available for signed active-policy decisions.", err=True)
         raise typer.Exit(2)
     if impact_review_out is not None and active_policy_store is None:
         typer.echo("--impact-review-out requires --active-policy-store.", err=True)
@@ -348,7 +353,7 @@ def check(
             policy_text = policy.read_bytes().decode("utf-8")
             report = verify(answer_text, policy_text, question_text,
                             customer_context=context_data, conversation=conversation_data,
-                            use_tier_a=use_tier_a)
+                            use_tier_a=use_tier_a, entailment_screen=entailment_screen)
     except (OSError, UnicodeError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(2) from error

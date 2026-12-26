@@ -584,33 +584,32 @@ async def _run_verification_batch(
                 ordinal, request_json = item
                 item_started = perf_counter()
                 outcome = "processed"
+                error_code = None
+                result_json = None
                 try:
                     report = await asyncio.to_thread(_verify_batch_item, request_json)
                     result_json = json.dumps(report, ensure_ascii=False, separators=(",", ":"))
-                    await asyncio.to_thread(
-                        batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
-                        result_json=result_json, error_code=None, worker_id=owner,
-                    )
                 except HTTPException as error:
                     outcome = "rejected"
-                    await asyncio.to_thread(
-                        batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
-                        result_json=None, error_code=f"request_rejected_{error.status_code}", worker_id=owner,
-                    )
+                    error_code = f"request_rejected_{error.status_code}"
+                except batch_jobs.BatchStoreError:
+                    raise
                 except Exception:
                     outcome = "failed"
+                    error_code = "verification_failed"
                     logger.warning("Verification failed for one durable batch item.")
-                    await asyncio.to_thread(
-                        batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
-                        result_json=None, error_code="verification_failed", worker_id=owner,
-                    )
-                finally:
-                    record_batch_item_metrics(
-                        getattr(app.state, "grounded_batch_item_counter", None),
-                        getattr(app.state, "grounded_batch_item_duration", None),
-                        outcome,
-                        perf_counter() - item_started,
-                    )
+                # A lost write acknowledgement does not invalidate the verification.
+                # Leave recovery to the lease owner and never persist a conflicting result.
+                await asyncio.to_thread(
+                    batch_jobs.record_item_result, batch_id, tenant_id, ordinal,
+                    result_json=result_json, error_code=error_code, worker_id=owner,
+                )
+                record_batch_item_metrics(
+                    getattr(app.state, "grounded_batch_item_counter", None),
+                    getattr(app.state, "grounded_batch_item_duration", None),
+                    outcome,
+                    perf_counter() - item_started,
+                )
             status = await asyncio.to_thread(batch_jobs.finish_batch, batch_id, tenant_id, worker_id=owner)
             if status in {"succeeded", "completed_with_errors", "cancelled"}:
                 record_batch_job_metric(getattr(app.state, "grounded_batch_job_counter", None), status)
@@ -879,7 +878,7 @@ def verify_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail=str(error)) from error
 
 
-@app.post("/v1/guardrail", response_model=GuardrailResponse)
+@app.post("/v1/guardrail", response_model=GuardrailResponse, response_model_exclude_unset=True)
 def guardrail_answer(request: GroundedVerificationRequest) -> dict[str, Any]:
     """Return a buffered report and conservative provisional delivery action."""
     if request.mode != "inline":
@@ -1216,6 +1215,8 @@ def delete_verification_batch(batch_id: str, request: Request) -> Response:
 @app.post("/v1/model-review")
 def model_review(request: GroundedVerificationRequest) -> dict[str, Any]:
     request = _validated_request(request)
+    if request.entailment_screen:
+        raise HTTPException(status_code=422, detail="Use /v1/verify or /v1/guardrail for the lexical screen.")
     try:
         return review_with_models(request.answer, request.policy_text(), request.question, grounding_service, nli_service,
                                   customer_context=request.customer_context,
@@ -1258,7 +1259,7 @@ def _run_request_verification(request: GroundedVerificationRequest) -> dict[str,
             request.answer, request.policy_text(), request.question,
             customer_context=request.customer_context,
             conversation=[turn.model_dump() for turn in request.conversation] if request.conversation else None,
-            use_tier_a=use_tier_a,
+            use_tier_a=use_tier_a, entailment_screen=request.entailment_screen,
         )
         if span is not None:
             span.set_attribute("grounded.verifier.claim_count", len(report["claims"]))

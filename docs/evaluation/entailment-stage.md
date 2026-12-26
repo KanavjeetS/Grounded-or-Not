@@ -165,9 +165,22 @@ decide = EntailmentStage(LexicalConsistencyBackend(), LEXICAL_THRESHOLDS, emit_s
 report = verify_with_entailment(answer, policy, stage=decide)  # review-gated use only
 ```
 
-The CLI, API, guardrail, and replay do not call the stage yet. Wiring it in (a `--entailment` flag,
-an API option, and replay support for stage-produced reports) is the next step once the in-flight
-changes to those files land.
+### Runtime integration (portfolio branch)
+
+Use `grounded check --policy policy.txt --answer answer.txt --entailment-screen` or set the strict JSON
+boolean `"entailment_screen": true` on `POST /v1/verify`, `POST /v1/guardrail` (with `"mode": "inline"`),
+or an ordinary batch request item. Omitting it, or passing false, preserves the legacy report and hash.
+The only runtime backend is the bundled, CPU-only English lexical screen with pinned thresholds:
+it can flag or abstain, never grant new support. Reports still declare degraded operation. A screen with
+more than 256 claim/paragraph pairs or more than 250,000 pairwise input characters is refused rather
+than returning an unscreened result. Normal claim/paragraph limits still apply.
+
+Replay infers the deterministic screen from the recorded backend/version/threshold identity; callers
+provide the same answer, policy and context, not a new threshold or a model. An unknown identity
+(including experimental decide/NLI reports) fails explicitly. Signed active-policy paths and model
+review remain separate; this option does not change their trust or delivery decisions. Disabling the
+option rolls new requests back to the existing deterministic verifier and does not alter stored reports.
+
 
 ## Limits
 

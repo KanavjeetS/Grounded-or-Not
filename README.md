@@ -4,6 +4,8 @@ Support chatbots misquote refund windows, fees, and conditions. Grounded or Not 
 
 **Measured result (synthetic, held-out).** On 87 claim/policy pairs from policies never used in development, the deterministic verifier alone abstains on all 87. With the new entailment stage in its default screen mode it catches 27 of 37 contradicted claims and flags 10 of 20 claims the policy never mentions, while allowing none (accuracy 0% → 42.5%). The opt-in decide mode reaches 64.4% but allowed 2 of 37 contradictions, so it stays behind human review. [Method, precision/recall, calibration, and failure analysis](docs/evaluation/entailment-stage.md).
 
+**Try the screen in normal workflows.** Run `grounded check --answer answer.txt --policy policy.txt --entailment-screen` or send `"entailment_screen": true` to `/v1/verify`. It can flag contradictions but never adds a new allow; degraded reports still hand off to human review. Replay uses the recorded version and thresholds. [Scope and resource limits](docs/evaluation/entailment-stage.md#runtime-integration-portfolio-branch).
+
 ```mermaid
 flowchart LR
     Q[AI answer] --> S[Claims + slots<br/>money, durations, conditions]

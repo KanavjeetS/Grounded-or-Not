@@ -31,4 +31,5 @@ export interface GroundedVerificationRequest {
   as_of?: string;
   mode?: "audit" | "inline" | "ci";
   use_tier_a_decomposer?: boolean | null;
+  entailment_screen?: boolean;
 }

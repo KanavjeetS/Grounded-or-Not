@@ -692,6 +692,20 @@
           "default": null
         },
         {
+          "name": "entailment_screen",
+          "kind": "option",
+          "flags": [
+            "--entailment-screen"
+          ],
+          "python_types": [
+            "boolean"
+          ],
+          "required": false,
+          "multiple": false,
+          "help": "Screen abstaining claims with the local lexical backend; never adds support.",
+          "default": false
+        },
+        {
           "name": "impact_review_out",
           "kind": "option",
           "flags": [

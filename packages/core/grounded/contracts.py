@@ -592,6 +592,8 @@ class GroundedVerificationRequest(BaseModel):
     mode: Literal["audit", "inline", "ci"] | None = None
     use_tier_a_decomposer: bool | None = Field(default=None, strict=True)
 
+    entailment_screen: bool = Field(default=False, strict=True)
+
     @field_validator("policy_set")
     @classmethod
     def policy_set_is_nonempty(
