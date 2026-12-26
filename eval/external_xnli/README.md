@@ -50,3 +50,19 @@ Run at the repository root in a normal locked project environment; temporary sta
 ```bash
 uv run --locked python eval/external_xnli/guardrail_dev.py /path/to/XNLI-1.0.zip --research-use
 ```
+
+### Development follow-up: tokenizer coverage is not language understanding
+
+The original `guardrail-dev.json` records the original v1 runtime, measured at commit
+`90fefc6ee08c0f0e52e506df071b3674d4c6a7a1`. Inspecting that development run exposed a representational
+failure: the lexical tokenizer only sees ASCII letters, yet it classified all 14 Hindi gold entailments
+as unsupported. The versioned runtime screen now leaves an undecided claim at **ABSTAIN** when the
+claim or any considered premise has unsupported letters, or has no letters. Old reports replay with
+their recorded backend, not the new behavior. This is not language detection, and does not qualify
+ASCII-only Spanish, English paraphrases, arbitrary languages, or the research NLI model for use.
+
+On the **same development pairs**, all 14 Hindi and 14 Spanish gold entailments now abstain; English
+still labels one true entailment contradicted and two unsupported. All 256 screened requests still hand
+off. No threshold was tuned. This is a post-observation conservative guard, **not independent evidence of
+multilingual accuracy or reduced review workload**. The [separate v2 aggregate](guardrail-dev-coverage-v2.json)
+uses the same command and archive as above, evaluated with the new code; do not overwrite the v1 result.

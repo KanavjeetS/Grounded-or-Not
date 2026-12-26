@@ -191,3 +191,11 @@ option rolls new requests back to the existing deterministic verifier and does n
 - 87 held-out cases give wide intervals. Before enabling decide mode for delivery, re-measure on
   independent, adjudicated, real (de-identified) answers and require a zero unsafe-pass point estimate
   with an acceptable upper bound.
+
+**English tokenizer guard.** The production-entrypoint lexical screen is explicitly a *provisional* English
+heuristic: its versioned backend `lexical-consistency-v1-ascii-coverage-v2` abstains when it cannot
+represent all input letters or finds no alphabetic text. If any candidate source is unreadable, abstention
+takes precedence for that undecided claim; original deterministic decisions remain unchanged. This guard
+does not identify languages or make the heuristic reliable for English. The earlier `lexical-consistency-v1`
+screen remains available only through recorded-provenance replay and the original research helper.
+See the [initial and follow-up development results](../../eval/external_xnli/README.md).

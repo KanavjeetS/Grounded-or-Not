@@ -118,3 +118,20 @@ def test_legacy_batch_identity_is_stable_for_absent_and_disabled_modes():
     for payload in (REQUEST, {**REQUEST, "entailment_screen": False}):
         assert _batch_identity_payload(GroundedVerificationRequest(**payload)) == old_bytes
     assert _batch_identity_payload(GroundedVerificationRequest(**REQUEST, entailment_screen=True)) != old_bytes
+
+@pytest.mark.parametrize("claim,policy", [
+    ("माल वापस कर सकते हैं।", "माल वापस किया जा सकता है।"),
+    ("Refunds are allowed.", "Refunds are allowed after revisión."),
+    ("Delivery costs 20 euros.", "Delivery costs 10 euros.\n\n返金は可能です。"),
+    ("Cafe\u0301 refunds are available.", "Cafe refunds are available."),
+])
+def test_screen_abstains_if_any_evidence_or_claim_contains_unrepresentable_letters(claim, policy):
+    from grounded.entailment import lexical_screen_stage
+    old = verify_with_entailment(claim, policy, stage=lexical_screen_stage(legacy=True))
+    new = verify(claim, policy, entailment_screen=True)
+    assert new["provenance"]["models"]["entailment_stage"] != old["provenance"]["models"]["entailment_stage"]
+    decisions = [c for c in new["claims"] if c.get("rule_trace", {}).get("reason") == "unsupported_lexical_text"]
+    assert decisions and all(c["verdict"] == "ABSTAIN" for c in decisions)
+    assert not any(c["verdict"] == "UNSUPPORTED" for c in new["claims"])
+    for report in (old, new):
+        assert replay_report(report, {"policy": policy, "answer": claim})["matched"]
