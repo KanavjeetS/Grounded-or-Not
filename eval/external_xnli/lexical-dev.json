@@ -1,0 +1,104 @@
+{
+  "protocol": "grounded-xnli-dev-v1",
+  "archive_sha256": "4ba1d5e1afdb7161f0f23c66dc787802ccfa8a25a3ddd3b165a35e50df346ab1",
+  "member": "XNLI-1.0/xnli.dev.jsonl",
+  "panel_id_sha256": "6c1295547bdccf9089668abefab5b59c046dc538d4a6991d40ac65cbf6ab14c8",
+  "aligned_pair_groups": 64,
+  "translated_rows": 256,
+  "backend": "lexical-consistency-v1",
+  "entailment_source_sha256": "5d5b442f11dbbed0f663ef38158ff84ffe2657888a9b06e6b6913b6942aa2992",
+  "runtime": {
+    "python": "3.12.16"
+  },
+  "scope": "uncalibrated pair classification, not policy verdicts",
+  "by_language": {
+    "en": {
+      "pairs": 64,
+      "correct": 30,
+      "accuracy": 0.46875,
+      "confusion_gold_by_predicted": {
+        "entailment": {
+          "entailment": 10,
+          "neutral": 3,
+          "contradiction": 1
+        },
+        "neutral": {
+          "entailment": 8,
+          "neutral": 15,
+          "contradiction": 4
+        },
+        "contradiction": {
+          "entailment": 8,
+          "neutral": 10,
+          "contradiction": 5
+        }
+      }
+    },
+    "es": {
+      "pairs": 64,
+      "correct": 27,
+      "accuracy": 0.421875,
+      "confusion_gold_by_predicted": {
+        "entailment": {
+          "entailment": 8,
+          "neutral": 5,
+          "contradiction": 1
+        },
+        "neutral": {
+          "entailment": 9,
+          "neutral": 16,
+          "contradiction": 2
+        },
+        "contradiction": {
+          "entailment": 5,
+          "neutral": 15,
+          "contradiction": 3
+        }
+      }
+    },
+    "hi": {
+      "pairs": 64,
+      "correct": 26,
+      "accuracy": 0.40625,
+      "confusion_gold_by_predicted": {
+        "entailment": {
+          "entailment": 0,
+          "neutral": 14,
+          "contradiction": 0
+        },
+        "neutral": {
+          "entailment": 1,
+          "neutral": 26,
+          "contradiction": 0
+        },
+        "contradiction": {
+          "entailment": 1,
+          "neutral": 22,
+          "contradiction": 0
+        }
+      }
+    },
+    "vi": {
+      "pairs": 64,
+      "correct": 22,
+      "accuracy": 0.34375,
+      "confusion_gold_by_predicted": {
+        "entailment": {
+          "entailment": 14,
+          "neutral": 0,
+          "contradiction": 0
+        },
+        "neutral": {
+          "entailment": 19,
+          "neutral": 8,
+          "contradiction": 0
+        },
+        "contradiction": {
+          "entailment": 18,
+          "neutral": 5,
+          "contradiction": 0
+        }
+      }
+    }
+  }
+}
