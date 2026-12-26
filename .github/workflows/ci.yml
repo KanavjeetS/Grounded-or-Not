@@ -78,6 +78,9 @@ jobs:
         run: uv run --locked --extra server python -m grounded.batch_postgres migrate
       - name: Verify PostgreSQL batch migration is idempotent
         run: uv run --locked --extra server python -m grounded.batch_postgres migrate
+      - name: Exercise process loss and real lease recovery on the disposable PostgreSQL service
+        timeout-minutes: 3
+        run: uv run --locked --extra dev --extra server python scripts/probe_worker_restart.py --store postgres-ci
       - name: Verify PostgreSQL row security and durable worker behavior
         run: uv run --locked --extra dev --extra server pytest -q tests/test_batch_jobs_postgres.py
   dashboard:

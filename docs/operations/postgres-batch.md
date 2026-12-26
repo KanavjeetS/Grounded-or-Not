@@ -58,3 +58,20 @@ Add the webhook, keyring, retrieval, or reranker Compose overlays to make those 
 Workers reserve one batch at a time. Their lease defaults to 120 seconds, is refreshed during processing, and can be tuned from 30 to 3600 seconds. A replacement worker can recover a batch after its lease expires; a previous owner cannot write after handoff. Cancellation is durable and observed between verification requests, while an in-flight request is allowed to finish. Monitor queued/running age, worker restarts, lease-recovery counts, database connection failures, webhook backlog, and terminal failure rates. Exercise worker termination, database outage, cancellation, migration, and restore in staging before production use.
 
 Do not run concurrent migrations from every API replica. Back up the batch database using the database platform's supported backup process and rehearse retention and restore independently from policy-store backups.
+
+## Process-loss qualification (not a database replica or site failover test)
+
+`python scripts/probe_worker_restart.py` runs locally with a fresh disposable SQLite store and no configured
+providers. A spawned process reserves an item durably and signals its checkpoint. The parent kills only
+that child, observes the active lease and checks that a second owner cannot claim early. A new process
+waits for the real 30-second lease expiry, reclaims, rejects renewal by the old owner, and runs the
+normal batch verification turn. The probe checks that the pending item finishes exactly once, another
+tenant cannot read it, and replay matches the direct verifier's canonical report hash. It deletes its
+test row. It uses a synthetic request, not client data, and bounds all waits.
+
+On the initial local SQLite run this took 31.03 seconds, finished with one success and zero failures,
+and matched `sha256:b4c3d942b3216b4cd76898d0c366829e8099c5a23593ac9680ce1adba39a4f5d`.
+The normal PostgreSQL CI job runs the same probe before the existing integration tests, against its
+disposable local PostgreSQL 17 test-service roles. Read that job's output on the specific commit before
+claiming it passed there. Neither probe tests replicated databases, a production deployment, recovery
+during actual network partition, or a cross-site failover.
