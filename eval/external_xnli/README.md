@@ -26,3 +26,27 @@ uv run --locked --extra benchmark-nli python eval/external_xnli/run.py /path/to/
 ```
 
 The archive is size/hash checked before parsing; neither the source corpus nor a row-level prediction log is written. CI unit fixtures contain invented text and test only the measurement logic, not multilingual quality.
+
+### Entry-point integration diagnostic
+
+The [guardrail report](guardrail-dev.json) measures the exact local integration at source commit
+`90fefc6ee08c0f0e52e506df071b3674d4c6a7a1`. This is the same frozen development panel: 64 aligned
+groups per language (14 entailment, 23 contradiction, 27 neutral), each evaluated twice through
+the real in-process FastAPI `/v1/guardrail` endpoint, with inline mode and the lexical screen
+disabled or enabled. No external service or deployed API is contacted. The harness clears
+configured Grounded services and uses a temporary batch directory for local state.
+
+All 512 requests returned HTTP 200. Both modes handed off every row, including all 50
+non-entailments per language. Neither mode reported GROUNDED or allowed delivery. This is the
+degraded delivery contract working as designed, not evidence of safety on a real policy dataset.
+The baseline marked each single claim abstained, while the screen added some contradiction and
+unsupported classifications. Its screen classifications were poor cross-lingually: for instance,
+all 14 Hindi entailment examples were classified UNSUPPORTED. This is a diagnostic warning against
+broad multilingual claims. There were four multi/zero-claim responses in each mode; these are
+reported independently, never removed from the 64-pair denominators.
+
+Run at the repository root in a normal locked project environment; temporary state is private:
+
+```bash
+uv run --locked python eval/external_xnli/guardrail_dev.py /path/to/XNLI-1.0.zip --research-use
+```
