@@ -21,6 +21,8 @@ jobs:
       - run: uv sync --locked --extra dev --extra server --extra decomposer --extra sdk
       - name: Audit Python dependencies
         run: uv run --locked --extra dev --extra server --extra decomposer pip-audit --progress-spinner off --skip-editable
+      - name: Confirm the supported text-only dependency profile has no Pillow
+        run: uv run --locked --extra dev --extra server --extra decomposer python -c "from importlib.util import find_spec; assert find_spec('PIL') is None, 'Pillow is not permitted in the supported text-only profile'"
       - name: Lint Python
         run: uv run --locked --extra dev --extra server ruff check .
       - name: Type-check Python core
@@ -43,7 +45,7 @@ jobs:
         image: postgres:17
         env:
           POSTGRES_DB: grounded
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_PASSWORD: ${{ format('{0}-{1}', github.run_id, github.run_attempt) }}
         ports:
           - 5432:5432
         options: >-
@@ -52,13 +54,12 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      GROUNDED_BATCH_DATABASE_URL: postgresql://grounded_app:app-password@localhost:5432/grounded
-      GROUNDED_BATCH_WORKER_DATABASE_URL: postgresql://grounded_worker:worker-password@localhost:5432/grounded
-      GROUNDED_BATCH_MIGRATION_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/grounded
       GROUNDED_BATCH_RUNTIME_DATABASE_ROLE: grounded_app
       GROUNDED_BATCH_WORKER_DATABASE_ROLE: grounded_worker
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version-file: .python-version
@@ -68,11 +69,31 @@ jobs:
         run: |
           uv run python - <<'PY'
           import os
+          import secrets
+          from pathlib import Path
           import psycopg
+          from psycopg import sql
 
-          with psycopg.connect(os.environ["GROUNDED_BATCH_MIGRATION_DATABASE_URL"], autocommit=True) as db:
-              db.execute("CREATE ROLE grounded_app LOGIN PASSWORD 'app-password'")
-              db.execute("CREATE ROLE grounded_worker LOGIN NOBYPASSRLS PASSWORD 'worker-password'")
+          # Only disposable job-local service authentication. The initialization
+          # nonce derives from this run; actual application role values are random.
+          init = f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+          users = {"postgres": init, "grounded_app": secrets.token_urlsafe(32),
+                   "grounded_worker": secrets.token_urlsafe(32)}
+          fields = {"postgres": "GROUNDED_BATCH_MIGRATION_DATABASE_URL",
+                    "grounded_app": "GROUNDED_BATCH_DATABASE_URL",
+                    "grounded_worker": "GROUNDED_BATCH_WORKER_DATABASE_URL"}
+          env_path = Path(os.environ["GITHUB_ENV"])
+          for role, value in users.items():
+              url = f"postgresql://{role}:{value}@localhost:5432/grounded"
+              print(f"::add-mask::{value}", flush=True)
+              print(f"::add-mask::{url}", flush=True)
+              with env_path.open("a", encoding="utf-8") as out:
+                  out.write(f"{fields[role]}={url}\n")
+          with psycopg.connect(host="localhost", port=5432, dbname="grounded",
+                               user="postgres", password=init, autocommit=True) as db:
+              for role in ("grounded_app", "grounded_worker"):
+                  db.execute(sql.SQL("CREATE ROLE {} LOGIN NOBYPASSRLS PASSWORD {}").format(
+                      sql.Identifier(role), sql.Literal(users[role])))
           PY
       - name: Apply the PostgreSQL batch schema
         run: uv run --locked --extra server python -m grounded.batch_postgres migrate
@@ -81,6 +102,9 @@ jobs:
       - name: Exercise process loss and real lease recovery on the disposable PostgreSQL service
         timeout-minutes: 3
         run: uv run --locked --extra dev --extra server python scripts/probe_worker_restart.py --store postgres-ci
+      - name: Rehearse baseline upgrade and rollback using installed local wheels
+        timeout-minutes: 10
+        run: uv run --locked --extra dev --extra server python scripts/rehearse_release_rollback.py --store postgres-ci
       - name: Verify PostgreSQL row security and durable worker behavior
         run: uv run --locked --extra dev --extra server pytest -q tests/test_batch_jobs_postgres.py
   dashboard:
@@ -266,16 +290,25 @@ jobs:
         run: docker compose --profile mcp -f compose.yaml -f compose.oidc.yaml config --quiet
       - name: Validate external batch worker Compose profile
         env:
-          GROUNDED_BATCH_DATABASE_URL: postgresql://app:placeholder@postgres:5432/grounded
-          GROUNDED_BATCH_WORKER_DATABASE_URL: postgresql://worker:placeholder@postgres:5432/grounded
           GROUNDED_BATCH_NETWORK: ci-batch-egress
-        run: docker compose --profile batch-worker -f compose.yaml -f compose.batch-worker.yaml config --quiet
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Configuration-rendering fixture only; no external database is contacted.
+          app_value="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          worker_value="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          printf '::add-mask::%s\n' "$app_value" "$worker_value"
+          export GROUNDED_BATCH_DATABASE_URL="postgresql://app:${app_value}@postgres:5432/grounded"
+          export GROUNDED_BATCH_WORKER_DATABASE_URL="postgresql://worker:${worker_value}@postgres:5432/grounded"
+          printf '::add-mask::%s\n' "$GROUNDED_BATCH_DATABASE_URL" "$GROUNDED_BATCH_WORKER_DATABASE_URL"
+          docker compose --profile batch-worker -f compose.yaml -f compose.batch-worker.yaml config --quiet
       - name: Build and smoke-test the local stack
         id: compose-smoke
         shell: bash
         run: |
           set -euo pipefail
-          export GROUNDED_API_KEY="$(python -c 'print("x" * 40)')"
+          export GROUNDED_API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          printf '::add-mask::%s\n' "$GROUNDED_API_KEY"
           trap 'docker compose down' EXIT
           docker compose up --build --detach --wait --wait-timeout 120
           python - <<'PY'

@@ -14,7 +14,7 @@
 
 ## Result and reproduction
 
-[Lexical report](lexical-dev.json), source commit `26d52965d5fe79c8fbf7e7a58c9a243b9a0b550b`: English 30/64, Spanish 27/64, Hindi 26/64, Vietnamese 22/64. The most common true class in this particular sample is a useful naive comparison (see confusion-matrix row totals); this was never intended as a competitive multilingual lexical classifier. No weights or paid inference were used. **ModernBERT: not measured**; a compatible hash-verified local snapshot was not available. Supplying one later produces a different report with explicit model and runtime identity; do not overwrite the lexical baseline.
+[Lexical report](lexical-dev.json), source commit `26d52965d5fe79c8fbf7e7a58c9a243b9a0b550b`: English 30/64, Spanish 27/64, Hindi 26/64, Vietnamese 22/64. The most common true class in this particular sample is a useful naive comparison (see confusion-matrix row totals); this was never intended as a competitive multilingual lexical classifier. No weights or paid inference were used. No ModernBERT weights were used for that baseline. A later, separate English-only model diagnostic is recorded below; do not overwrite the lexical baseline.
 
 From the repository root, with the normal pinned project environment:
 
@@ -66,3 +66,70 @@ still labels one true entailment contradicted and two unsupported. All 256 scree
 off. No threshold was tuned. This is a post-observation conservative guard, **not independent evidence of
 multilingual accuracy or reduced review workload**. The [separate v2 aggregate](guardrail-dev-coverage-v2.json)
 uses the same command and archive as above, evaluated with the new code; do not overwrite the v1 result.
+
+### Genuine pinned model diagnostic (English only)
+
+[ModernBERT English report](model-english-dev.json), measured locally against the exact frozen
+64 English development pairs. The actual `ModernBertScorer` and `NliEntailmentBackend` ran on
+verified `tasksource/ModernBERT-large-nli@ca476cb923a8637073d4ceb0f19f7fc236e260d4` artifacts.
+The five pinned file hashes passed before inference; the model tensor file was 1,583,355,740 bytes.
+No training, prompt/threshold tuning, external inference endpoints, or test split records were used.
+Checkpoint provenance is public and model/test overlap is not known. The model card describes
+English-oriented pretraining and multitask NLI fine-tuning including MNLI; this run is not proof of
+multilingual suitability, unbiased accuracy, policy-domain performance, or production approval.
+
+- Correct argmax predictions 56/64 (87.5%), versus lexical 30/64 (46.875%) on exactly the same
+  English pair IDs. A neutral or contradiction pair predicted entailment is a pair-score error,
+  not a claim of unsafe delivery: three such errors occurred out of 50 non-entailment pairs.
+- Repeating the same 64 cases in the same process produced exactly identical score tuples;
+  the report stores a score digest but no raw text or row-level labels/predictions.
+- Linux CPU run, Xeon 8573C, Python 3.12.16, torch 2.15.0+cpu, transformers 5.27.1,
+  numpy 1.26.4, one CPU thread, local-only deterministic eager inference with no truncation.
+  Load including hash checks 11.14 seconds, first pair 0.82 seconds, median subsequent pair
+  0.395 seconds, max 0.795 seconds, peak process RSS 1,821,440 KiB. This is descriptive single-run
+  timing, not an SLA.
+- Model implementation is unchanged from source commit 90fefc6e:
+  `packages/core/grounded/modernbert.py` SHA-256
+  `26e563346fc6c1df2e6424c98ca4f073e94e2361c99cd52d42c0c59b79fb2731`.
+- The standard Linux PyPI torch pin pulls unnecessary CUDA packages. A **separate** CPU-only
+  environment was used, not a change to the repository lock: offline-export the locked
+  benchmark-nli requirements, preserving hashes, remove only torch, triton, cuda-* and nvidia-*
+  requirement blocks (including attached hash continuation lines), and append
+  the [official CPU wheel](https://download-r2.pytorch.org/whl/cpu/torch-2.15.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl)
+  with SHA-256 `0955c7e3446326293f48af18fad67872fa31dee5a36a87690eb9e5be8b465be3`.
+  Install only explicit entries with hash checks and no implicit dependency resolution;
+  `uv pip check` verified all 54 packages compatible. No CUDA packages installed.
+  The tested build is CPU-only; it is not identical to the original PyPI GPU wheel.
+
+For example, create a separate path outside the repository for the cache, requirements and venv
+(on Linux x86-64/CPython 3.12):
+
+```bash
+# From repo root; use a new empty path on a disk with sufficient capacity.
+BASE=/path/to/isolated-nli
+mkdir -p "$BASE"
+export UV_CACHE_DIR="$BASE/cache"
+uv export --locked --extra benchmark-nli --no-dev --no-emit-project --format requirements-txt > "$BASE/export.txt"
+python - "$BASE" <<'PY'
+import re, sys
+from pathlib import Path
+base = Path(sys.argv[1])
+blocks = re.split(r'\n(?=[a-z][a-z0-9-]*==)', (base/'export.txt').read_text())
+requirements = [b for b in blocks if not b.startswith(('torch==','triton==','cuda-','nvidia-'))]
+requirements.append('torch @ https://download-r2.pytorch.org/whl/cpu/torch-2.15.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=0955c7e3446326293f48af18fad67872fa31dee5a36a87690eb9e5be8b465be3')
+(base/'cpu-requirements.txt').write_text('\n'.join(requirements)+'\n')
+PY
+uv venv --python 3.12 "$BASE/venv"
+uv pip install --python "$BASE/venv/bin/python" --no-deps --require-hashes -r "$BASE/cpu-requirements.txt"
+uv pip check --python "$BASE/venv/bin/python"
+# Obtain the five immutable model files separately, from the official revision and verify every SHA.
+# The scorer validates all hashes again before loading; this command never downloads weights.
+env PYTHONPATH=packages/core HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false \
+  timeout 160s "$BASE/venv/bin/python" eval/external_xnli/model_english_dev.py /path/to/XNLI-1.0.zip /path/to/modernbert --research-use
+```
+
+The recorded run used a supervising process that additionally stopped inference if process RSS
+exceeded 4 GiB or host available memory dropped below 1 GiB. Release gate still requires genuinely
+independent blind, human-adjudicated in-domain multilingual evaluation and a safe deployment
+decision. This English argmax diagnostic does not change the lexical screen routing or any
+production thresholds.

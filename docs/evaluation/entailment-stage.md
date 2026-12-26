@@ -246,3 +246,11 @@ matched the canonical report hash. This is an integration smoke test, not an acc
 An independent evaluator's [frozen first policy triage study](frozen-first-policy-triage.md) documents
 measured shortcomings of the preceding candidate on public policy facts. Its original aggregate is
 retained verbatim; it is negative evidence, not training data or evidence of model qualification.
+
+The [second disjoint evaluator-authored technical-policy holdout](second-frozen-holdout/README.md)
+compared the fixed default, lexical and pinned model screens on 36 English cases. Results were
+0/36, 9/36 and 5/36 exact claim labels, respectively; lexical detected 9/24 risk labels and the
+model 5/24. Both caught only 4/12 contradictions. The model's five emitted risk labels were all
+correct in this small sample versus 9 of 15 lexical labels, but two model rows were unavailable,
+and none of the 108 requests demonstrated automatic delivery. The model remains strictly optional.
+The evaluator's report records all failure denominators and explicitly adverse coverage results.

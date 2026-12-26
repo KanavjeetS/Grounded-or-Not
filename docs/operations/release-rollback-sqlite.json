@@ -1,0 +1,47 @@
+{
+  "store": "sqlite",
+  "releases": {
+    "baseline": {
+      "revision": "26d52965d5fe79c8fbf7e7a58c9a243b9a0b550b",
+      "tree": "0f52cbaca1208a5606f981b82ab23bfc64718088",
+      "wheel_sha256": "a766fbcc8792286fb631ea6b85c219f675133eb9f614e4a6cc375a31abc3abf0"
+    },
+    "candidate": {
+      "revision": "045dfede6ce8980b7df0c9f991022699239488a0",
+      "tree": "bbafb593d52b3361ae2619e94ed67d1120fc179a",
+      "wheel_sha256": "70a40f1f77bd65cc635402daebea3c2bc028e22fb37a9ab81c00a89c36a0764d"
+    }
+  },
+  "phases": [
+    {
+      "phase": "baseline",
+      "python": "3.12.16",
+      "package": "0.1.0",
+      "pipeline": "0.34.0-conditional-duration-guard"
+    },
+    {
+      "phase": "upgrade",
+      "python": "3.12.16",
+      "package": "0.1.0",
+      "pipeline": "0.34.0-conditional-duration-guard"
+    },
+    {
+      "phase": "rollback",
+      "python": "3.12.16",
+      "package": "0.1.0",
+      "pipeline": "0.34.0-conditional-duration-guard"
+    }
+  ],
+  "old_report_hash": "sha256:7d70e65fe6172b28908ac7317b7b836565712ebe01a8390a16859992047d4ded",
+  "prior_queue_preserved": true,
+  "cross_version_idempotency": true,
+  "receipts_and_old_replay_preserved": true,
+  "tenant_isolation_verified": true,
+  "new_reports_retained_old_replay_unmatched": true,
+  "queue_drained_before_rollback": true,
+  "cleanup_verified": true,
+  "batch_schema_sha256": "ae80e91a3bd31acb36724acea98571f542bffb679ea0363aface184aa64c821d",
+  "batch_schema_shape_preserved": true,
+  "elapsed_seconds": 4.46,
+  "production_rollback_verified": false
+}
